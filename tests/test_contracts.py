@@ -152,6 +152,7 @@ def test_all_interfaces_import_and_are_declared() -> None:
         "FeedAdapter",
         "Journal", "Feature", "Strategy", "ContractResolver", "RiskEngine", "Broker",
         "QuoteSource", "MarketDataView", "GreeksProvider", "PortfolioView", "Context",
+        "SecretsProvider", "SecretNotFound",
     ):
         assert hasattr(interfaces, name), name
 
@@ -170,3 +171,11 @@ def test_clock_call_at_returns_a_cancellable_handle() -> None:
     assert signature.return_annotation == "TimerHandle"
     assert inspect.isabstract(interfaces.TimerHandle)
     assert "cancel" in interfaces.TimerHandle.__abstractmethods__
+
+
+def test_secrets_provider_returns_a_named_value() -> None:
+    signature = inspect.signature(interfaces.SecretsProvider.get)
+    assert list(signature.parameters) == ["self", "name"]
+    assert signature.return_annotation == "str"
+    assert "get" in interfaces.SecretsProvider.__abstractmethods__
+    assert issubclass(interfaces.SecretNotFound, Exception)

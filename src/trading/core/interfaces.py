@@ -51,6 +51,21 @@ from trading.core.types import (
 E = TypeVar("E", bound=Event)
 
 
+# --- Secrets ----------------------------------------------------------------------------
+
+
+class SecretNotFound(Exception):
+    """The named secret is missing or empty. The message carries the name, never a value."""
+
+
+class SecretsProvider(ABC):
+    """Where credentials come from. Values are never logged, cached for display or put in repr."""
+
+    @abstractmethod
+    def get(self, name: str) -> str:
+        """Return the secret, or raise SecretNotFound."""
+
+
 # --- Time and calendar ------------------------------------------------------------------
 
 

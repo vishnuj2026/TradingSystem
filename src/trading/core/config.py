@@ -1,0 +1,123 @@
+"""Run configuration: a pure schema (spec sections 4.6 and 5.1).
+
+Mode is just a field here; the profile guards are in app/profiles.py. A config can never carry a
+secret: credentials are referred to by the name of a credential set. Errors name the field and the
+problem, never the value.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Annotated, Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from trading.core.types import Mode
+
+# Compared with the end of a key, ignoring case, '_' and '-'. So access_token, apiKey and
+# kite_api_secret are all refused.
+_SECRET_ENDINGS = ("apikey", "token", "password", "secret")
+
+Name = Annotated[str, Field(min_length=1)]
+CredentialSetName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+
+
+class ConfigError(Exception):
+    """The configuration cannot be used."""
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class FeedConfig(_Model):
+    name: Name
+    data_credentials: CredentialSetName | None = None  # read-only market data
+
+
+class BrokerConfig(_Model):
+    name: Name
+    trading_credentials: CredentialSetName | None = None
+
+
+class StorageConfig(_Model):
+    root: str = "data"  # the profile decides the folder below it
+
+
+class StrategyConfig(_Model):
+    id: Name
+    type: Name
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class RunConfig(_Model):
+    mode: Mode
+    feed: FeedConfig
+    broker: BrokerConfig | None = None  # the order broker
+    storage: StorageConfig = StorageConfig()
+    strategies: tuple[StrategyConfig, ...] = ()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_secrets(cls, data: object) -> object:
+        path = _find_secret_field(data, (), set())
+        if path is not None:
+            raise ValueError(
+                f"field '{'.'.join(path)}' looks like a secret; "
+                "refer to a credential set by name instead"
+            )
+        return data
+
+
+def _find_secret_field(
+    node: object, path: tuple[str, ...], seen: set[int]
+) -> tuple[str, ...] | None:
+    if not isinstance(node, Mapping | list | tuple) or id(node) in seen:
+        return None
+    seen.add(id(node))  # YAML anchors can make a structure contain itself
+    items = node.items() if isinstance(node, Mapping) else enumerate(node)
+    for key, value in items:
+        here = (*path, str(key))
+        if str(key).lower().replace("_", "").replace("-", "").endswith(_SECRET_ENDINGS):
+            return here
+        found = _find_secret_field(value, here, seen)
+        if found is not None:
+            return found
+    return None
+
+
+def parse_config(text: str) -> RunConfig:
+    # Every error is raised outside its except block, so that no exception carrying the input
+    # is chained to it.
+    problem = ""
+    data: object = None
+    try:
+        data = yaml.safe_load(text)
+    except Exception as error:  # the parser's messages quote the source
+        mark = getattr(error, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        problem = f"not valid YAML{where}"
+    if not problem and not isinstance(data, dict):
+        problem = "the config must be a mapping of fields"
+    if not problem:
+        try:
+            return RunConfig.model_validate(data)
+        except ValidationError as error:
+            problem = "; ".join(
+                f"{'.'.join(map(str, item['loc'])) or 'config'}: {item['msg']}"
+                for item in error.errors(include_input=False, include_url=False)
+            )
+    raise ConfigError(problem)
+
+
+def load_config(path: Path) -> RunConfig:
+    text = problem = ""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        problem = f"cannot read {path}: {type(error).__name__}"
+    if problem:
+        raise ConfigError(problem)
+    return parse_config(text)

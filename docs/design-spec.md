@@ -117,7 +117,11 @@ Records: Storage, Reporting
 - **One alert per handler:** later failures raise no new alert until the fault callback's owner resets the handler, but each is still logged and calls the callback. A failure while handling the bus's own alert publishes no further alert.
 - **Queue depth:** the queue has a configurable maximum. A publish beyond it is a fault: it is reported like a critical failure and publish() raises, so no event is lost silently. Publications made while a fault is being reported are accepted above the limit.
 
-**4.6 Configuration.** YAML validated by pydantic models. One file per run plus one per strategy. Secrets come from environment variables or a secrets store, never from config files.
+**4.6 Configuration.** YAML validated by pydantic models. One file per run plus one per strategy; until the strategy loader exists, strategy entries are inline in the run file. core/config.py is a pure schema: unknown fields are rejected, errors never echo input values, and a field whose name ends in api\_key, token, password or secret is rejected at any depth. Run files live in config/.
+
+Secrets come from environment variables or a secrets store, never from config files: a config names a credential set (data\_credentials on the feed, trading\_credentials on the order broker). SecretsProvider.get(name) returns a value or raises SecretNotFound.
+
+**Profile guards** (app/profiles.py): live needs an explicit confirm flag given outside the file. Backtest and paper allow only the simulated broker and no trading credentials. Record allows no strategies and no order broker. The storage folder is derived from the profile (root/backtest/run\_id, root/paper, root/live, root/record) and cannot be configured, and the root may not contain '..' or a folder named after a profile.
 
 ## 5. Module specifications
 
