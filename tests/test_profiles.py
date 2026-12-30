@@ -185,3 +185,24 @@ def test_today_is_the_date_in_india() -> None:
 def test_no_sessions_file_is_refused() -> None:
     with pytest.raises(ProfileError, match="no sessions file"):
         check_calendar_coverage(Mode.PAPER, (), clock_at(LAST_GOOD_DAY))
+
+
+# --- Lot size policy (P1-9) --------------------------------------------------------------
+
+FIXED_LOTS = {"policy": "fixed", "values": {"NIFTY": 65, "SENSEX": 20}}
+
+
+def test_backtest_accepts_a_fixed_lot_size_policy() -> None:
+    check_profile(config("backtest", broker=SIMULATED, lot_size_policy=FIXED_LOTS))
+
+
+@pytest.mark.parametrize(
+    ("mode", "fields"),
+    [("record", {}), ("paper", {"broker": SIMULATED}), ("live", {"broker": REAL})],
+)
+def test_every_other_profile_refuses_a_fixed_lot_size_policy(
+    mode: str, fields: dict[str, object]
+) -> None:
+    check_profile(config(mode, **fields), confirm_live=True)  # fine without the policy
+    with pytest.raises(ProfileError, match="lot size policy"):
+        check_profile(config(mode, lot_size_policy=FIXED_LOTS, **fields), confirm_live=True)

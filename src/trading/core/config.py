@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -55,6 +55,14 @@ class StrategyConfig(_Model):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+class LotSizePolicy(_Model):
+    """Lot sizes stated by the run, instead of instrument data. Backtest only (decision 52)."""
+
+    policy: Literal["fixed"]
+    # Underlying name to lot size. strict: '65', 65.0 and true are not whole numbers.
+    values: dict[Name, Annotated[int, Field(strict=True, gt=0)]] = Field(min_length=1)
+
+
 class RunConfig(_Model):
     mode: Mode
     feed: FeedConfig
@@ -62,6 +70,7 @@ class RunConfig(_Model):
     storage: StorageConfig = StorageConfig()
     calendar_dir: str = "config/calendars"
     strategies: tuple[StrategyConfig, ...] = ()
+    lot_size_policy: LotSizePolicy | None = None  # None: lot sizes come from instrument data
 
     @model_validator(mode="before")
     @classmethod

@@ -125,3 +125,39 @@ def test_python_tags_are_not_executed() -> None:
 def test_a_missing_file_is_a_config_error(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="nothing.yaml"):
         load_config(tmp_path / "nothing.yaml")
+
+
+FIXED = "lot_size_policy:\n  policy: fixed\n  values: {NIFTY: 65, SENSEX: 20}\n"
+
+
+def test_lot_sizes_come_from_instrument_data_unless_a_policy_is_set() -> None:
+    assert parse_config(MINIMAL).lot_size_policy is None
+
+
+def test_a_fixed_lot_size_policy_is_read() -> None:
+    policy = parse_config(MINIMAL + FIXED).lot_size_policy
+    assert policy is not None
+    assert (policy.policy, policy.values) == ("fixed", {"NIFTY": 65, "SENSEX": 20})
+
+
+@pytest.mark.parametrize("value", ["0", "-65", "65.0", "65.5", "'65'", "true", "null"])
+def test_a_lot_size_must_be_a_whole_number_above_zero(value: str) -> None:
+    with pytest.raises(ConfigError, match="lot_size_policy.values.NIFTY"):
+        parse_config(MINIMAL + FIXED.replace("65", value))
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        "{policy: latest, values: {NIFTY: 65}}",
+        "{policy: fixed}",
+        "{values: {NIFTY: 65}}",
+        "{policy: fixed, values: {}}",
+        "{policy: fixed, values: {'': 65}}",
+        "{policy: fixed, values: {NIFTY: 65}, surprise: 1}",
+        "fixed",
+    ],
+)
+def test_an_unknown_or_incomplete_lot_size_policy_is_refused(policy: str) -> None:
+    with pytest.raises(ConfigError, match="lot_size_policy"):
+        parse_config(f"{MINIMAL}lot_size_policy: {policy}\n")

@@ -7,3 +7,8 @@ broker:
 storage:
   root: data  # this run writes under data/backtest/<run_id>
 strategies: []
+# Lot sizes come from instrument data. A backtest over dates the instrument history does not
+# cover may state them instead; record, paper and live refuse this setting.
+# lot_size_policy:
+#   policy: fixed
+#   values: {NIFTY: 65, SENSEX: 20}
