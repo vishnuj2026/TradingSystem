@@ -30,3 +30,39 @@ jobs:
       - run: python -m ruff check src tests
       - run: python -m mypy src
       - run: python -m pytest
+
+  secrets:
+    # P0-8. The gitleaks binary, pinned and checked before it is unpacked.
+    name: secret scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Download and verify gitleaks
+        run: |
+          set -euo pipefail
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          release="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --output "$file" "$release/$file"
+          echo "${GITLEAKS_SHA256}  $file" | sha256sum --check
+          mkdir gitleaks
+          tar -xzf "$file" -C gitleaks gitleaks
+          echo "GITLEAKS_BIN=$RUNNER_TEMP/gitleaks/gitleaks" >> "$GITHUB_ENV"
+      - name: Scan the full history
+        run: |
+          "$GITLEAKS_BIN" git --redact --no-banner .
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - name: Check that the scanner catches a made-up key
+        env:
+          REQUIRE_GITLEAKS: "1"
+        run: python -m pytest tests/test_secret_scanning.py

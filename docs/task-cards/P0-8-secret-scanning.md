@@ -1,6 +1,7 @@
 # P0-8: Secret scanning in CI
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Needs: P0-1.
+Status: approved by the owner and built, 30 December 2026. The CI job has not run yet: it first runs
+on the next push. Needs: P0-1.
 
 Goal: a committed secret fails the build.
 
@@ -17,7 +18,7 @@ Pin:
 Verified on 30 December 2026:
 - The licence is MIT (the repository's LICENSE file).
 - The SHA-256 above: the file was downloaded and hashed, and matches the line in the release's
-  `gitleaks_8.30.1_checksums.txt`. It was not run.
+  `gitleaks_8.30.1_checksums.txt`.
 - The release is dated 21 March 2026. GitHub reports it as not immutable, so its files could be
   replaced: keep the checksum in the workflow and never read it from the release at run time.
 - In the v8.30.1 source (sources/git.go), `gitleaks git` with no `--log-opts` runs
@@ -26,17 +27,26 @@ Verified on 30 December 2026:
 - The project says it is feature complete (security patches only); the author moved to
   Betterleaks.
 
+Found while building (the Windows x64 binary of 8.30.1, run locally):
+- This repository's history passes: 21 commits, no leaks. No `.gitleaksignore` is needed.
+- A secret added only while resolving a merge conflict is **missed**. A test records this as an
+  expected failure. `--log-opts="--all --full-history --diff-merges=first-parent"` catches it, but is
+  not used: this card says no `--log-opts`. The repository had no merge commits at the time.
+- Random made-up values: caught were a `ghp_` token, a 32-character `api_secret` or
+  `access_token`, an environment-style `..._API_SECRET=`, a `password:` line and an
+  `Authorization: token key:secret` line. **Missed** were a 16-character `api_key` value and a
+  32-character value with no telling name beside it. The scan is a safety net, not proof.
+- Without `--verbose`, a failing run reports how many leaks, not where.
+
 Not verified:
 - Who built the binary: the checksum comes from the same release as the file, so it detects a
   later change, not a bad release. No signature was checked.
-- Whether this repository's history passes. The logging tests contain made-up secret-shaped
-  strings that may be reported.
-- Whether the default `git log -p` misses a secret added only while resolving a merge.
-- Which key formats the default rules catch, including Indian broker tokens.
+- The real formats of Indian broker tokens. None were used, and no adapter notes give them.
 - Betterleaks was not checked at all.
 
 Files to create or change:
 - .github/workflows/ci.yml
+- tests/test_secret_scanning.py
 - `.gitleaksignore`, only if needed.
 
 Requirements:
@@ -50,8 +60,9 @@ Requirements:
 
 Acceptance tests (must pass):
 - The current repository passes.
-- A branch with a made-up key in the provider's format fails. Never use a real one; delete the
-  branch afterwards.
+- A made-up key in a provider's format fails, in a temporary local repository that the test
+  creates. No branch is pushed. Never use a real key. The test needs the binary (`GITLEAKS_BIN`,
+  or `gitleaks` on PATH): it is skipped without it, except in the scan job, where that fails.
 
 Out of scope: pre-commit hooks, GitHub's own secret scanning settings.
 

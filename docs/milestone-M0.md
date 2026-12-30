@@ -16,18 +16,19 @@ of tests CI ran is not confirmed.
 
 | Commit | What it is | CI |
 |---|---|---|
+| b9d9a4b | 2021 to 2027 calendar files and their tests | passed, all three jobs |
 | e8b4fcf | this checklist and the Phase 1 drafts; includes 079b2d2 | passed, all three jobs |
 | b7ca442 | P0-7 | passed, all three jobs |
 | 99b5632, 52c1f90, 3be623e, 3c49d78, 4d625d8, 01ae874, 85c45fa, 3e354ac, c1698da | earlier pushed heads | passed |
 | 079b2d2, 43ce771, 8d33a30, 0f932cf, 648569d, 082f019, 03989e6, 992804a, 37a1649 | pushed together with a later commit | no run of their own; a later head passed |
 
 Not run by CI:
-- Any commit after e8b4fcf, including the 2021 to 2027 calendar files and their tests.
-- Secret scanning. P0-8 is still a draft.
+- Any commit after b9d9a4b, including P0-8.
+- The secret scan job (P0-8). It first runs on the next push.
 - Anything with a broker, a network feed or credentials. None exists yet.
 
 Locally, on Windows with Python 3.12, after the calendar change: 464 tests passed, ruff and mypy
-were clean. Python 3.11 has only been run in CI.
+were clean (before P0-8). Python 3.11 has only been run in CI.
 
 ## Acceptance items
 
@@ -131,9 +132,19 @@ Test names are in `tests/`, in the file named at the start of each section.
 | `kill()` tells the owner once and still logs | `test_engine.py::test_kill_tells_the_owner_once_and_still_logs`, `test_a_kill_switch_event_tells_the_owner_once`, `test_a_kill_after_a_fault_is_also_told` | yes |
 | A failing notifier does not stop the kill | `test_engine.py::test_a_failing_notifier_does_not_stop_the_kill` | yes |
 
+### P0-8 secret scanning (`test_secret_scanning.py`)
+
+The five scanner tests are skipped in the three test jobs, which have no gitleaks binary.
+
+| Item | Test | CI |
+|---|---|---|
+| Separate read-only job, full history, pinned and checked before unpacking | the six workflow tests | no |
+| The current repository passes | the scan step; locally, 21 commits, no leaks | no |
+| A made-up key fails and is not repeated, also when later removed or on another branch | `test_made_up_key_fails_and_is_not_repeated`, `test_key_removed_in_a_later_commit_still_fails`, `test_key_on_a_branch_that_is_not_checked_out_fails` | no |
+
 ## Not done, or carried forward
 
-- P0-8 (secret scanning) is in the plan's Phase 0 list. It is a draft card and is not built.
+- P0-8: the scan misses a secret added only while resolving a merge, and some formats (see the card).
 - The calendar files cover 2021 to 2027. The owner has checked only 2027, for NSE and NIFTY (see
   `config/calendars/README.md`). M0 does not depend on them.
 - Decision 32: the two live-readiness items. Phase 7.
