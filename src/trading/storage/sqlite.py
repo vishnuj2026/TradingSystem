@@ -6,6 +6,9 @@ A snapshot is the set of versions known when it was taken, so a later save never
 earlier snapshot id returns. Nothing is deleted.
 
 Decimals are stored as text, dates and times as ISO text, times in UTC.
+
+The writer uses write-ahead logging, so a run can read while the daily refresh writes and sees the
+last committed snapshot. The file has to be on a local disk.
 """
 
 from __future__ import annotations
@@ -24,7 +27,8 @@ from trading.core.interfaces import InstrumentStore
 from trading.core.models import BrokerInstrument, InstrumentRecord, InstrumentSnapshot
 from trading.core.types import BrokerName, InstrumentId, InstrumentKind, OptionType
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+BUSY_TIMEOUT_S = 10.0  # how long a connection waits for another one's lock
 
 _SCHEMA = (
     """CREATE TABLE snapshot (
@@ -59,6 +63,9 @@ _SCHEMA = (
         tick_size TEXT NOT NULL,
         PRIMARY KEY (row_id, broker)
     )""",
+    # One open version per instrument: current, and with no last date.
+    "CREATE UNIQUE INDEX instrument_one_open ON instrument (instrument_id)"
+    " WHERE replaced_seq IS NULL AND valid_to IS NULL",
     "CREATE INDEX instrument_underlying ON instrument (underlying)",
     "CREATE INDEX instrument_current ON instrument (replaced_seq, valid_to)",
 )
@@ -71,9 +78,12 @@ class StorageError(SafeMessageError):
 class SqliteInstrumentStore(InstrumentStore):
     """One connection per call. read_only is for runs; only the daily refresh writes."""
 
-    def __init__(self, path: Path, *, read_only: bool = False) -> None:
+    def __init__(
+        self, path: Path, *, read_only: bool = False, busy_timeout: float = BUSY_TIMEOUT_S
+    ) -> None:
         self._path = path
         self._read_only = read_only
+        self._busy_timeout = busy_timeout
 
     def load(self, snapshot_id: str | None, underlyings: Collection[str]) -> InstrumentSnapshot:
         if isinstance(underlyings, str):
@@ -129,13 +139,20 @@ class SqliteInstrumentStore(InstrumentStore):
         try:
             if self._read_only:
                 uri = f"{self._path.resolve().as_uri()}?mode=ro"
-                db = sqlite3.connect(uri, uri=True, isolation_level=None)
+                db = sqlite3.connect(
+                    uri, uri=True, isolation_level=None, timeout=self._busy_timeout
+                )
             else:
                 if write:
                     self._path.parent.mkdir(parents=True, exist_ok=True)
-                db = sqlite3.connect(self._path, isolation_level=None)
+                db = sqlite3.connect(
+                    self._path, isolation_level=None, timeout=self._busy_timeout
+                )
             try:
                 db.row_factory = sqlite3.Row
+                # Not possible inside a transaction. A file that is not ours is left alone.
+                if write and not self._read_only and _is_ours_or_empty(db):
+                    db.execute("PRAGMA journal_mode = WAL")
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 self._check_schema(db, create=write)
                 yield db
@@ -144,21 +161,33 @@ class SqliteInstrumentStore(InstrumentStore):
                 db.close()  # closing rolls back an open transaction
         except (sqlite3.Error, OSError) as error:
             action = "write" if write else "read"
-            raise StorageError(
-                f"cannot {action} {self._path.name}: {type(error).__name__}"
-            ) from None
+            # SQLite's error name, such as SQLITE_BUSY, is a fixed word and carries no data.
+            reason = getattr(error, "sqlite_errorname", None) or type(error).__name__
+            raise StorageError(f"cannot {action} {self._path.name}: {reason}") from None
 
     def _check_schema(self, db: sqlite3.Connection, *, create: bool) -> None:
-        version = db.execute("PRAGMA user_version").fetchone()[0]
+        version = _version(db)
         if version == SCHEMA_VERSION:
             return
-        empty = db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0
-        if version == 0 and empty and create and not self._read_only:
+        if version == 0 and _is_empty(db) and create and not self._read_only:
             for statement in _SCHEMA:
                 db.execute(statement)
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return
         raise StorageError(f"{self._path.name}: unknown schema version {version}")
+
+
+def _version(db: sqlite3.Connection) -> int:
+    return int(db.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _is_empty(db: sqlite3.Connection) -> bool:
+    return bool(db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0)
+
+
+def _is_ours_or_empty(db: sqlite3.Connection) -> bool:
+    version = _version(db)
+    return version == SCHEMA_VERSION or (version == 0 and _is_empty(db))
 
 
 def _check(records: Sequence[InstrumentRecord], day: date) -> None:

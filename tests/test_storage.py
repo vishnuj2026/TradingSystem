@@ -6,11 +6,13 @@ All instruments, lot sizes, ticks and dates here are made up.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from collections.abc import Collection
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -25,6 +27,7 @@ from trading.core.types import (
     cash_id,
     option_id,
 )
+from trading.storage import sqlite as storage_module
 from trading.storage.sqlite import SqliteInstrumentStore, StorageError
 
 D1 = date(2026, 3, 2)
@@ -471,7 +474,7 @@ def test_a_read_only_store_does_not_create_a_missing_file(path: Path) -> None:
 
 @pytest.mark.parametrize(
     "statement",
-    ["PRAGMA user_version = 2", "PRAGMA user_version = 0"],
+    ["PRAGMA user_version = 99", "PRAGMA user_version = 0"],
     ids=["newer-version", "tables-without-a-version"],
 )
 def test_an_unknown_schema_version_is_refused(path: Path, statement: str) -> None:
@@ -493,3 +496,117 @@ def test_a_file_that_is_not_a_database_is_refused(path: Path) -> None:
     path.write_text("not a database, only text " * 100)
     with pytest.raises(StorageError):
         SqliteInstrumentStore(path).load(None, ALL)
+
+
+# --- Readers, writers and locks ---------------------------------------------------------
+
+
+def journal_mode(path: Path) -> str:
+    connection = sqlite3.connect(path)
+    try:
+        return str(connection.execute("PRAGMA journal_mode").fetchone()[0])
+    finally:
+        connection.close()
+
+
+def test_the_writer_uses_write_ahead_logging(store: SqliteInstrumentStore, path: Path) -> None:
+    store.save([option(D1)], morning(D1))
+    assert journal_mode(path) == "wal"
+
+
+def test_a_file_with_an_unknown_schema_is_not_converted(path: Path) -> None:
+    path.parent.mkdir(parents=True)
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE other (x)")
+    connection.commit()
+    connection.close()
+    content = path.read_bytes()
+
+    with pytest.raises(StorageError, match="schema version"):
+        SqliteInstrumentStore(path).save([option(D1)], morning(D1))
+
+    assert path.read_bytes() == content
+
+
+def test_a_reader_during_a_write_sees_the_earlier_snapshot(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = SqliteInstrumentStore(path)
+    reader = SqliteInstrumentStore(path, read_only=True, busy_timeout=0.1)
+    writer.save([option(D1), index(D1)], morning(D1))
+    before = reader.load(None, ALL)
+    during: list[InstrumentSnapshot] = []
+    apply = storage_module._apply
+
+    def apply_then_read(*args: Any) -> None:
+        apply(*args)  # every row is written, nothing is committed
+        during.append(reader.load(None, ALL))
+
+    monkeypatch.setattr(storage_module, "_apply", apply_then_read)
+    writer.save([option(D2, lot_size=65)], morning(D2))
+
+    assert during == [before]
+    assert reader.load(None, ALL) != before
+
+
+def locked_by_another(path: Path, *statements: str) -> sqlite3.Connection:
+    connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    for statement in statements:
+        connection.execute(statement)
+    return connection
+
+
+def test_a_reader_that_is_locked_out_gets_a_clear_error(path: Path) -> None:
+    SqliteInstrumentStore(path).save([option(D1)], morning(D1))
+    other = locked_by_another(
+        path,
+        "PRAGMA locking_mode = EXCLUSIVE",
+        "BEGIN EXCLUSIVE",
+        "UPDATE snapshot SET taken_at = taken_at",
+    )
+    try:
+        with pytest.raises(StorageError, match="cannot read .*SQLITE_BUSY"):
+            SqliteInstrumentStore(path, read_only=True, busy_timeout=0.1).load(None, ALL)
+    finally:
+        other.close()
+
+
+def test_a_second_writer_gives_up_after_the_busy_timeout(path: Path) -> None:
+    store = SqliteInstrumentStore(path, busy_timeout=0.1)
+    first_id = store.save([option(D1)], morning(D1))
+    other = locked_by_another(path, "BEGIN IMMEDIATE")
+    try:
+        with pytest.raises(StorageError, match="cannot write .*SQLITE_BUSY"):
+            store.save([option(D2, lot_size=65)], morning(D2))
+    finally:
+        other.close()
+    assert store.load(None, ALL).snapshot_id == first_id
+
+
+def test_a_writer_waits_for_a_lock_that_is_released_in_time(path: Path) -> None:
+    store = SqliteInstrumentStore(path, busy_timeout=10)
+    store.save([option(D1)], morning(D1))
+    other = locked_by_another(path, "BEGIN IMMEDIATE")
+    release = threading.Timer(0.2, lambda: other.execute("ROLLBACK"))
+    release.start()
+    try:
+        store.save([option(D2)], morning(D2))
+    finally:
+        release.join()
+        other.close()
+
+
+def test_an_instrument_cannot_have_two_open_versions(
+    store: SqliteInstrumentStore, path: Path
+) -> None:
+    store.save([option(D1)], morning(D1))
+    connection = sqlite3.connect(path)
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO instrument SELECT NULL, instrument_id, kind, exchange, underlying,"
+                " expiry, strike, opt_type, isin, lot_size, tick_size, valid_from, valid_to,"
+                " added_seq, replaced_seq FROM instrument"
+            )
+    finally:
+        connection.close()

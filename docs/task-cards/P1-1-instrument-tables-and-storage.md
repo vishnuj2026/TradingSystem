@@ -1,6 +1,7 @@
 # P1-1: Instrument tables and operational storage
 
-Status: IMPLEMENTED 30 December 2026, awaiting owner review (decision 50). Third of the three.
+Status: DONE, approved by the owner 30 December 2026 (decision 52), and hardened the same day.
+Third of the three.
 
 Goal: instruments and their broker mappings are stored in SQLite and survive restarts and expiry.
 
@@ -65,6 +66,19 @@ P1-7 can flag a disagreement.
 - A contract that comes back starts a new validity period.
 - Every record from the loader sets `underlying`, also equities and indices (the symbol, or the
   name derivatives use), so that the filter on load finds them.
+
+## Known limit
+
+The store only sees the dumps that are saved. If refreshes are skipped past a contract's expiry, a
+contract that vanished early looks expired: it gets its expiry date as `valid_to`, not the last
+date it was listed. The daily refresh (P1-4) should report a skipped day.
+
+## Concurrency and integrity (hardening)
+
+- Connections wait 10 seconds for a lock (configurable in code), then raise `StorageError`.
+- The writer uses write-ahead logging: a reader during a write sees the last committed snapshot.
+  The database must be on a local disk.
+- A partial unique index allows one open version per `instrument_id`. Schema version 2.
 
 Read first: CLAUDE.md, docs/design-spec.md sections 4.3, 5.3 and 5.14, docs/decisions.md (data
 decisions, 11, 13).

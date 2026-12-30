@@ -11,7 +11,7 @@ As of 30 December 2026 (decisions 33 to 52).
 |---|---|---|---|---|---|
 | 1 | P1-6 adapter notes | done | none | none | none |
 | 2 | P1-8 calendar coverage guard | done | none | none | none |
-| 3 | P1-1 tables and storage | done, hardening | none | none | none |
+| 3 | P1-1 tables and storage | done | none | none | none |
 | next | P1-3 IDs and chain queries | approved | P1-1 | none | none |
 | next | P1-9 lot size policy | approved | none | none | none |
 | next | P1-5 session manager | approved, held | P1-6 | none for manual login | go-ahead, transport signature, real login |
