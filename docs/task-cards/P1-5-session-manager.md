@@ -1,7 +1,7 @@
 # P1-5: Session manager and the Zerodha session provider
 
-Status: APPROVED with changes, 30 December 2026 (decisions 50 and 52). **The network interface and
-allow-list design below wait for the owner's review. No code yet.** Needs: P1-6 (done).
+Status: IMPLEMENTED, 30 December 2026, waiting for review (decisions 50, 52 and 53). Needs: P1-6
+(done).
 
 Goal: the system holds a valid Zerodha session from the owner's daily login, and the token never
 leaks.
@@ -10,7 +10,7 @@ leaks.
 
 | Item | State |
 |---|---|
-| Review of the design below | Waiting. |
+| Review of the design below | Approved with additions (decision 53). |
 | Read-only credentials | None found in the P1-6 notes (decision 46 stands). |
 | Automating the daily login | **Blocked** (decisions 49 and 51). The owner logs in by hand. |
 | Real login | Run by the owner (decision 37, docs/runbook-m1-login.md). Tests use a fake broker. |
@@ -28,7 +28,7 @@ Files to create or change:
 - pyproject.toml (one dependency, below)
 - docs/design-spec.md (5.4, 5.18), docs/runbook-m1-login.md (the login steps, section 3)
 
-## Network design (for review)
+## Network design (approved)
 
 The `kiteconnect` library is not used in the market-data path: it contains every order method and
 does its own networking (decision 52). `sessions/transport.py` is a thin transport of our own, and
@@ -44,7 +44,7 @@ so a caller cannot express an order. Responses come back as bytes; parsing is th
 class TransportError(SafeMessageError):
     """A call failed. The message never holds a URL, a header or anything from the response."""
 
-class RequestRefused(TransportError): ...   # not on the allow-list; nothing was sent
+class RequestRefused(TransportError): ...   # not on the allow-list or over a limit; nothing sent
 class SessionRejected(TransportError): ...  # the broker no longer accepts the session
 class RateLimited(TransportError): ...
 
@@ -52,6 +52,9 @@ class QuoteKind(StrEnum):
     FULL = "full"
     OHLC = "ohlc"
     LTP = "ltp"
+
+class CandleInterval(StrEnum):   # minute, 3minute, 5minute, 10minute, 15minute, 30minute,
+    ...                          # 60minute, day
 
 class StreamMode(StrEnum):
     LTP = "ltp"
@@ -71,13 +74,14 @@ class MarketDataTransport(ABC):
     async def instruments(self, exchange: str | None = None) -> bytes: ...
     async def quotes(self, kind: QuoteKind, keys: Sequence[str]) -> bytes: ...  # EXCHANGE:SYMBOL
     async def candles(
-        self, token: str, interval: str, start: datetime, end: datetime,
+        self, token: str, interval: CandleInterval, start: datetime, end: datetime,
         *, continuous: bool = False, open_interest: bool = False,
     ) -> bytes: ...
     async def open_stream(self) -> MarketStream: ...
 ```
 
-(All methods are abstract.)
+(All methods are abstract.) A quote call takes at most 500 keys for `full` and 1000 for `ohlc` and
+`ltp`; a stream message at most 3000 numeric tokens.
 
 The login calls are **not** in core. They are methods of a second class in transport.py, used only by
 `sessions/zerodha.py`, so a feed cannot reach them: `exchange_token(api_key, request_token,
@@ -111,7 +115,12 @@ One constant table, deny by default. Every outbound request and connection passe
 - **No URL, header or response body is logged or put in an exception.** The token travels in the
   WebSocket and logout URLs. Library errors are replaced by our own, raised outside the except
   block so the original is not chained.
-- Responses are limited in size.
+- Response limits: instrument dump 32 MiB, full quote 4 MiB, ohlc and ltp 1 MiB, candles 8 MiB,
+  session calls 64 KiB, a stream frame 1 MiB. Timeouts: dump 30 s, data 10 s, session 5 s,
+  stream open 10 s. HTTP timeouts apply to each socket operation, not to the whole call.
+- TLS uses `ssl.create_default_context()`.
+- The rate limiter uses the injected clock. A data call waits; a session call that is over the
+  limit raises `RateLimited`.
 - The adapter notes' rate limits are kept here, the one place all calls pass.
 
 ### Who holds the token
@@ -127,9 +136,13 @@ On a rejected session the transport calls `ensure_valid(broker)` and raises `Ses
 
 - HTTP: the standard library's `http.client`, which follows no redirects and reads no proxy
   settings. Data calls run in a worker thread.
-- WebSocket: `websockets`, a new dependency, pinned. The standard library has no WebSocket client.
-  Before code, confirm from the installed version how to turn off its redirects, its use of proxy
-  settings and its debug logging (which may include the URL), and test each.
+- WebSocket: `websockets==17.4`, pinned. The standard library has no WebSocket client. Read from
+  the installed version and tested against local servers:
+  - Proxies: its default reads the environment; `proxy=None` turns that off.
+  - Debug logging includes the request line, with the token: a private, disabled logger is passed.
+  - Redirects: it follows them and **has no option to stop**. The transport overrides the method
+    `process_redirect`. This is not a documented option: repeat the test before changing the pin.
+  - Frame cap and open timeout: `max_size` and `open_timeout`.
 
 ## Requirements
 

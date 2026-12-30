@@ -15,6 +15,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 from typing import ClassVar, Protocol, TypeVar, runtime_checkable
 
 from trading.core.errors import SafeMessageError
@@ -206,6 +207,99 @@ class SessionManager(ABC):
 
     @abstractmethod
     def on_session_renewed(self, callback: Callable[[BrokerName], None]) -> None: ...
+
+
+# --- Market data transport (decision 48) ------------------------------------------------
+# Named data calls only: there is no method, URL, path, header or free message to pass, so a
+# caller cannot express an order. Responses are bytes; parsing is the caller's job.
+
+
+class TransportError(SafeMessageError):
+    """A call failed. The message never holds a URL, a header or anything from the response."""
+
+
+class RequestRefused(TransportError):
+    """Not on the allow-list, or over a per-call limit. Nothing was sent."""
+
+
+class SessionRejected(TransportError):
+    """There is no session the broker accepts."""
+
+
+class RateLimited(TransportError):
+    """Too many calls: refused here, or by the broker."""
+
+
+class QuoteKind(StrEnum):
+    FULL = "full"
+    OHLC = "ohlc"
+    LTP = "ltp"
+
+
+class CandleInterval(StrEnum):
+    MINUTE = "minute"
+    MINUTE_3 = "3minute"
+    MINUTE_5 = "5minute"
+    MINUTE_10 = "10minute"
+    MINUTE_15 = "15minute"
+    MINUTE_30 = "30minute"
+    MINUTE_60 = "60minute"
+    DAY = "day"
+
+
+class StreamMode(StrEnum):
+    LTP = "ltp"
+    QUOTE = "quote"
+    FULL = "full"
+
+
+class MarketStream(ABC):
+    """One streaming connection. It can send subscribe, unsubscribe and mode, nothing else."""
+
+    @abstractmethod
+    async def subscribe(self, tokens: Sequence[str]) -> None: ...
+
+    @abstractmethod
+    async def unsubscribe(self, tokens: Sequence[str]) -> None: ...
+
+    @abstractmethod
+    async def set_mode(self, mode: StreamMode, tokens: Sequence[str]) -> None: ...
+
+    @abstractmethod
+    def frames(self) -> AsyncIterator[bytes | str]:
+        """What the broker sends, until it closes the stream normally."""
+
+    @abstractmethod
+    async def close(self) -> None: ...
+
+
+class MarketDataTransport(ABC):
+    """The only network the market-data path has. It adds the credentials itself."""
+
+    broker: BrokerName
+
+    @abstractmethod
+    async def instruments(self, exchange: str | None = None) -> bytes:
+        """The instrument dump, as sent. It may be compressed."""
+
+    @abstractmethod
+    async def quotes(self, kind: QuoteKind, keys: Sequence[str]) -> bytes:
+        """Keys are EXCHANGE:SYMBOL. At most 500 for FULL and 1000 for OHLC and LTP."""
+
+    @abstractmethod
+    async def candles(
+        self,
+        token: str,
+        interval: CandleInterval,
+        start: datetime,
+        end: datetime,
+        *,
+        continuous: bool = False,
+        open_interest: bool = False,
+    ) -> bytes: ...
+
+    @abstractmethod
+    async def open_stream(self) -> MarketStream: ...
 
 
 # --- Market data ------------------------------------------------------------------------

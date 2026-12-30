@@ -232,6 +232,47 @@ def time_violations(path: str, source: str) -> list[str]:
     ]
 
 
+MARKET_DATA_PATH = frozenset({"feeds", "hub", "instruments", "sessions"})
+NETWORK_MODULE = "sessions/transport.py"  # the only one there that may use the network
+NETWORK_IMPORTS = (
+    "socket", "ssl", "http", "urllib.request", "urllib3", "ftplib", "smtplib", "xmlrpc",
+    "requests", "httpx", "aiohttp", "websockets", "websocket",
+)
+NETWORK_CALLS = frozenset({"open_connection", "create_connection"})
+# The calls in the Zerodha adapter notes that place, change or cancel something.
+ORDER_METHODS = frozenset(
+    {
+        "place_order", "place_autoslice_order", "modify_order", "cancel_order", "exit_order",
+        "place_gtt", "modify_gtt", "delete_gtt", "convert_position", "place_mf_order",
+        "cancel_mf_order", "place_mf_sip", "modify_mf_sip", "cancel_mf_sip",
+    }
+)
+
+
+def market_data_violations(path: str, source: str) -> list[str]:
+    if _package_of(path) not in MARKET_DATA_PATH:
+        return []
+    tree = ast.parse(source)
+    banned = ["kiteconnect"]
+    if path != NETWORK_MODULE:
+        banned += NETWORK_IMPORTS
+    violations = [
+        f"{path}: imports {name}"
+        for _, name in _imports(path, tree)
+        if any(name == module or name.startswith(f"{module}.") for module in banned)
+    ]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            used = node.attr
+        elif isinstance(node, ast.Name):
+            used = node.id
+        else:
+            continue
+        if used in ORDER_METHODS or (used in NETWORK_CALLS and path != NETWORK_MODULE):
+            violations.append(f"{path}:{node.lineno}: uses {used}")
+    return violations
+
+
 def _sources() -> Iterator[tuple[str, str]]:
     for file in sorted(SRC.rglob("*.py")):
         yield file.relative_to(SRC).as_posix(), file.read_text(encoding="utf-8")
@@ -395,3 +436,55 @@ def test_a_table_that_differs_from_the_allow_list_is_detected() -> None:
     drifted = markdown.replace("| features | core |", "| features | core, hub |")
     assert drifted != markdown
     assert parse_dependency_table(drifted) != ALLOWED
+
+
+# --- The market-data path cannot place orders (P1-5) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import kiteconnect",
+        "from kiteconnect import KiteConnect",
+        "def f(k):\n    k.place_order()",
+        "def f(k):\n    k.modify_order(1)",
+        "def f(k):\n    k.cancel_order(1)",
+        "def f(k):\n    k.place_gtt()",
+        "def f(k):\n    k.cancel_mf_sip()",
+        "from x import place_order\nplace_order()",
+        "def f(k):\n    send = k.exit_order",
+        "import socket",
+        "import ssl",
+        "import http.client",
+        "from http import client",
+        "import urllib.request",
+        "from urllib import request",
+        "from urllib.request import urlopen",
+        "import requests",
+        "import httpx",
+        "import aiohttp",
+        "import websockets",
+        "from websockets.asyncio.client import connect",
+        "import asyncio\nasync def f():\n    await asyncio.open_connection('h', 1)",
+        "async def f(loop):\n    await loop.create_connection(None, 'h', 1)",
+    ],
+)
+@pytest.mark.parametrize(
+    "path",
+    ["feeds/zerodha.py", "hub/hub.py", "instruments/loaders/zerodha.py", "sessions/manager.py"],
+)
+def test_the_market_data_checker_catches(path: str, source: str) -> None:
+    assert market_data_violations(path, source)
+
+
+def test_the_market_data_checker_lets_the_transport_use_the_network_only() -> None:
+    path = "sessions/transport.py"
+    assert market_data_violations(path, "import http.client\nimport ssl\nimport websockets") == []
+    assert market_data_violations(path, "import kiteconnect")
+    assert market_data_violations(path, "def f(k):\n    k.place_order()")
+    assert market_data_violations("feeds/base.py", "from urllib.parse import urlencode") == []
+    assert market_data_violations("execution/brokers/zerodha.py", "import requests") == []
+
+
+def test_the_market_data_path_cannot_place_orders() -> None:
+    assert [v for path, source in _sources() for v in market_data_violations(path, source)] == []

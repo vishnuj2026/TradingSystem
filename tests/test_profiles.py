@@ -206,3 +206,28 @@ def test_every_other_profile_refuses_a_fixed_lot_size_policy(
     check_profile(config(mode, **fields), confirm_live=True)  # fine without the policy
     with pytest.raises(ProfileError, match="lot size policy"):
         check_profile(config(mode, lot_size_policy=FIXED_LOTS, **fields), confirm_live=True)
+
+
+# --- Credentials by profile (P1-5) -------------------------------------------------------
+
+DATA_FEED = {"name": "zerodha", "data_credentials": "zerodha_data"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"feed": DATA_FEED},
+        {"feed": DATA_FEED, "broker": SIMULATED},
+        {"broker": {"name": "simulated", "trading_credentials": "zerodha_trading"}},
+    ],
+)
+def test_backtest_refuses_any_credential_set(fields: dict[str, object]) -> None:
+    with pytest.raises(ProfileError, match="credentials"):
+        check_profile(config("backtest", **fields))
+
+
+@pytest.mark.parametrize("mode", ["record", "paper"])
+def test_record_and_paper_take_data_but_refuse_trading_credentials(mode: str) -> None:
+    check_profile(config(mode, feed=DATA_FEED))
+    with pytest.raises(ProfileError):
+        check_profile(config(mode, feed=DATA_FEED, broker=REAL))

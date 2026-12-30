@@ -1,6 +1,6 @@
 # Runbook: M1 real login (run by the owner)
 
-Status: DRAFT, 30 December 2026. **The login code does not exist yet** (P1-5), so only the first
+Status: DRAFT, 30 December 2026. **There is no login command yet** (see section 3), so only the first
 section can be done now. Decisions 37 and 46.
 
 **Calendar deadline:** calendar files covering 2028 must be added before **2 November 2027**. After
@@ -45,11 +45,20 @@ $env:DATA_ZERODHA_API_SECRET = [System.Net.NetworkCredential]::new("", $s).Passw
 **Assume there is no read-only credential** until Zerodha's documentation shows one (decision 46):
 treat the `DATA_` key as one that can place orders. Log in by hand; do not script the login.
 
-## 3. Login (after P1-5)
+## 3. Login (not possible yet)
 
-P1-5 adds the command and these steps: how to start the login, what Zerodha asks you to do by hand,
-how to see that the session is valid, how renewal is checked, and how to clear the variables
-afterwards.
+P1-5 built the login code but **no command that runs it**: its card listed none. Until a later card
+adds one, do not attempt a real login with this program.
+
+What the command will ask you to do by hand:
+
+1. Open `https://kite.zerodha.com/connect/login?v=3&api_key=YOUR_KEY` in your browser and log in
+   with your own second factor.
+2. The browser is redirected to your app's redirect URL. Its query holds a `request_token`, which
+   lasts only a few minutes. Give it to the command, and to nothing else.
+
+The session then lasts until 6 AM the next day. There is no automatic renewal for Zerodha: repeat
+the login.
 
 ## 4. What to report back
 

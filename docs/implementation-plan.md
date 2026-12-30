@@ -168,7 +168,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 
 **Tasks**
 
-- P7-1: real order adapter with place, modify and cancel, the order update stream, status mapping and a dry-run mode.
+- P7-1: real order adapter with place, modify and cancel, the order update stream, status mapping and a dry-run mode. It has a separate order transport with its own allow-list (the market-data transport stays unable to place orders), and it checks that the contract is still listed before an order is placed, because to\_broker takes no date. **Human review.**
 - P7-2: reconciliation of positions and orders, with mismatch handling.
 - P7-3: kill switch end to end, covering the operator command, maximum loss trigger and flatten policy.
 - P7-4: live safeguards: confirmation flag, small size caps, credential separation and a startup checklist.

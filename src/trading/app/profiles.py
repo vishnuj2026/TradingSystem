@@ -39,6 +39,11 @@ def check_profile(config: RunConfig, *, confirm_live: bool = False) -> None:
     if config.lot_size_policy is not None and config.mode is not Mode.BACKTEST:
         raise ProfileError(f"{config.mode} refuses a lot size policy: it is for backtests only")
     broker = config.broker
+    if config.mode is Mode.BACKTEST and (
+        config.feed.data_credentials is not None
+        or (broker is not None and broker.trading_credentials is not None)
+    ):
+        raise ProfileError("backtest loads no credentials")
     if config.mode is Mode.LIVE:
         if confirm_live is not True:
             raise ProfileError("live needs the explicit confirm flag")

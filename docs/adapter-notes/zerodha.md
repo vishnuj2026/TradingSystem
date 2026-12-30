@@ -140,6 +140,23 @@ WebSocket `wss://ws.kite.trade` (D:ws):
 - Byte order of the binary fields: not stated on the page (**not verified**; the library's
   `_unpack_int` is the reference).
 
+## Request formats (for P1-5)
+
+| Call | What is documented | Source |
+|---|---|---|
+| Stream URL | `wss://ws.kite.trade?api_key=xxx&access_token=xxxx` | D:ws |
+| Subscribe | Text frame `{"a": "subscribe", "v": [408065, 884737]}`, tokens as numbers | D:ws |
+| Unsubscribe | `a` is `unsubscribe`, `v` is a list of tokens (in a table, no example) | D:ws |
+| Mode | `{"a": "mode", "v": ["full", [408065]]}` | D:ws |
+| Token exchange | The example is `curl -d` with header `X-Kite-Version: 3`. A form body follows from `-d`; the page does not say so | D:user |
+| Token response | `{"status": "success", "data": {..., "access_token": ...}}` | D:user |
+| Logout | `api_key` and `access_token` in the query, header `X-Kite-Version`; answers `"data": true` | D:user |
+| Profile | `X-Kite-Version` and `Authorization` headers | D:user |
+| Quote keys | `i` repeated once per instrument, `?i=NSE:INFY&i=NSE:NIFTY+50` | D:quotes |
+| Candle parameters | `from`, `to` as `yyyy-mm-dd hh:mm:ss`; `continuous` and `oi` are 0 or 1; defaults when omitted are not stated | D:history |
+
+None of these was checked with a real request. The first real login and calls are the check.
+
 ## Historical candles (decision 34)
 
 `GET /instruments/historical/:instrument_token/:interval` with `from`, `to`

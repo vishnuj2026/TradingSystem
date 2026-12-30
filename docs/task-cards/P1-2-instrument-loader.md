@@ -33,7 +33,10 @@ Requirements:
 - A row that cannot be understood is rejected and counted, never guessed. Too many rejects fail
   the load (threshold to be agreed).
 - Parsing is separate from downloading, so that tests need no network.
-- The download takes its session from the `SessionManager` interface, if the broker requires one.
+- The download goes through `MarketDataTransport.instruments()` (P1-5), which adds the session
+  and returns the bytes as sent. The loader never sees a token.
+- The loader decompresses if needed and **caps the decompressed size**; over the cap, the load
+  fails (owner, 30 December 2026). The transport caps only what it receives.
 - Nothing is logged per row.
 
 Acceptance tests (must pass, on the made-up fixture):

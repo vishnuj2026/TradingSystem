@@ -205,3 +205,24 @@ def test_instrument_master_maps_as_of_a_date_and_answers_tick_size() -> None:
     assert tick_size.return_annotation == "Decimal"
     assert "tick_size" in interfaces.InstrumentMaster.__abstractmethods__
     assert issubclass(interfaces.InstrumentError, Exception)
+
+
+# --- The market data transport (P1-5) ----------------------------------------------------
+
+
+def test_the_transport_offers_named_data_calls_only() -> None:
+    assert interfaces.MarketDataTransport.__abstractmethods__ == {
+        "instruments", "quotes", "candles", "open_stream",
+    }
+    assert interfaces.MarketStream.__abstractmethods__ == {
+        "subscribe", "unsubscribe", "set_mode", "frames", "close",
+    }
+    interval = inspect.signature(interfaces.MarketDataTransport.candles).parameters["interval"]
+    assert interval.annotation == "CandleInterval"
+    assert [i.value for i in interfaces.CandleInterval] == [
+        "minute", "3minute", "5minute", "10minute", "15minute", "30minute", "60minute", "day",
+    ]
+    assert [k.value for k in interfaces.QuoteKind] == ["full", "ohlc", "ltp"]
+    assert [m.value for m in interfaces.StreamMode] == ["ltp", "quote", "full"]
+    for error in ("RequestRefused", "SessionRejected", "RateLimited"):
+        assert issubclass(getattr(interfaces, error), interfaces.TransportError)

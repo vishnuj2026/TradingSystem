@@ -14,7 +14,7 @@ As of 30 December 2026 (decisions 33 to 52).
 | 3 | P1-1 tables and storage | done | none | none | none |
 | done | P1-3 IDs and chain queries | done | P1-1 | none | none |
 | done | P1-9 lot size policy | done | none | none | none |
-| next | P1-5 session manager | approved, held | P1-6 | none for manual login | go-ahead, transport signature, real login |
+| next | P1-5 session manager | implemented, in review | P1-6 | none for manual login | review; a login command; real login |
 | later | P1-2 dump loader | draft | P1-1, P1-3, P1-6 | BFO; HTTP client | approval, redacted sample dump |
 | later | P1-4 daily refresh | draft | P1-2, P1-3, P1-5 | hosting and operating system | approval |
 | waiting | P1-7 cross-broker matching | draft | P1-2, P1-3 | second broker (deferred) | choose it, supply its dump |

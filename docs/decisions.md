@@ -279,6 +279,13 @@ override the older text.
     is allowed in backtest only: record, paper and live refuse it. P1-5 is a card update only,
     with the network interface and allow-list for review: a thin transport of our own, not the
     kiteconnect library, in the market-data path.
+53. P1-5 network design approved, all four points (owner, 30 December 2026), with additions: the
+    candle interval is an enum; the transport enforces the per-call key limits; responses are
+    size-capped and every call has a timeout; the instrument loader caps the decompressed size;
+    TLS uses a default verifying context; websockets must have redirects, environment proxies and
+    URL logging off, with a frame cap and an open timeout; the rate limiter uses the injected
+    clock; repr and str never show the key or token. The later live order adapter gets its own
+    order transport and allow-list, and checks that a contract is still listed before ordering.
 
 ## Open decisions
 
