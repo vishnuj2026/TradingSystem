@@ -52,6 +52,10 @@ Done when: pytest, ruff and mypy are clean.
 
 ## As built
 
+- `expiries` returns option expiries only (spec 5.3, chain queries), so every date it gives has
+  strikes. There is no query for futures expiries; the card that needs one adds it.
+- `contract` takes no date. **The resolver must check that the contract it gets is listed on the
+  day**, for example with `lot_size(instrument_id, day)`, which raises if it is not.
 - `SnapshotInstrumentMaster` takes an `InstrumentSnapshot`; the composition root loads it, because
   `instruments` may not import `storage`.
 - A question that cannot be answered raises `InstrumentError` (core/interfaces.py, new). Its

@@ -251,22 +251,24 @@ def test_strikes_with_uneven_spacing_come_back_in_order() -> None:
 
 
 def test_expiries_are_in_order_and_include_the_expiry_day_itself() -> None:
-    subject = master(FUTURE, CE, PE, INDEX)
+    subject = master(option("26000", "23", expiry=NEXT_EXPIRY), CE, PE, INDEX)
     assert subject.expiries("NIFTY", D1) == (EXPIRY, NEXT_EXPIRY)
     assert subject.expiries("NIFTY", EXPIRY) == (EXPIRY, NEXT_EXPIRY)
     assert subject.expiries("NIFTY", AFTER) == (NEXT_EXPIRY,)
 
 
+def test_an_expiry_with_only_a_future_is_not_a_chain_expiry() -> None:
+    subject = master(CE, FUTURE)  # FUTURE is the only contract of NEXT_EXPIRY
+    assert subject.expiries("NIFTY", D1) == (EXPIRY,)
+    with pytest.raises(InstrumentError):
+        subject.expiries("NIFTY", AFTER)
+
+
 def test_a_past_date_includes_contracts_that_have_since_expired(tmp_path: Path) -> None:
     store = SqliteInstrumentStore(tmp_path / "instruments.sqlite")
-    store.save([CE, FUTURE], datetime(2026, 3, 2, 8, tzinfo=EXCHANGE_TZ))
-    later = record(
-        FUTURE.instrument_id,
-        "13",
-        kind=InstrumentKind.FUT,
-        expiry=NEXT_EXPIRY,
-        valid_from=AFTER,
-    )
+    following = option("26000", "23", expiry=NEXT_EXPIRY)
+    store.save([CE, following], datetime(2026, 3, 2, 8, tzinfo=EXCHANGE_TZ))
+    later = option("26000", "23", expiry=NEXT_EXPIRY, valid_from=AFTER)
     store.save([later], datetime(2026, 3, 11, 8, tzinfo=EXCHANGE_TZ))
 
     subject = SnapshotInstrumentMaster(store.load(None, ["NIFTY"]))

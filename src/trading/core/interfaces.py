@@ -162,7 +162,8 @@ class InstrumentMaster(ABC):
     def tick_size(self, instrument_id: InstrumentId, on: date) -> Decimal: ...
 
     @abstractmethod
-    def expiries(self, underlying: str, on: date) -> Sequence[date]: ...
+    def expiries(self, underlying: str, on: date) -> Sequence[date]:
+        """Option expiries listed on that day, ascending. Futures expiries are not included."""
 
     @abstractmethod
     def strikes(self, underlying: str, expiry: date, on: date) -> Sequence[Decimal]:

@@ -47,7 +47,12 @@ class ChainIndex:
         return (r for r in self._records.get(underlying, ()) if listed_on(r, on))
 
     def expiries(self, underlying: str, on: date) -> Sequence[date]:
-        found = {r.expiry for r in self._listed(underlying, on) if r.expiry is not None}
+        # Option expiries only: every date returned here has strikes.
+        found = {
+            r.expiry
+            for r in self._listed(underlying, on)
+            if r.expiry is not None and r.opt_type is not None
+        }
         if not found:
             raise InstrumentError("no expiries are known for this underlying on this date")
         return tuple(sorted(found))
