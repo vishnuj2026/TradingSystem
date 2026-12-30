@@ -1,7 +1,6 @@
 # P1-3: Canonical IDs, chain queries and lot sizes
 
-Status: APPROVED with changes, 30 December 2026 (decision 50). **Waits for the owner's
-go-ahead. Do not implement yet.** Needs: P1-1.
+Status: DONE, 30 December 2026 (decisions 50 and 52). For the owner's review.
 
 Goal: the `InstrumentMaster` interface answers mapping, chain and lot-size questions as of a date.
 
@@ -9,7 +8,7 @@ Goal: the `InstrumentMaster` interface answers mapping, chain and lot-size quest
 
 | Item | State |
 |---|---|
-| P1-1 | Needed first. |
+| P1-1 | Done. |
 | `from_broker` date and tick-size query | Approved (decisions 38 and 50). |
 
 ## Contract changes (approved, decision 50)
@@ -50,3 +49,16 @@ Acceptance tests (must pass, on made-up data):
 - `from_broker` with an `as_of` before history starts returns None, with no default.
 
 Done when: pytest, ruff and mypy are clean.
+
+## As built
+
+- `SnapshotInstrumentMaster` takes an `InstrumentSnapshot`; the composition root loads it, because
+  `instruments` may not import `storage`.
+- A question that cannot be answered raises `InstrumentError` (core/interfaces.py, new). Its
+  messages carry no data values.
+- A contract is not listed after its expiry date, even if the last refresh is older than that.
+- `from_broker` tries tokens first, then symbols. `from_broker` and `contract` raise rather than
+  choose between two instruments.
+- `to_broker` takes no date, so it gives the mapping in the latest version, also for an expired
+  contract whose token the broker may since have reused. Order code must not rely on it to tell
+  whether a contract still trades.

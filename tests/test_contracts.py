@@ -194,3 +194,14 @@ def test_instrument_store_loads_by_snapshot_and_underlyings() -> None:
     assert list(save.parameters) == ["self", "records", "taken_at"]
     assert save.return_annotation == "str"
     assert {"load", "save"} <= interfaces.InstrumentStore.__abstractmethods__
+
+
+def test_instrument_master_maps_as_of_a_date_and_answers_tick_size() -> None:
+    from_broker = inspect.signature(interfaces.InstrumentMaster.from_broker)
+    assert list(from_broker.parameters) == ["self", "broker", "token_or_symbol", "as_of"]
+    assert from_broker.return_annotation == "InstrumentId | None"
+    tick_size = inspect.signature(interfaces.InstrumentMaster.tick_size)
+    assert list(tick_size.parameters) == ["self", "instrument_id", "on"]
+    assert tick_size.return_annotation == "Decimal"
+    assert "tick_size" in interfaces.InstrumentMaster.__abstractmethods__
+    assert issubclass(interfaces.InstrumentError, Exception)

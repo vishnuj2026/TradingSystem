@@ -135,17 +135,31 @@ class EventBus(ABC):
 # --- Instruments and sessions -----------------------------------------------------------
 
 
+class InstrumentError(SafeMessageError):
+    """The instrument master cannot answer. There is never a default value."""
+
+
 class InstrumentMaster(ABC):
-    """Canonical instruments, broker mappings and chain queries. As-of-date aware."""
+    """Canonical instruments, broker mappings and chain queries. As-of-date aware.
+
+    Methods that return a value raise InstrumentError when they cannot answer. from_broker and
+    contract return None when nothing matches, and raise if more than one instrument does.
+    """
 
     @abstractmethod
     def to_broker(self, instrument_id: InstrumentId, broker: BrokerName) -> BrokerInstrument: ...
 
     @abstractmethod
-    def from_broker(self, broker: BrokerName, token_or_symbol: str) -> InstrumentId: ...
+    def from_broker(
+        self, broker: BrokerName, token_or_symbol: str, as_of: date
+    ) -> InstrumentId | None:
+        """The instrument that broker token or symbol meant on that day. Tokens are reused."""
 
     @abstractmethod
     def lot_size(self, instrument_id: InstrumentId, on: date) -> int: ...
+
+    @abstractmethod
+    def tick_size(self, instrument_id: InstrumentId, on: date) -> Decimal: ...
 
     @abstractmethod
     def expiries(self, underlying: str, on: date) -> Sequence[date]: ...
