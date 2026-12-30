@@ -1,7 +1,8 @@
 """Structured logging: one JSON object per line, each with run_id and mode (spec section 4).
 
-No exception text is ever written. An HTTP error can carry a request header or a token, so a
-traceback is reduced to exception types and stack frames: no messages, notes or source lines.
+An HTTP error can carry a request header or a token, so a traceback is reduced to exception types
+and stack frames: no messages, notes or source lines. The one exception is the message of a
+SafeMessageError, which is redacted and written (decision 29).
 Field names and secret-shaped text are also redacted, as a safety net only. It does not replace
 the rule never to log secrets.
 """
@@ -24,6 +25,7 @@ from enum import Enum
 from types import TracebackType
 from typing import TextIO
 
+from trading.core.errors import SafeMessageError
 from trading.core.interfaces import Clock
 from trading.core.types import Mode
 
@@ -179,6 +181,8 @@ def _message(record: logging.LogRecord, error: BaseException | None) -> str:
     # Some libraries (asyncio for one) put the exception's own text in the message.
     if error is not None:
         for found in _chain(error):
+            if isinstance(found, SafeMessageError):
+                continue
             for render in (repr, str):
                 text = ""
                 with suppress(Exception):
@@ -191,7 +195,7 @@ def _message(record: logging.LogRecord, error: BaseException | None) -> str:
 def _argument(value: object, depth: int) -> object:
     """A message argument: exceptions and sensitive fields are removed, other types are kept."""
     if isinstance(value, BaseException):
-        return type(value).__name__
+        return _exception_text(value, type(value).__name__)
     if depth >= _MAX_DEPTH:
         return "..."
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -223,7 +227,7 @@ def _clean(value: object, depth: int) -> object:
     if isinstance(value, date | datetime):
         return value.isoformat()
     if isinstance(value, BaseException):
-        return type(value).__name__
+        return _exception_text(value, type(value).__name__)
     if depth >= _MAX_DEPTH:
         return "..."
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -236,6 +240,16 @@ def _clean(value: object, depth: int) -> object:
     if isinstance(value, list | tuple | set | frozenset):
         return [_clean(item, depth + 1) for item in value]
     return f"<{type(value).__name__}>"
+
+
+def _exception_text(error: BaseException, name: str) -> str:
+    """`name`, with the redacted message only if the class promised it is safe."""
+    message = ""
+    if isinstance(error, SafeMessageError):
+        with suppress(Exception):
+            message = _redact(str(error))
+    # Not 'name: message', which redaction would read as a value for a name such as SecretNotFound.
+    return f"{name}({message})" if message else name
 
 
 def _is_sensitive(name: object) -> bool:
@@ -282,7 +296,7 @@ def _describe(error: BaseException, seen: set[int]) -> list[str]:
         frames.append(f'  File "{code.co_filename}", line {traceback.tb_lineno}, in {code.co_name}')
         traceback = traceback.tb_next
     lines += frames[-_MAX_FRAMES:]
-    lines.append(type(error).__qualname__)
+    lines.append(_exception_text(error, type(error).__qualname__))
     if isinstance(error, BaseExceptionGroup):
         for member in error.exceptions:
             lines.append("-- group member --")

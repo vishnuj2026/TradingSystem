@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 from trading.core.config import RunConfig
+from trading.core.errors import SafeMessageError
 from trading.core.types import Mode
 
 SIMULATED_BROKER = "simulated"
@@ -17,7 +18,7 @@ _PROFILE_NAMES = frozenset(mode.value for mode in Mode)
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
-class ProfileError(Exception):
+class ProfileError(SafeMessageError):
     """The config is not allowed for its profile."""
 
 

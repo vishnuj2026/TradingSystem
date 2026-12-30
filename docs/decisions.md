@@ -155,6 +155,12 @@ interfaces.py, the specification and the tests. Until then these decisions overr
    in the secret name (DATA_<broker>_..., TRADING_<broker>_...), so a data feed cannot read
    trading keys. This is a real separation only if the broker issues separate read-only
    credentials, which is not verified. Human review required.
+29. Safe exception messages (30 December 2026). Exceptions that inherit `SafeMessageError`
+   (core/errors.py) promise their message never contains a variable value: no data value, secret,
+   outside response or other exception's text. Names (of fields, secrets, types, files), enum
+   members and configured limits are allowed. The logger writes their message through its
+   redaction. ConfigError, ProfileError, SecretNotFound and QueueFullError inherit it. Every other
+   exception is logged by type and stack frames only.
 
 ## Open decisions (needed before phase 1)
 

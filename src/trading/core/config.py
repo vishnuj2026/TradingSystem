@@ -14,6 +14,7 @@ from typing import Annotated, Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from trading.core.errors import SafeMessageError
 from trading.core.types import Mode
 
 # Compared with the end of a key, ignoring case, '_' and '-'. So access_token, apiKey and
@@ -24,7 +25,7 @@ Name = Annotated[str, Field(min_length=1)]
 CredentialSetName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 
 
-class ConfigError(Exception):
+class ConfigError(SafeMessageError):
     """The configuration cannot be used."""
 
 

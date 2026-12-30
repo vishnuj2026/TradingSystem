@@ -16,7 +16,13 @@ from typing import Any
 
 import pytest
 
+from trading.app.profiles import ProfileError
+from trading.core.bus import QueueFullError
 from trading.core.clock import EXCHANGE_TZ, SimClock
+from trading.core.config import ConfigError
+from trading.core.env_secrets import EnvSecretsProvider
+from trading.core.errors import SafeMessageError
+from trading.core.interfaces import SecretNotFound
 from trading.core.log_setup import configure_logging, make_run_id
 from trading.core.types import Mode
 
@@ -320,3 +326,57 @@ def test_timestamps_follow_the_injected_clock(stream: io.StringIO) -> None:
     clock.advance_to(datetime(2026, 12, 30, 4, 0, tzinfo=UTC))
     log.info("later")
     assert only(out)["ts"] == "2026-12-30T09:30:00+05:30"
+
+
+TEXT = "storage root must be set"
+
+
+@pytest.mark.parametrize(
+    "kind", [SafeMessageError, ConfigError, ProfileError, SecretNotFound, QueueFullError]
+)
+def test_a_safe_message_is_logged_and_identical_foreign_text_is_not(
+    kind: type[Exception], stream: io.StringIO
+) -> None:
+    for error in (kind(TEXT), RuntimeError(TEXT)):
+        log.error("failed: %s", error, exc_info=error, extra={"cause": error})
+    safe, foreign = records(stream)
+    shown = f"{kind.__name__}({TEXT})"
+    assert safe["message"] == f"failed: {shown}"
+    assert safe["cause"] == shown
+    assert safe["exception"].endswith(shown)
+    assert TEXT not in json.dumps(foreign)
+
+
+def test_a_safe_message_is_still_redacted(stream: io.StringIO) -> None:
+    error = SafeMessageError(f"refused: Authorization: token key:{FAKE}")
+    error.add_note(FAKE)  # notes are not covered by the promise
+    log.error("%s", error, exc_info=error, extra={"cause": error})
+    assert FAKE not in stream.getvalue()
+    assert "refused: Authorization: ***" in only(stream)["exception"]
+
+
+def test_a_foreign_cause_of_a_safe_error_stays_hidden(stream: io.StringIO) -> None:
+    try:
+        try:
+            raise KeyError(FAKE)
+        except KeyError as cause:
+            raise ConfigError(TEXT) from cause
+    except ConfigError as error:
+        log.error("bad config: %s", error, exc_info=error)
+    record = only(stream)
+    assert record["message"] == f"bad config: ConfigError({TEXT})"
+    assert "KeyError" in record["exception"]
+    assert FAKE not in stream.getvalue()
+
+
+def test_queue_full_is_still_a_runtime_error() -> None:
+    assert issubclass(QueueFullError, RuntimeError)
+
+
+def test_the_secrets_providers_message_survives_redaction(stream: io.StringIO) -> None:
+    with pytest.raises(SecretNotFound) as caught_error:
+        EnvSecretsProvider({}).get("TRADING_ZERODHA_ACCESS_TOKEN")
+    log.error("login failed: %s", caught_error.value)
+    assert only(stream)["message"] == (
+        "login failed: SecretNotFound(secret 'TRADING_ZERODHA_ACCESS_TOKEN' is not set)"
+    )

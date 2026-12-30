@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NamedTuple
 
+from trading.core.errors import SafeMessageError
 from trading.core.events import Event, SystemAlert
 from trading.core.interfaces import E, EventBus
 from trading.core.types import Severity
@@ -23,7 +24,7 @@ QUEUE_SOURCE = "event_queue"  # the fault source used when the queue is full
 _log = logging.getLogger(__name__)
 
 
-class QueueFullError(RuntimeError):
+class QueueFullError(SafeMessageError, RuntimeError):
     """publish() refused an event because the queue is at its maximum depth."""
 
 

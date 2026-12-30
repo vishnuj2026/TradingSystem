@@ -123,6 +123,8 @@ Secrets come from environment variables or a secrets store, never from config fi
 
 **Profile guards** (app/profiles.py): live needs an explicit confirm flag given outside the file, and an order broker that is present and is not the simulated one. Backtest and paper allow only the simulated broker and no trading credentials. Record allows no strategies and no order broker. The storage folder is derived from the profile (root/backtest/run\_id, root/paper, root/live, root/record) and cannot be configured, and the root may not contain '..' or a folder named after a profile.
 
+**4.7 Logging.** One JSON object per line with run\_id and mode. Never log per tick or per bar; log events only. Exceptions are logged by type and stack frames; only a SafeMessageError has its message written, after redaction. Live and record runs also write the log to a file in the run's storage folder.
+
 ## 5. Module specifications
 
 ### 5.1 Composition root and configuration

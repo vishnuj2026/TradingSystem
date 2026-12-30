@@ -13,6 +13,7 @@ Files to create or change:
 - config/example-backtest.yaml
 - tests/test_engine.py, tests/golden_replay/test_determinism.py
 - src/trading/core/clock.py, tests/test_clock.py (only for `SimClock.timers_fired`)
+- src/trading/core/log_setup.py, tests/test_logging.py (only for the log file)
 
 Do not change: contract files.
 
@@ -34,6 +35,10 @@ Requirements:
 - Handlers take event time from `event.ts`, never from `clock.now()`.
 - The profile guards in app/profiles.py (P0-3) run before anything is built.
 - `python -m trading --config <file>` runs the toy loop.
+- Live and record runs also write the log to a file, `<run_id>.log`, in the run's storage folder
+  (`storage_namespace`), with the same format and redaction as stderr. Phase 0 refuses both
+  profiles, so this is built and tested as an option of `configure_logging` and in the engine's
+  choice of path.
 
 Details:
 - Only the backtest profile with fake components works in Phase 0. Paper and record refuse with
@@ -65,6 +70,8 @@ Acceptance tests (must pass):
 - Ticks pass from the fake source through the bus, and a timer fires at its simulated time.
 - The same input gives the same event sequence twice.
 - Paper, record and live refuse to start as above.
+- The log file for live and record is inside the run's storage folder and contains no fake secret
+  that was logged; backtest and paper get no log file.
 - A failing critical handler or critical timer stops the engine; the command exits non-zero.
 - Runs in CI with no network and no credentials.
 

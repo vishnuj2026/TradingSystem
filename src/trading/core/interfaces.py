@@ -17,6 +17,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import ClassVar, Protocol, TypeVar, runtime_checkable
 
+from trading.core.errors import SafeMessageError
 from trading.core.events import (
     BarEvent,
     Event,
@@ -54,7 +55,7 @@ E = TypeVar("E", bound=Event)
 # --- Secrets ----------------------------------------------------------------------------
 
 
-class SecretNotFound(Exception):
+class SecretNotFound(SafeMessageError):
     """The named secret is missing or empty. The message carries the name, never a value."""
 
 

@@ -108,6 +108,10 @@ Dependencies point one way: strategy, then feature engine, then hub, then feed. 
   `instrument_id`, never a symbolic spec.
 - Use bounded data structures in anything that runs all day. No unbounded lists or dicts of ticks.
 - Log with the structured logger. Never log secrets, tokens or full request headers.
+- Never log per tick or per bar, at any level. Log events only: things that happen occasionally,
+  such as orders, fills, state changes and faults.
+- A logged exception shows its type and stack only. Inherit `SafeMessageError` (core/errors.py)
+  only if the message can never contain a data value or a secret.
 
 ## Testing rules
 
