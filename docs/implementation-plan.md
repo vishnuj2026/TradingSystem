@@ -179,6 +179,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 
 - (a) Live refuses to start with a fake notifier; a real notifier is required.
 - (b) In live, a clock reporter failure forces the event bus into the faulted state, so critical handlers (kill switch, journal) still run, instead of halting all dispatch. The backtest behaviour stays as it is.
+- (c) A rejected session must not block the event loop: `ensure_valid` does its network check off the loop thread, and applies the state change and publishes events on the loop thread (the bus is single-threaded). **Due before feeds are wired**, so before paper and record, not only before live.
 
 **Milestone M7:** the first live order at 1 lot is filled and reconciled; then 10 live trading days at 1 lot with no reconciliation mismatch and no unexplained reject.
 

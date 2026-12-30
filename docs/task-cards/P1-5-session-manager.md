@@ -1,7 +1,7 @@
 # P1-5: Session manager and the Zerodha session provider
 
-Status: IMPLEMENTED, 30 December 2026, waiting for review (decisions 50, 52 and 53). Needs: P1-6
-(done).
+Status: DONE, approved by the owner 30 December 2026 (decisions 50, 52 and 53). Needs: P1-6
+(done). Open follow-ups: the login command (P1-10) and decision 32 (c).
 
 Goal: the system holds a valid Zerodha session from the owner's daily login, and the token never
 leaks.

@@ -1,6 +1,6 @@
 # Runbook: M1 real login (run by the owner)
 
-Status: DRAFT, 30 December 2026. **There is no login command yet** (see section 3), so only the first
+Status: DRAFT, 30 December 2026. **There is no login command yet** (P1-10, section 3), so only the first
 section can be done now. Decisions 37 and 46.
 
 **Calendar deadline:** calendar files covering 2028 must be added before **2 November 2027**. After
@@ -45,20 +45,38 @@ $env:DATA_ZERODHA_API_SECRET = [System.Net.NetworkCredential]::new("", $s).Passw
 **Assume there is no read-only credential** until Zerodha's documentation shows one (decision 46):
 treat the `DATA_` key as one that can place orders. Log in by hand; do not script the login.
 
-## 3. Login (not possible yet)
+## 3. Daily login (not possible yet)
 
-P1-5 built the login code but **no command that runs it**: its card listed none. Until a later card
-adds one, do not attempt a real login with this program.
+**The command is not built.** Card P1-10 is a draft. Until it is built and reviewed, do not attempt
+a real login with this program. These are the planned steps.
 
-What the command will ask you to do by hand:
+Set the two variables of section 2 in a PowerShell window, set no `TRADING_` variable, and run, from
+the repository folder:
 
-1. Open `https://kite.zerodha.com/connect/login?v=3&api_key=YOUR_KEY` in your browser and log in
-   with your own second factor.
-2. The browser is redirected to your app's redirect URL. Its query holds a `request_token`, which
-   lasts only a few minutes. Give it to the command, and to nothing else.
+```
+.venv\Scripts\python.exe -m trading.tools.login
+```
 
-The session then lasts until 6 AM the next day. There is no automatic renewal for Zerodha: repeat
-the login.
+1. The command shows the login page address. It contains your API key, so do not screenshot or
+   share it.
+2. Open the address in your browser and log in with your own second factor.
+3. The browser is redirected to your app's redirect URL. Use one that you control. Copy the whole
+   address from the address bar.
+4. Paste it at the hidden prompt. Nothing appears while you paste; press Enter. Do not give it to
+   anything else and do not type it as part of a command. It lasts only a few minutes and works
+   once.
+5. The command logs in, checks the session, downloads the instrument list, saves it and logs out.
+   It prints only the state, the expiry time and, on failure, the error type.
+
+If it fails, run it again and log in again. If it reports that logout failed, or you closed the
+window before it finished, end the session with "logout from all devices" in Kite web (what the
+documentation calls a master logout); otherwise it lasts until 6 AM the next day.
+
+Afterwards clear the variables, or close the window:
+
+```
+Remove-Item Env:DATA_ZERODHA_API_KEY, Env:DATA_ZERODHA_API_SECRET
+```
 
 ## 4. What to report back
 

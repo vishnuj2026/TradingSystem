@@ -171,12 +171,16 @@ interfaces.py, the specification and the tests. Until then these decisions overr
     not checked. Regular hours 09:15-15:30 are the owner's
     choice and not taken from a circular. The 29 October 2027 Muhurat session is left out
     until its timings are announced.
-32. Live-readiness items (30 December 2026). Both must be done before the live profile is allowed
-    to start. Neither is built in Phase 0. Human review required.
+32. Live-readiness items (30 December 2026). All must be done before the live profile is allowed
+    to start. None is built yet. Human review required.
     (a) Live refuses to start with a fake notifier; a real notifier is required.
     (b) In live, a clock reporter failure (decision 22) must force the event bus into the faulted
     state, so that critical handlers (kill switch, journal) still run, instead of halting all
     dispatch. The backtest behaviour stays as it is: nothing more is delivered.
+    (c) A rejected session must not block the event loop (owner, after the P1-5 review).
+    `ensure_valid` does its network check off the loop thread, and applies the state change and
+    publishes its events on the loop thread, because the bus is single-threaded. **It must be done
+    before feeds are wired**, which is earlier than live: paper and record use feeds too.
     Also from the P0-7 review: `kill()` tells the owner once, like a fault, and still logs. A
     failing notifier does not stop the kill.
 
