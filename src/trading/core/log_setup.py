@@ -22,6 +22,7 @@ from contextlib import suppress
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import Enum
+from pathlib import Path
 from types import TracebackType
 from typing import TextIO
 
@@ -79,23 +80,33 @@ def configure_logging(
     clock: Clock,
     level: int = logging.INFO,
     stream: TextIO | None = None,
+    log_file: Path | None = None,
 ) -> None:
     """Send every log record to `stream` (stderr) as JSON. Safe to call again.
+
+    With `log_file`, the same lines are also appended to that file; its folder is created.
 
     Also takes over warnings and uncaught exceptions, which would otherwise be printed with
     their text. `clock` gives `ts`, so a backtest logs simulated time.
     """
-    handler = _Handler(stream)
-    handler.setFormatter(_JsonFormatter(run_id, mode, clock))
+    handlers: list[logging.Handler] = [_Handler(stream)]
+    if log_file is not None:  # opened first, so a failure leaves the earlier setup in place
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(_FileHandler(log_file, encoding="utf-8"))
+    formatter = _JsonFormatter(run_id, mode, clock)
     root = logging.getLogger()
     console = (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__)
     for old in root.handlers[:]:
         # An earlier call of ours, or a plain console handler that would write unredacted text.
-        if isinstance(old, _Handler) or (
+        if isinstance(old, _Handler | _FileHandler) or (
             isinstance(old, logging.StreamHandler) and old.stream in console
         ):
             root.removeHandler(old)
-    root.addHandler(handler)
+            if isinstance(old, _FileHandler):
+                old.close()
+    for handler in handlers:
+        handler.setFormatter(formatter)
+        root.addHandler(handler)
     root.setLevel(level)
     logging.captureWarnings(True)
     sys.excepthook = _uncaught
@@ -123,11 +134,20 @@ def _unraisable(args: sys.UnraisableHookArgs) -> None:
     _log.error("exception that could not be raised", exc_info=args.exc_value)
 
 
+def _report_unwritten(record: logging.LogRecord) -> None:
+    # logging's default prints the message and its arguments as they are.
+    with suppress(Exception):
+        sys.stderr.write(f"a log record from {record.name} could not be written\n")
+
+
 class _Handler(logging.StreamHandler[TextIO]):
     def handleError(self, record: logging.LogRecord) -> None:
-        # The default prints the message and its arguments as they are.
-        with suppress(Exception):
-            sys.stderr.write(f"a log record from {record.name} could not be written\n")
+        _report_unwritten(record)
+
+
+class _FileHandler(logging.FileHandler):
+    def handleError(self, record: logging.LogRecord) -> None:
+        _report_unwritten(record)
 
 
 class _JsonFormatter(logging.Formatter):

@@ -1,0 +1,229 @@
+"""The composition root (spec section 5.1). The only place that knows the run profile.
+
+Phase 0 builds one thing: a backtest of the toy loop, where a fake tick source drives a SimClock.
+The source is also the replay driver: it moves the clock from timer to timer between ticks, so a
+timer fires at its simulated time and before a later tick.
+
+A critical fault, or the kill switch, stops the run. Nothing calls reset_fault() here: a backtest
+with a fault ends FAILED (decision 21).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+
+from trading.app.fakes import (
+    FAKE_START,
+    REPLAY_FEED,
+    FakeJournal,
+    FakeNotifier,
+    ToyStrategy,
+    fake_ticks,
+)
+from trading.app.profiles import ProfileError, check_profile, storage_namespace
+from trading.core.bus import Fault, InProcessEventBus
+from trading.core.clock import RealClock, SimClock
+from trading.core.config import RunConfig
+from trading.core.errors import SafeMessageError
+from trading.core.events import Event, KillSwitchTriggered, SystemAlert, TickEvent
+from trading.core.log_setup import make_run_id
+from trading.core.types import Mode, Severity
+
+MAX_TIMERS_WITHOUT_PROGRESS = 1000
+_HEARTBEAT = timedelta(seconds=5)
+_TOY_TICKS = 30
+
+_log = logging.getLogger(__name__)
+
+
+class Notifier(Protocol):
+    """Tells the owner directly, without the bus."""
+
+    def notify(self, message: str) -> None: ...
+
+
+class RunStatus(StrEnum):
+    NOT_STARTED = "NOT_STARTED"
+    RUNNING = "RUNNING"
+    FINISHED = "FINISHED"  # the data ran out
+    STOPPED = "STOPPED"  # stop() was called
+    KILLED = "KILLED"  # the kill switch
+    FAILED = "FAILED"  # a critical fault or an error
+
+
+class ReplayError(SafeMessageError, RuntimeError):
+    """The replay cannot go on."""
+
+
+class Engine:
+    """Build one with build_engine()."""
+
+    def __init__(
+        self,
+        *,
+        run_id: str,
+        log_file: Path | None,
+        ticks: Sequence[TickEvent],
+        notifier: Notifier,
+    ) -> None:
+        self.run_id = run_id
+        self.log_file = log_file
+        self.status = RunStatus.NOT_STARTED
+        self._ticks = ticks
+        self._notifier = notifier
+        self._notified: list[object] = []  # fault sources the owner has been told about
+
+        self.bus = InProcessEventBus(self._on_fault)
+        self.clock = SimClock(
+            ticks[0].ts if ticks else FAKE_START,
+            self.bus.report_critical_failure,
+            lambda: self.bus.faulted,
+            self._on_reporter_failed,
+        )
+        self.journal = FakeJournal()
+        self.strategy = ToyStrategy()
+
+        # Every subscription states `critical` (decision 21).
+        self.bus.subscribe(KillSwitchTriggered, self._on_kill_switch, critical=True)
+        self.bus.subscribe(Event, self.journal.record, critical=True)
+        self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
+
+    def start(self) -> None:
+        """Run to the end of the data, or until stopped, killed or failed."""
+        if self.status is not RunStatus.NOT_STARTED:
+            raise ReplayError(f"an engine starts only once; this one is {self.status}")
+        self.status = RunStatus.RUNNING
+        self.clock.call_at(self.clock.now() + _HEARTBEAT, self._heartbeat)
+        try:
+            self._replay()
+        except Exception:
+            self.status = RunStatus.FAILED
+            raise
+        if self._running():
+            self.status = RunStatus.FINISHED
+
+    def stop(self) -> None:
+        """Accept no more events. Does nothing if the run has already ended."""
+        if self.status in (RunStatus.NOT_STARTED, RunStatus.RUNNING):
+            self.status = RunStatus.STOPPED
+            _log.info("engine stopped")
+
+    def kill(self, reason: str = "operator") -> None:
+        """The kill switch. Until the risk engine exists it only stops the engine."""
+        _log.critical("kill switch: %s; stopping", reason)
+        if self.status is not RunStatus.FAILED:
+            self.status = RunStatus.KILLED
+
+    def _running(self) -> bool:
+        # A method, because mypy would otherwise assume a handler cannot change the status.
+        return self.status is RunStatus.RUNNING
+
+    def _replay(self) -> None:
+        for tick in self._ticks:
+            self._run_timers_until(tick.ts)
+            if not self._running():
+                return
+            self.clock.advance_to(tick.ts)
+            self.bus.publish(tick)
+            self._dispatch()
+        self._run_timers_until(self.clock.now())  # those registered for the last tick's time
+
+    def _run_timers_until(self, limit: datetime) -> None:
+        reached = self.clock.now()
+        fired_before = self.clock.timers_fired
+        while self._running():
+            due = self.clock.next_due()
+            if due is None or due > limit:
+                return
+            if due > reached:
+                reached, fired_before = due, self.clock.timers_fired
+            self.clock.advance_to(due)
+            self._dispatch()
+            if self.clock.timers_fired - fired_before > MAX_TIMERS_WITHOUT_PROGRESS:
+                raise ReplayError(
+                    f"more than {MAX_TIMERS_WITHOUT_PROGRESS} timers fired "
+                    "without the time moving"
+                )
+
+    def _dispatch(self) -> None:
+        # After an unreportable failure the bus does not know it should hold non-critical
+        # handlers back, so nothing more is delivered.
+        if not self.clock.reporter_failed:
+            self.bus.dispatch_pending()
+
+    def _heartbeat(self) -> None:
+        now = self.clock.now()
+        self.bus.publish(
+            SystemAlert(ts=now, severity=Severity.INFO, message="heartbeat", module=__name__)
+        )
+        self.clock.call_at(now + _HEARTBEAT, self._heartbeat)
+
+    def _on_kill_switch(self, event: KillSwitchTriggered) -> None:
+        self.kill(f"{event.triggered_by}: {event.reason}")
+
+    def _on_fault(self, fault: Fault) -> None:
+        self._fail(fault.source, fault.message)
+
+    def _on_reporter_failed(self) -> None:
+        self._fail(self, "a critical timer failed and the failure could not be reported")
+
+    def _fail(self, source: object, message: str) -> None:
+        _log.critical("%s; stopping", message)
+        self.status = RunStatus.FAILED
+        if source in self._notified:
+            return
+        self._notified.append(source)
+        try:
+            self._notifier.notify(message)
+        except Exception:
+            _log.critical("the notifier failed: the owner has not been told", exc_info=True)
+
+
+def log_file_path(config: RunConfig, run_id: str) -> Path | None:
+    """Live and record also log to a file in their storage folder; the others do not."""
+    if config.mode in (Mode.LIVE, Mode.RECORD):
+        return storage_namespace(config, run_id) / f"{run_id}.log"
+    return None
+
+
+def build_engine(
+    config: RunConfig,
+    *,
+    confirm_live: bool = False,
+    notifier: Notifier | None = None,
+    ticks: Sequence[TickEvent] | None = None,
+) -> Engine:
+    """Check the profile, then build the engine for it. Raises ProfileError and builds nothing.
+
+    `notifier` and `ticks` default to the Phase 0 fakes.
+    """
+    check_profile(config, confirm_live=confirm_live)
+    if config.mode is not Mode.BACKTEST:
+        raise ProfileError(f"{config.mode} is not implemented yet")
+    if config.feed.name != REPLAY_FEED or config.strategies:
+        raise ProfileError(
+            f"not implemented: a backtest takes only feed '{REPLAY_FEED}' and no strategies"
+        )
+    run_id = _new_run_id(config.mode)
+    return Engine(
+        run_id=run_id,
+        log_file=log_file_path(config, run_id),
+        ticks=fake_ticks(_TOY_TICKS) if ticks is None else ticks,
+        notifier=FakeNotifier() if notifier is None else notifier,
+    )
+
+
+def _new_run_id(mode: Mode) -> str:
+    # A run id carries the real start time in every profile, so it cannot come from the SimClock.
+    loop = asyncio.new_event_loop()
+    try:
+        wall = RealClock(loop, lambda *_: None, lambda: False, lambda: None)
+        return make_run_id(mode, wall)
+    finally:
+        loop.close()

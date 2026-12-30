@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -380,3 +381,32 @@ def test_the_secrets_providers_message_survives_redaction(stream: io.StringIO) -
     assert only(stream)["message"] == (
         "login failed: SecretNotFound(secret 'TRADING_ZERODHA_ACCESS_TOKEN' is not set)"
     )
+
+
+def test_a_log_file_gets_the_same_redacted_lines_as_the_stream(
+    stream: io.StringIO, tmp_path: Path
+) -> None:
+    path = tmp_path / "runs" / "one.log"  # the folder does not exist yet
+    out = io.StringIO()
+    for _ in range(2):  # configuring again must not duplicate lines
+        configure_logging(
+            run_id=RUN_ID, mode=Mode.LIVE, clock=sim_clock(), stream=out, log_file=path
+        )
+    log.info("access_token=%s", FAKE, extra={"api_key": FAKE})
+    try:
+        raise RuntimeError(FAKE)
+    except RuntimeError:
+        log.exception("failed")
+    assert len(records(out)) == 2
+    assert path.read_text(encoding="utf-8") == out.getvalue()
+    assert FAKE not in out.getvalue()
+
+
+def test_configuring_without_a_file_stops_writing_the_earlier_one(
+    stream: io.StringIO, tmp_path: Path
+) -> None:
+    path = tmp_path / "one.log"
+    configure_logging(run_id=RUN_ID, mode=Mode.LIVE, clock=sim_clock(), log_file=path)
+    configure_logging(run_id=RUN_ID, mode=Mode.LIVE, clock=sim_clock(), stream=io.StringIO())
+    log.info("later")
+    assert path.read_text(encoding="utf-8") == ""

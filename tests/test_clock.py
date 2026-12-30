@@ -578,3 +578,17 @@ def test_real_clock_calls_on_reporter_failed_once() -> None:
         assert calls == ["stop"]
 
     asyncio.run(run())
+
+
+def test_timers_fired_counts_the_callbacks_that_ran() -> None:
+    clock, harness = make_sim()
+    assert clock.timers_fired == 0
+    clock.call_at(at(1), ignore)
+    clock.call_at(at(2), ignore).cancel()
+    clock.call_at(at(3), square_off)
+    clock.call_at(at(4), square_off, critical=True)  # this failure faults the bus
+    clock.call_at(at(5), ignore)  # dropped, so it does not count
+    clock.call_at(at(6), ignore, critical=True)
+    clock.advance_to(at(10))
+    assert harness.bus.faulted
+    assert clock.timers_fired == 4

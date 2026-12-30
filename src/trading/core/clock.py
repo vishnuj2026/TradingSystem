@@ -60,6 +60,7 @@ class _Timer(TimerHandle):
         self.fn = fn
         self.critical = critical
         self.cancelled = False
+        self.ran = False  # True once the callback has been called, even if it failed
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -78,6 +79,7 @@ class _Timer(TimerHandle):
                 self.due.isoformat(),
             )
             return True
+        self.ran = True
         try:
             self.fn()
         except Exception as error:
@@ -156,10 +158,16 @@ class SimClock(_TimerClock):
         self._timers: list[_Timer] = []  # a heap
         self._deferred: list[_Timer] = []  # registered during an advance and already due
         self._registered = 0
+        self._fired = 0
         self._advancing = False
 
     def now(self) -> datetime:
         return self._now
+
+    @property
+    def timers_fired(self) -> int:
+        """Callbacks run so far. The replay driver uses it to see that time still moves."""
+        return self._fired
 
     def call_at(
         self, ts: datetime, fn: Callable[[], None], *, critical: bool = False
@@ -192,6 +200,7 @@ class SimClock(_TimerClock):
                 if not timer.cancelled:
                     self._now = max(self._now, timer.due)
                     self._run(timer)
+                    self._fired += timer.ran
             self._now = target
         finally:
             self._advancing = False
