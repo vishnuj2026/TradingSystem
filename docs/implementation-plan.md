@@ -64,6 +64,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P0-5: trading calendar with per-exchange sessions, holidays and expiry rules loaded from versioned data files.
 - P0-6: structured logging with run\_id and mode on every record.
 - P0-7: composition root skeleton with fake components, and the command-line entry point.
+- P0-8: secret scanning in continuous integration (draft card, not yet approved).
 
 **Milestone M0:** a toy loop driven by SimClock and a fake tick source passes events through the bus in continuous integration, and a determinism test shows the same input gives the same output.
 
@@ -77,7 +78,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P1-2: loader for the first broker’s instrument dump, covering NFO and, if supported, BFO, normalised to structured fields.
 - P1-3: canonical ID builder, chain queries, versioned lot sizes, and permanent retention of expired contracts.
 - P1-4: sanity checks, a daily refresh job, and refusal to start when the refresh fails.
-- P1-5: session manager base class and the first broker’s session provider, with login, token handling, health events, audit log and secrets handling (section 5.18).
+- P1-5: session manager base class and the first broker’s session provider, with login, token handling, health events, audit log and secrets handling (section 5.18). Secrets are loaded by role, with the role in the name (DATA\_<broker>\_..., TRADING\_<broker>\_...), so a data feed cannot read trading keys (decision 28). Check whether the broker issues separate read-only credentials; without them the separation is by name only. **Human review.**
 - P1-6: adapter notes document for the first broker.
 - P1-7: cross-broker matching tested against a saved dump from a second broker, used as a fixture.
 
@@ -120,7 +121,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 **Tasks**
 
 - P4-1: Strategy base class, read-only Context, strategy loader and registry, parameter validation, and the exception isolation wrapper. Include the resume step: after a reset, and only after warmup gating re-opens, each strategy re-arms its own timers (decision 24; needs a contract change to Strategy).
-- P4-2: Supertrend strategy per section 5.8, including time rules, expiry-day rule and exits by held instrument. Re-arm any strategy timers in the resume step; its square-off exit is a strategy time exit and stops while faulted (decision 25).
+- P4-2: Supertrend strategy per section 5.8, including time rules, expiry-day rule and exits by held instrument. Re-arm any strategy timers in the resume step; its square-off exit is a strategy time exit and stops while faulted (decision 25). The strategy exit time is a config value (proposed default 15:15, not checked against the broker's auto-square-off).
 - P4-3: signal-only run on underlying data, with no orders, comparing every signal to an independent calculation.
 
 **Milestone M4:** the signal list matches the independent calculation exactly, and a deliberately broken strategy is disabled without stopping the engine.
@@ -132,8 +133,8 @@ Pulling the recorder forward differs from section 12 of the specification, which
 **Tasks**
 
 - P5-1: contract resolver with AbsoluteStrike, AtmOffset and PremiumTarget, expiry rules, stale-spot rejection and ResolvedOrder.
-- P5-2: risk engine with limits, quote sanity checks and the kill switch. While faulted or kill-switched, reject any order that does not reduce exposure; only cancels and flatten orders pass. The code that turns a kill-switch flatten request into orders is critical and uses held instrument ids, never the entry resolver. The end-of-day square-off safety net is a critical timer on this side that builds exits from held instrument ids on the flatten path, never through a strategy or the entry resolver (decision 25). **Human review.**
-- P5-3: order manager with the state machine, idempotent tags, freeze-quantity slicing and persistence. While faulted or kill-switched, send only cancels and flatten orders, and reject any other order that does not reduce exposure, including orders approved before the fault. The code that turns a kill-switch flatten request into orders is critical and uses held instrument ids, never the entry resolver. The end-of-day square-off safety net is a critical timer on this side that builds exits from held instrument ids on the flatten path, never through a strategy or the entry resolver (decision 25). **Human review.**
+- P5-2: risk engine with limits, quote sanity checks and the kill switch. While faulted or kill-switched, reject any order that does not reduce exposure; only cancels and flatten orders pass. The code that turns a kill-switch flatten request into orders is critical and uses held instrument ids, never the entry resolver. The end-of-day square-off safety net is a critical timer on this side that builds exits from held instrument ids on the flatten path, never through a strategy or the entry resolver (decision 25). The safety net sends only the held quantity minus working exit quantity, after cancelling stale working exits; a cancel not yet confirmed still counts as working. Its time is a config value (proposed default 15:20, later than the strategy exit, not checked against the broker's auto-square-off) (decision 27). **Human review.**
+- P5-3: order manager with the state machine, idempotent tags, freeze-quantity slicing and persistence. While faulted or kill-switched, send only cancels and flatten orders, and reject any other order that does not reduce exposure, including orders approved before the fault. The code that turns a kill-switch flatten request into orders is critical and uses held instrument ids, never the entry resolver. The end-of-day square-off safety net is a critical timer on this side that builds exits from held instrument ids on the flatten path, never through a strategy or the entry resolver (decision 25). Every exit order is reduce-only: reject any order that would take a position past flat, counting working exit quantity. Marking an order as an exit may need a contract change (decision 27). **Human review.**
 - P5-4: simulated broker with fill rules, slippage, a versioned cost table, expiry settlement and a margin check.
 - P5-5: portfolio and PnL with attribution by strategy.
 - P5-6: backtest reports with equity curve, drawdown, and a trade log showing the intent next to the resolved contract.

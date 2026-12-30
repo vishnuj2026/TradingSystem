@@ -31,7 +31,7 @@ Requirements:
 
 Profile guards (app/profiles.py):
 - Profiles are backtest, paper, live and record.
-- Live requires an explicit confirm flag.
+- Live requires an explicit confirm flag, and a broker that is present and not `simulated`.
 - Backtest and paper reject a real order broker and any reference to trading credentials.
 - Record rejects strategies and any order broker.
 - Each profile has its own storage namespace; two profiles cannot share one.

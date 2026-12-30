@@ -145,6 +145,16 @@ interfaces.py, the specification and the tests. Until then these decisions overr
 26. Reporter failure callback (30 December 2026). Both clocks take `on_reporter_failed`, called
    once on the first reporter failure; `reporter_failed` stays. No Clock interface change. The
    engine wires it to stop immediately.
+27. Reduce-only exits (30 December 2026). Every exit order is reduce-only. The order manager
+   rejects any order that would take a position past flat. The end-of-day safety net sends only
+   the held quantity minus the quantity in working exit orders; stale working exits are cancelled
+   at safety-net time and the remainder flattened. The strategy exit time (proposed default 15:15)
+   and the safety-net time (proposed default 15:20) are config values, not constants. Both are
+   unverified against the broker's own auto-square-off time. Human review required.
+28. Secrets by role (30 December 2026). The session manager loads secrets by role, with the role
+   in the secret name (DATA_<broker>_..., TRADING_<broker>_...), so a data feed cannot read
+   trading keys. This is a real separation only if the broker issues separate read-only
+   credentials, which is not verified. Human review required.
 
 ## Open decisions (needed before phase 1)
 

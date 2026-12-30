@@ -90,3 +90,17 @@ def test_each_profile_has_its_own_storage_namespace() -> None:
 def test_a_run_id_cannot_leave_the_namespace(run_id: str) -> None:
     with pytest.raises(ProfileError):
         storage_namespace(config("backtest"), run_id)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"broker": SIMULATED},
+        {"broker": {"name": "Simulated"}},
+        {"broker": {"name": " simulated "}},
+    ],
+)
+def test_live_needs_a_real_broker(fields: dict[str, object]) -> None:
+    with pytest.raises(ProfileError, match="real broker"):
+        check_profile(config("live", **fields), confirm_live=True)

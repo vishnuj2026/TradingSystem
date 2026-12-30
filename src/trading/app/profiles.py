@@ -32,6 +32,9 @@ def check_profile(config: RunConfig, *, confirm_live: bool = False) -> None:
     if config.mode is Mode.LIVE:
         if confirm_live is not True:
             raise ProfileError("live needs the explicit confirm flag")
+        # Looser than the backtest rule on purpose: 'Simulated' must not pass as a real broker.
+        if broker is None or broker.name.strip().lower() == SIMULATED_BROKER:
+            raise ProfileError("live needs a real broker")
     elif config.mode is Mode.RECORD:
         if config.strategies:
             raise ProfileError("record takes no strategies")
