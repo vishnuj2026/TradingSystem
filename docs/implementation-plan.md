@@ -120,7 +120,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 **Tasks**
 
 - P4-1: Strategy base class, read-only Context, strategy loader and registry, parameter validation, and the exception isolation wrapper. Include the resume step: after a reset, and only after warmup gating re-opens, each strategy re-arms its own timers (decision 24; needs a contract change to Strategy).
-- P4-2: Supertrend strategy per section 5.8, including time rules, expiry-day rule and exits by held instrument. Re-arm any strategy timers in the resume step; the square-off timer is infrastructure and critical.
+- P4-2: Supertrend strategy per section 5.8, including time rules, expiry-day rule and exits by held instrument. Re-arm any strategy timers in the resume step; its square-off exit is a strategy time exit and stops while faulted (decision 25).
 - P4-3: signal-only run on underlying data, with no orders, comparing every signal to an independent calculation.
 
 **Milestone M4:** the signal list matches the independent calculation exactly, and a deliberately broken strategy is disabled without stopping the engine.
@@ -132,8 +132,8 @@ Pulling the recorder forward differs from section 12 of the specification, which
 **Tasks**
 
 - P5-1: contract resolver with AbsoluteStrike, AtmOffset and PremiumTarget, expiry rules, stale-spot rejection and ResolvedOrder.
-- P5-2: risk engine with limits, quote sanity checks and the kill switch. While faulted or kill-switched, reject any order that does not reduce exposure; only cancels and flatten orders pass. The code that turns a kill-switch flatten request into orders is critical and uses held instrument ids, never the entry resolver. **Human review.**
-- P5-3: order manager with the state machine, idempotent tags, freeze-quantity slicing and persistence. While faulted or kill-switched, send only cancels and flatten orders, and reject any other order that does not reduce exposure, including orders approved before the fault. The code that turns a kill-switch flatten request into orders is critical and uses held instrument ids, never the entry resolver. **Human review.**
+- P5-2: risk engine with limits, quote sanity checks and the kill switch. While faulted or kill-switched, reject any order that does not reduce exposure; only cancels and flatten orders pass. The code that turns a kill-switch flatten request into orders is critical and uses held instrument ids, never the entry resolver. The end-of-day square-off safety net is a critical timer on this side that builds exits from held instrument ids on the flatten path, never through a strategy or the entry resolver (decision 25). **Human review.**
+- P5-3: order manager with the state machine, idempotent tags, freeze-quantity slicing and persistence. While faulted or kill-switched, send only cancels and flatten orders, and reject any other order that does not reduce exposure, including orders approved before the fault. The code that turns a kill-switch flatten request into orders is critical and uses held instrument ids, never the entry resolver. The end-of-day square-off safety net is a critical timer on this side that builds exits from held instrument ids on the flatten path, never through a strategy or the entry resolver (decision 25). **Human review.**
 - P5-4: simulated broker with fill rules, slippage, a versioned cost table, expiry settlement and a margin check.
 - P5-5: portfolio and PnL with attribution by strategy.
 - P5-6: backtest reports with equity curve, drawdown, and a trade log showing the intent next to the resolved contract.

@@ -35,6 +35,8 @@ Details:
 - A timer that raises past the clock's own handling does not lose the other due timers. A failing
   reporter is logged and the clock carries on. It then sets the read-only `reporter_failed` property
   and drops non-critical timers from then on.
+- Both clocks take a required `on_reporter_failed: Callable[[], None]`, called once on the first
+  reporter failure. If it raises, that is logged and the clock carries on (decision 26).
 - `SimClock.next_due()` (not on the interface) returns when the next timer will fire, never before
   `now()`, or None.
 - The alert takes the timer's due time. One alert per callback name until reset, as for bus

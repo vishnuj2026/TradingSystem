@@ -3,7 +3,8 @@
 Both clocks order timers by due time, then by registration, and handle a failing callback the
 same way. A critical failure goes to `report`, normally InProcessEventBus.report_critical_failure.
 While `faulted()` is True, non-critical timers are dropped (decision 22). If `report` itself
-raises, the fault was never registered, so the clock drops them from then on (`reporter_failed`).
+raises, the fault was never registered, so the clock drops them from then on (`reporter_failed`)
+and calls `on_reporter_failed` once, which the engine uses to stop.
 """
 
 from __future__ import annotations
@@ -105,9 +106,15 @@ class _Timer(TimerHandle):
 class _TimerClock(Clock):
     """How both clocks run a timer, and what they remember about reporting failures."""
 
-    def __init__(self, report: FailureReporter, faulted: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        report: FailureReporter,
+        faulted: Callable[[], bool],
+        on_reporter_failed: Callable[[], None],
+    ) -> None:
         self._report = report
         self._faulted = faulted
+        self._on_reporter_failed = on_reporter_failed
         self._reporter_failed = False
 
     @property
@@ -119,8 +126,13 @@ class _TimerClock(Clock):
         return self._reporter_failed or self._faulted()
 
     def _run(self, timer: _Timer) -> None:
-        if not timer.run(self._report, self._drop_non_critical):
-            self._reporter_failed = True
+        if timer.run(self._report, self._drop_non_critical) or self._reporter_failed:
+            return
+        self._reporter_failed = True
+        try:
+            self._on_reporter_failed()
+        except Exception:
+            _log.critical("on_reporter_failed raised: the engine may not stop", exc_info=True)
 
 
 def _exchange_time(ts: datetime) -> datetime:
@@ -133,9 +145,13 @@ class SimClock(_TimerClock):
     """Backtest time. It moves only through advance_to(), which the replay feed calls."""
 
     def __init__(
-        self, start: datetime, report: FailureReporter, faulted: Callable[[], bool]
+        self,
+        start: datetime,
+        report: FailureReporter,
+        faulted: Callable[[], bool],
+        on_reporter_failed: Callable[[], None],
     ) -> None:
-        super().__init__(report, faulted)
+        super().__init__(report, faulted, on_reporter_failed)
         self._now = _exchange_time(start)
         self._timers: list[_Timer] = []  # a heap
         self._deferred: list[_Timer] = []  # registered during an advance and already due
@@ -199,8 +215,9 @@ class RealClock(_TimerClock):
         loop: asyncio.AbstractEventLoop,
         report: FailureReporter,
         faulted: Callable[[], bool],
+        on_reporter_failed: Callable[[], None],
     ) -> None:
-        super().__init__(report, faulted)
+        super().__init__(report, faulted, on_reporter_failed)
         self._loop = loop
         self._timers: list[_Timer] = []  # a heap
         self._registered = 0

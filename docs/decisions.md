@@ -137,6 +137,14 @@ interfaces.py, the specification and the tests. Until then these decisions overr
    square-off) are critical. Strategy timers are non-critical, are dropped while faulted and do not
    re-register by themselves after a reset: the strategy re-arms them in its own resume step, after
    warmup gating re-opens.
+25. End-of-day square-off (30 December 2026). It is a system safety net, not strategy logic. A
+   critical square-off timer owned by the risk/OMS side builds the exit orders itself from held
+   instrument ids on the flatten path (decision 23), never through a strategy or the entry
+   resolver. Strategy time exits stay with the strategy and stop while faulted. Human review
+   required.
+26. Reporter failure callback (30 December 2026). Both clocks take `on_reporter_failed`, called
+   once on the first reporter failure; `reporter_failed` stays. No Clock interface change. The
+   engine wires it to stop immediately.
 
 ## Open decisions (needed before phase 1)
 

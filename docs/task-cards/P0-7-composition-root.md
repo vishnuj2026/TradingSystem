@@ -12,6 +12,7 @@ Files to create or change:
 - src/trading/__main__.py
 - config/example-backtest.yaml
 - tests/test_engine.py, tests/golden_replay/test_determinism.py
+- src/trading/core/clock.py, tests/test_clock.py (only for `SimClock.timers_fired`)
 
 Do not change: contract files.
 
@@ -23,10 +24,13 @@ Requirements:
   `faulted` state to the clock.
 - The replay driver (the fake tick source here) steps timer by timer: while `SimClock.next_due()`
   is not later than the next tick, it calls `advance_to(next_due())` and then `dispatch_pending()`.
-  A periodic timer must re-register for a strictly later time. The driver enforces it: if
-  `next_due()` is not later than `due` after that step, it raises `RuntimeError` and does not loop.
-- The engine treats the clock's `reporter_failed` like a bus fault: after each `advance_to` it
-  checks it, and if set it logs, calls the notifier and stops. A backtest ends FAILED.
+  Guidance: periodic timers re-register for a strictly later time. One-off timers registered for
+  `now()` are allowed.
+- Progress detection: the driver raises `RuntimeError` if more than 1000 timers fire in the step
+  loop without `now()` advancing. It counts with `SimClock.timers_fired`, a read-only count of
+  callbacks run (not on the interface).
+- The engine passes each clock an `on_reporter_failed` callback that logs, calls the notifier and
+  stops the engine immediately, like a bus fault. A backtest ends FAILED.
 - Handlers take event time from `event.ts`, never from `clock.now()`.
 - The profile guards in app/profiles.py (P0-3) run before anything is built.
 - `python -m trading --config <file>` runs the toy loop.
@@ -53,8 +57,8 @@ Acceptance tests (must pass):
 - A test lists every subscription the composition root makes with its `critical` value, and fails if
   one is added, removed, changed or left to the default.
 - The fault callback reaches the notifier without any bus dispatch.
-- A periodic timer that registers again for a time that is not strictly later makes the driver
-  raise instead of looping.
+- A timer that keeps re-registering for `now()` makes the driver raise `RuntimeError` after 1000
+  firings; a one-off timer registered for `now()` fires normally.
 - A critical timer whose failure reporter raises stops the engine: the notifier is called and the
   run ends FAILED.
 - A critical fault in a backtest run ends it as FAILED, and `reset_fault` is never called.
