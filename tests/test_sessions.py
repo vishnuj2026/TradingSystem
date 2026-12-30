@@ -479,3 +479,17 @@ def test_an_audit_log_that_cannot_be_written_does_not_stop_a_login(tmp_path: Pat
     )
     manager.ensure_valid(FAKE)
     assert manager.health(FAKE) is SessionState.VALID
+
+
+def test_a_failure_names_the_type_that_caused_it(setup: Setup) -> None:
+    setup.provider.login_errors = [RuntimeError(f"boom {TOKEN}")] * 3
+    with pytest.raises(LoginFailed) as failed:
+        setup.manager.login(FAKE)
+    assert failed.value.failure == "RuntimeError"
+    assert TOKEN not in str(failed.value)
+    setup.provider.login_errors = []
+    setup.manager.login(FAKE)
+    setup.provider.check_errors = [TransportError("no answer")]
+    with pytest.raises(SessionError) as unchecked:
+        setup.manager.ensure_valid(FAKE)
+    assert unchecked.value.failure == "TransportError"

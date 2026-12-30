@@ -215,6 +215,10 @@ def https_connection(host: str, timeout: float, context: ssl.SSLContext) -> Http
     return http.client.HTTPSConnection(host, timeout=timeout, context=context)
 
 
+class ResponseTooLarge(TransportError):
+    """Over the size cap of the call. A safety limit: raise it only after seeing the real size."""
+
+
 def _read(response: HttpResponse, cap: int) -> bytes | None:
     """None if the body is longer than the cap."""
     chunks: list[bytes] = []
@@ -270,7 +274,7 @@ def _send(
         side = "server" if status >= 500 else "client"
         raise TransportError(f"the broker answered with a {side} error")
     if payload is None:
-        raise TransportError("the response is too large")
+        raise ResponseTooLarge("the response is too large")
     return payload
 
 

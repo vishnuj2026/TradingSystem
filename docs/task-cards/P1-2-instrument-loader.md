@@ -38,6 +38,10 @@ Requirements:
 - The loader decompresses if needed and **caps the decompressed size**; over the cap, the load
   fails (owner, 30 December 2026). The transport caps only what it receives.
 - Nothing is logged per row.
+- **To decide before implementing** (owner, 30 December 2026): whether the store keeps the whole
+  dump or only the configured underlyings and indices. The choice is then fixed from day to day:
+  `save` marks everything not listed that day as gone, so changing the filter would mark the rest
+  as gone.
 
 Acceptance tests (must pass, on the made-up fixture):
 - Known equity, index, future, CE and PE rows map to the expected canonical IDs.

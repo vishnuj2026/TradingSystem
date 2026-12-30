@@ -290,6 +290,12 @@ override the older text.
     URL logging off, with a frame cap and an open timeout; the rate limiter uses the injected
     clock; repr and str never show the key or token. The later live order adapter gets its own
     order transport and allow-list, and checks that a contract is still listed before ordering.
+54. P1-10 login command approved with changes (owner, 30 December 2026). Two steps: Step A logs
+    in, saves the raw dumps and logs out; Step B, after P1-2, parses and saves the snapshot. The
+    command is the daily refresh run by hand. Step B refuses to save if any of the four exchanges
+    parses to zero rows or the total count drops more than 20% against the latest snapshot. The API
+    key may be shown in the login page line only. The owner runs the command in a separate
+    PowerShell window, never in one where Claude Code runs.
 
 ## Open decisions
 

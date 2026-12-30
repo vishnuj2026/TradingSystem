@@ -340,6 +340,11 @@ def test_forbidden_imports_fail(path: str, source: str) -> None:
     [
         ("__main__.py", "from trading.app import cli"),
         ("tools/run_backtest.py", "from trading.app import engine\nfrom trading.hub import hub"),
+        (
+            "tools/login.py",
+            "from trading.sessions import manager, transport, zerodha\n"
+            "from trading.storage import audit\nfrom trading.core import bus, clock",
+        ),
         ("hub/hub.py", "from trading.core.interfaces import MarketDataView\nfrom . import journal"),
         ("core/events.py", "from trading.core.types import Side\nimport datetime"),
     ],

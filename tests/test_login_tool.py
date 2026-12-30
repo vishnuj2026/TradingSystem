@@ -1,0 +1,474 @@
+"""The owner's daily login command, P1-10 step A. A fake broker stands in for the network.
+
+The real transport, session manager and Zerodha provider run; only the HTTPS connection, the
+terminal and the clock are fakes. No test touches the network.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import getpass
+import io
+import json
+import logging
+import ssl
+import subprocess
+import sys
+import threading
+import warnings
+from collections.abc import Callable, Iterator, Mapping
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import parse_qs
+
+import pytest
+
+from trading.core.clock import EXCHANGE_TZ, SimClock
+from trading.tools import login
+
+NOW = datetime(2031, 3, 3, 8, 0, tzinfo=EXCHANGE_TZ)
+KEY = "fakekey-000111"
+SECRET = "fakesecret-444555"
+REQUEST = "fakerequest-666777"
+ACCESS = "faketoken-222333"
+REDIRECT = f"http://127.0.0.1/callback?action=login&status=success&request_token={REQUEST}"
+ENVIRON = {"DATA_ZERODHA_API_KEY": KEY, "DATA_ZERODHA_API_SECRET": SECRET}
+EXCHANGES = ("NSE", "BSE", "NFO", "BFO")
+EXCHANGE_CALLS = [f"GET /instruments/{name}" for name in EXCHANGES]
+ALL_CALLS = [
+    "POST /session/token",
+    "GET /user/profile",
+    *EXCHANGE_CALLS,
+    "DELETE /session/token",
+]
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def dump(exchange: str) -> bytes:
+    return f"instrument_token,tradingsymbol,exchange\n1,MADEUP,{exchange}\n".encode()
+
+
+class Reply:
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status = status
+        self._body = io.BytesIO(body)
+
+    def read(self, amount: int) -> bytes:
+        return self._body.read(amount)
+
+
+class Broker:
+    """Answers as the adapter notes describe. `replies` overrides one call."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.forms: list[dict[str, list[str]]] = []
+        self.replies: dict[str, tuple[int, bytes] | Exception] = {}
+        self.hooks: dict[str, Callable[[], None]] = {}
+
+    def __call__(self, host: str, timeout: float, context: ssl.SSLContext) -> Connection:
+        assert host == "api.kite.trade"
+        return Connection(self)
+
+    def answer(self, call: str, body: bytes | None) -> Reply:
+        self.calls.append(call)
+        if call in self.hooks:
+            self.hooks[call]()
+        if body is not None:
+            self.forms.append(parse_qs(body.decode()))
+        reply = self.replies.get(call)
+        if isinstance(reply, Exception):
+            raise reply
+        if reply is None:
+            data: object = True
+            if call == "POST /session/token":
+                data = {"access_token": ACCESS, "user_name": "Made Up"}
+            if call.startswith("GET /instruments/"):
+                return Reply(200, dump(call.rsplit("/", 1)[1]))
+            reply = 200, json.dumps({"status": "success", "data": data}).encode()
+        return Reply(*reply)
+
+
+class Connection:
+    def __init__(self, broker: Broker) -> None:
+        self._broker = broker
+        self._reply: Reply | None = None
+
+    def set_debuglevel(self, level: int) -> None:
+        assert level == 0
+
+    def request(
+        self, method: str, url: str, body: bytes | None, headers: dict[str, str]
+    ) -> None:
+        self._reply = self._broker.answer(f"{method} {url.split('?')[0]}", body)
+
+    def getresponse(self) -> Reply:
+        assert self._reply is not None
+        return self._reply
+
+    def close(self) -> None:
+        pass
+
+
+class Terminal:
+    def __init__(self, typed: str = REDIRECT, *, interactive: bool = True) -> None:
+        self.typed = typed
+        self._interactive = interactive
+        self.lines: list[str] = []
+        self.prompts = 0
+
+    def interactive(self) -> bool:
+        return self._interactive
+
+    def show(self, line: str) -> None:
+        self.lines.append(line)
+
+    def read_hidden(self, prompt: str) -> str:
+        self.prompts += 1
+        self.lines.append(prompt)  # what is typed is not shown
+        return self.typed
+
+
+@pytest.fixture(autouse=True)
+def logging_restored(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    yield
+    logging.captureWarnings(False)
+    for handler in root.handlers:
+        if handler not in handlers:
+            handler.close()
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+class Run:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.broker = Broker()
+        self.terminal = Terminal()
+        self.environ: Mapping[str, str] = ENVIRON
+        self.code = -1
+
+    def __call__(self, *argv: str) -> int:
+        async def go() -> int:
+            clock = SimClock(NOW, lambda *_: None, lambda: False, lambda: None)
+            return await login.run(
+                argv,
+                environ=self.environ,
+                terminal=self.terminal,
+                clock=clock,
+                root=self.root,
+                connect_http=self.broker,
+            )
+
+        self.code = asyncio.run(go())
+        return self.code
+
+    @property
+    def output(self) -> str:
+        return "\n".join(self.terminal.lines)
+
+    @property
+    def saved(self) -> list[Path]:
+        return sorted((self.root / "data" / "samples" / "zerodha").glob("*"))
+
+    def files(self) -> list[Path]:
+        return [path for path in self.root.rglob("*") if path.is_file()]
+
+
+@pytest.fixture
+def command(tmp_path: Path) -> Run:
+    return Run(tmp_path)
+
+
+# --- The full run -----------------------------------------------------------------------
+
+
+def test_the_full_run(command: Run) -> None:
+    assert command() == 0
+    assert command.broker.calls == ALL_CALLS
+    assert command.broker.forms[0]["request_token"] == [REQUEST]
+    assert [p.name for p in command.saved] == sorted(
+        f"instruments-{name}-2031-03-03.csv" for name in EXCHANGES
+    )
+    for name in EXCHANGES:
+        path = command.root / "data" / "samples" / "zerodha" / f"instruments-{name}-2031-03-03.csv"
+        assert path.read_bytes() == dump(name)
+
+
+def test_the_printed_output(command: Run) -> None:
+    command()
+    assert command.terminal.lines == [
+        f"login page: https://kite.zerodha.com/connect/login?v=3&api_key={KEY}",
+        "redirect URL or request token (hidden): ",
+        "state: VALID",
+        "expires: 2031-03-04 06:00 IST",
+        "state: EXPIRED",
+    ]
+
+
+def test_a_compressed_dump_is_saved_unchanged(command: Run) -> None:
+    body = b"\x1f\x8b\x08\x00 not really gzip"
+    command.broker.replies["GET /instruments/NSE"] = (200, body)
+    assert command() == 0
+    path = command.root / "data" / "samples" / "zerodha" / "instruments-NSE-2031-03-03.csv.gz"
+    assert path.read_bytes() == body
+
+
+@pytest.mark.parametrize("typed", [REDIRECT, REQUEST, f"  {REQUEST}\n"])
+def test_a_redirect_url_and_a_bare_token_both_work(command: Run, typed: str) -> None:
+    command.terminal = Terminal(typed)
+    assert command() == 0
+    assert command.broker.forms[0]["request_token"] == [REQUEST]
+
+
+def test_the_samples_folder_is_ignored_by_git() -> None:
+    path = "data/samples/zerodha/instruments-NSE-2031-03-03.csv"
+    assert subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT).returncode == 0
+
+
+# --- Refusals before anything is sent ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "",
+        "http://127.0.0.1/callback?status=success",
+        f"http://127.0.0.1/?request_token={REQUEST}&request_token={REQUEST}",
+        "http://127.0.0.1/?request_token=",
+        f"http://[{REQUEST}",
+        f"{REQUEST} {REQUEST}",
+        f"request_token={REQUEST}",
+        "x" * 4097,
+    ],
+)
+def test_bad_input_fails_before_any_call(command: Run, typed: str) -> None:
+    command.terminal = Terminal(typed)
+    assert command() == 1
+    assert command.broker.calls == []
+    assert command.terminal.lines[-1] == "error: BadRedirectInput"
+    assert REQUEST not in command.output
+
+
+@pytest.mark.parametrize(
+    ("environ", "argv", "interactive", "error"),
+    [
+        ({"DATA_ZERODHA_API_KEY": KEY}, (), True, "MissingVariable"),
+        ({**ENVIRON, "DATA_ZERODHA_API_SECRET": "  "}, (), True, "MissingVariable"),
+        ({**ENVIRON, "TRADING_ZERODHA_API_KEY": "x"}, (), True, "TradingVariableSet"),
+        ({**ENVIRON, "trading_other": "x"}, (), True, "TradingVariableSet"),
+        (ENVIRON, (REDIRECT,), True, "ExtraArgument"),
+        (ENVIRON, ("--request-token", REQUEST), True, "ExtraArgument"),
+        (ENVIRON, (), False, "NotATerminal"),
+    ],
+)
+def test_refusals_before_the_prompt(
+    command: Run,
+    environ: dict[str, str],
+    argv: tuple[str, ...],
+    interactive: bool,
+    error: str,
+) -> None:
+    command.environ = environ
+    command.terminal = Terminal(interactive=interactive)
+    assert command(*argv) == 1
+    assert command.terminal.lines == [f"error: {error}"]
+    assert command.broker.calls == []
+
+
+def test_todays_dumps_are_not_overwritten(command: Run) -> None:
+    assert command() == 0
+    before = {path: path.read_bytes() for path in command.saved}
+    command.broker = Broker()
+    command.terminal = Terminal()
+    assert command() == 1
+    assert command.terminal.lines == ["error: DumpAlreadySaved"]
+    assert command.broker.calls == []
+    assert {path: path.read_bytes() for path in command.saved} == before
+
+
+def test_a_prompt_that_would_echo_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    typed = io.StringIO(REDIRECT + "\n")
+    monkeypatch.setattr(sys, "stdin", typed)
+    monkeypatch.setattr(getpass, "getpass", getpass.fallback_getpass)
+    with warnings.catch_warnings(), pytest.raises(getpass.GetPassWarning):
+        login.ConsoleTerminal().read_hidden("hidden: ")
+    assert typed.tell() == 0
+
+
+# --- Failures ---------------------------------------------------------------------------
+
+
+def test_a_failed_exchange_shows_its_type(command: Run) -> None:
+    command.broker.replies["POST /session/token"] = OSError(f"boom {REQUEST}")
+    assert command() == 1
+    assert command.broker.calls == ["POST /session/token"]  # one attempt, nothing to log out
+    assert command.terminal.lines[-2:] == [
+        "state: FAILED",
+        "error: LoginFailed (TransportError)",
+    ]
+    assert command.saved == []
+
+
+def test_a_failed_profile_check_saves_nothing_and_logs_out(command: Run) -> None:
+    command.broker.replies["GET /user/profile"] = (500, b"{}")
+    assert command() == 1
+    assert command.broker.calls == [
+        "POST /session/token",
+        "GET /user/profile",
+        "DELETE /session/token",
+    ]
+    assert "error: SessionError (TransportError)" in command.terminal.lines
+    assert command.saved == []
+
+
+@pytest.mark.parametrize("failing", EXCHANGES)
+def test_one_failed_download_saves_nothing_and_logs_out(command: Run, failing: str) -> None:
+    command.broker.replies[f"GET /instruments/{failing}"] = (500, b"{}")
+    assert command() == 1
+    assert command.broker.calls[-1] == "DELETE /session/token"
+    assert "error: TransportError" in command.terminal.lines
+    assert command.saved == []
+
+
+def test_an_empty_download_is_not_saved(command: Run) -> None:
+    command.broker.replies["GET /instruments/BFO"] = (200, b"")
+    assert command() == 1
+    assert "error: EmptyDownload" in command.terminal.lines
+    assert command.saved == []
+
+
+def test_a_response_over_the_limit_has_its_own_error(
+    command: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("trading.sessions.transport._DUMP_CAP", 8)
+    assert command() == 1
+    assert "error: ResponseTooLarge" in command.terminal.lines
+    assert command.broker.calls[-1] == "DELETE /session/token"
+
+
+def test_a_failed_write_leaves_no_partial_set(
+    command: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.open
+
+    def full_disk(path: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        if "NFO" in path.name and mode == "xb":
+            raise OSError("no space")
+        return real(path, mode, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(Path, "open", full_disk)
+    assert command() == 1
+    assert command.saved == []
+    assert command.broker.calls[-1] == "DELETE /session/token"
+
+
+def test_ctrl_c_during_a_download_still_logs_out(command: Run) -> None:
+    async def go() -> int:
+        task = asyncio.current_task()
+        assert task is not None
+        loop = asyncio.get_running_loop()
+        command.broker.hooks["GET /instruments/BSE"] = lambda: (
+            loop.call_soon_threadsafe(task.cancel) and None
+        )
+        clock = SimClock(NOW, lambda *_: None, lambda: False, lambda: None)
+        return await login.run(
+            (),
+            environ=ENVIRON,
+            terminal=command.terminal,
+            clock=clock,
+            root=command.root,
+            connect_http=command.broker,
+        )
+
+    assert asyncio.run(go()) == 1
+    assert command.broker.calls[-1] == "DELETE /session/token"
+    assert "error: CancelledError" in command.terminal.lines
+    assert command.saved == []
+
+
+def test_ctrl_c_at_the_prompt_sends_nothing(
+    command: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(prompt: str) -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(command.terminal, "read_hidden", interrupted)
+    assert command() == 1
+    assert command.terminal.lines[-1] == "error: KeyboardInterrupt"
+    assert command.broker.calls == []
+
+
+def test_a_log_folder_that_cannot_be_made_is_shown_by_type_only(command: Run) -> None:
+    (command.root / "data").write_text("a file where the folder should be", encoding="utf-8")
+    assert command() == 1
+    (line,) = command.terminal.lines
+    assert line.startswith("error: ")
+    assert command.broker.calls == []
+
+
+def test_a_failed_logout_is_reported(command: Run) -> None:
+    command.broker.replies["DELETE /session/token"] = (500, b"{}")
+    assert command() == 1
+    assert "error: SessionError (TransportError)" in command.terminal.lines
+    assert len(command.saved) == 4  # the downloads were good and are kept
+
+
+# --- Secrets ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "failing",
+    [None, "POST /session/token", "GET /user/profile", "GET /instruments/NFO",
+     "DELETE /session/token"],
+)  # fmt: skip
+def test_no_secret_reaches_the_output_or_any_file(
+    command: Run, failing: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    if failing:
+        command.broker.replies[failing] = OSError(f"{KEY} {SECRET} {REQUEST} {ACCESS} {REDIRECT}")
+    command()
+    written = {path: path.read_text(encoding="utf-8") for path in command.files()}
+    everywhere = [command.output, caplog.text, *written.values(), *(str(p) for p in written)]
+    for text in everywhere:
+        for value in (SECRET, REQUEST, ACCESS, REDIRECT):
+            assert value not in text
+    keyed = [line for line in command.terminal.lines if KEY in line]
+    assert keyed == [command.terminal.lines[0]]
+    assert all(KEY not in text for text in [caplog.text, *written.values()])
+
+
+def test_the_saved_dumps_never_contain_a_secret(command: Run) -> None:
+    assert command() == 0
+    assert len(command.saved) == 4
+    for path in command.saved:
+        body = path.read_bytes()
+        for value in (KEY, SECRET, REQUEST, ACCESS, REDIRECT):
+            assert value.encode() not in body
+            assert value not in path.name
+
+
+def test_the_log_file_and_audit_record_the_run(command: Run) -> None:
+    command.broker.replies["GET /instruments/NSE"] = (500, b"{}")
+    command()
+    (log,) = (command.root / "data" / "logs").glob("login-*.jsonl")
+    assert "TransportError" in log.read_text(encoding="utf-8")
+    audit = (command.root / "data" / "sessions" / "audit.jsonl").read_text(encoding="utf-8")
+    assert [json.loads(line)["event"] for line in audit.splitlines()] == ["login", "logout"]
+
+
+def test_main_runs_with_the_real_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(login, "REPOSITORY", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["login", REQUEST])
+    assert login.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == "error: ExtraArgument\n"
+    assert captured.err == ""

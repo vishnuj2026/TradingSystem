@@ -41,6 +41,10 @@ _log = logging.getLogger(__name__)
 class SessionError(SafeMessageError):
     """There is no usable session, or it could not be obtained."""
 
+    def __init__(self, message: str, *, failure: str | None = None) -> None:
+        super().__init__(message)
+        self.failure = failure  # the type name of what caused it, never its text
+
 
 class SessionUnavailable(SessionError):
     """No unexpired session is held."""
@@ -145,7 +149,9 @@ class BrokerSessions(SessionManager):
             except Exception as error:
                 failure = type(error).__name__
             if failure:  # it may still be good: keep it
-                raise SessionError(f"could not check the session of {broker} ({failure})")
+                raise SessionError(
+                    f"could not check the session of {broker} ({failure})", failure=failure
+                )
             if not rejected:
                 near = session.expires_at - self._clock.now() <= self._renew_before
                 if near and self._states[broker] not in _STUCK:
@@ -191,7 +197,7 @@ class BrokerSessions(SessionManager):
         self._record(broker, AuditEvent.LOGOUT)
         self._set_state(broker, SessionState.EXPIRED)
         if failure:
-            raise SessionError(f"logout from {broker} failed ({failure})")
+            raise SessionError(f"logout from {broker} failed ({failure})", failure=failure)
 
     # --- Internals ------------------------------------------------------------------
 
@@ -223,6 +229,7 @@ class BrokerSessions(SessionManager):
 
     def _renew(self, broker: BrokerName) -> None:
         provider = self._providers[broker]
+        cause: str | None = None
         for _ in range(self._max_attempts):
             session: Session | None = None
             needs_operator = False
@@ -232,7 +239,7 @@ class BrokerSessions(SessionManager):
             except OperatorNeeded:
                 needs_operator = True
             except Exception as error:
-                failure = type(error).__name__
+                failure = cause = type(error).__name__
             if needs_operator:
                 self._record(broker, AuditEvent.OPERATOR_NEEDED)
                 self._set_state(broker, SessionState.OPERATOR_NEEDED)
@@ -245,7 +252,7 @@ class BrokerSessions(SessionManager):
             _log.error("login to %s failed (%s)", broker, failure)
         self._set_state(broker, SessionState.FAILED)
         self._alert(f"{broker}: login failed {self._max_attempts} times")
-        raise LoginFailed(f"login to {broker} has failed")
+        raise LoginFailed(f"login to {broker} has failed", failure=cause)
 
     def _adopt(self, broker: BrokerName, session: Session) -> None:
         renewal = broker in self._logged_in
