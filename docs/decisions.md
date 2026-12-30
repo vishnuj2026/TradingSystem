@@ -44,6 +44,66 @@ If a decision changes, edit this file and say why.
 - One task card per session. Review the diff, run pytest, ruff and mypy, then commit.
 - A Claude Code session does not remember earlier chats. Anything it must know belongs in CLAUDE.md or docs/.
 
+## Phase 0 decisions (30 December 2026)
+
+Where one of these changes an interface, the task card that implements it also updates
+interfaces.py, the specification and the tests. Until then these decisions override the older text.
+
+1. Git: the repository at C:\Code\TradingSystem has a baseline commit. Do not run `git init`; if
+   `git status` says it is not a repository, stop and ask. CI: `.github/workflows/ci.yml` runs
+   ruff, mypy and pytest on Python 3.11 and 3.12.
+2. Task order: P0-1, P0-2, P0-4, P0-3, P0-6, P0-5, P0-7. Nothing is implemented until the owner
+   approves the task cards.
+3. Calendar data: never invent holidays or expiry dates. P0-5 builds the interface, a loader for
+   versioned data files (CSV or YAML) and tests using clearly labelled FAKE data. The owner will
+   supply real NSE and BSE holiday lists later. Calendar files are committed in `config/calendars/`.
+4. The composition root is `src/trading/app/engine.py`, so core imports nothing else.
+5. Event bus: one global FIFO queue drained by a single dispatch loop. Handlers are synchronous. An
+   event published inside a handler is queued and delivered after the current event finishes (not
+   re-entrant). Subscribing to a type also receives its subclasses (isinstance). `subscribe()` gets
+   a keyword-only `critical: bool = False`. A failing non-critical handler is logged and does not
+   stop others; for strategies, the strategy is disabled and an alert raised. If a critical handler
+   (risk, portfolio, order manager, journal) fails, publish `SystemAlert(CRITICAL)` and call a fault
+   callback set by the composition root (later wired to the kill switch). Approved interfaces.py
+   change.
+6. Clock: `call_at` returns a `TimerHandle` with `cancel()`. Same-timestamp timers fire in
+   registration order. A timer in the past fires on the next dispatch. `SimClock` has
+   `advance_to(ts)`, called only by the replay feed, never backwards; it fires due timers in time
+   order. Approved interfaces.py change; update the tests.
+7. Calendar: add `session(exchange, day) -> TradingSession | None`, `previous_trading_day` and
+   `next_trading_day`. The name is TradingSession (Session is the broker session). The underlying to
+   exchange mapping (NIFTY to NSE, SENSEX to BSE) comes from calendar data files. Approved contract
+   change.
+8. Runtime dependencies: pydantic (v2) and PyYAML. Logging is stdlib `logging` with a structured
+   formatter. run_id format: `<mode>-<YYYYMMDDTHHMMSSZ>-<8 hex chars>`.
+9. The session manager implementation is in `src/trading/sessions/`. Feeds, instrument loaders and
+   brokers receive the `SessionManager` interface from core.
+10. Execution may import storage (specification section 6 wins).
+11. Expiry rules are data (versioned files per underlying). `Calendar.next_expiry` computes from the
+    rules and holidays. When the instrument master exists (Phase 1), cross-check and flag
+    mismatches; the master wins on conflict. Phase 0 uses FAKE rule files.
+12. Add a `SecretsProvider` interface to interfaces.py: `get(name) -> str`, raising
+    `SecretNotFound` if missing. `EnvSecretsProvider` reads environment variables. Values are never
+    logged and are excluded from repr. Engine needs no interface. Approved contract change.
+13. `.gitignore` ignores `/data/` (the root market-data folder only), not every `data/` folder.
+14. Recorder timing: the implementation plan wins. P6-1 and a minimal P6-3 are pulled forward to
+    follow phase 2. Specification section 12 is updated to match.
+15. `core/config.py` is a pure schema (mode is just a field). The profile guards (live confirm flag,
+    backtest and paper reject real brokers and trading credentials, record rejects strategies and
+    order brokers, namespace uniqueness) are in `src/trading/app/profiles.py`, so only `app/` checks
+    the mode. A config containing an api_key, token or password field is rejected.
+16. `FeedAdapter`, `MarketDataView` and `PortfolioView` are in `core/interfaces.py`, so the
+    dependency table is a plain package-level allow-list: hub imports nothing from feeds, features
+    nothing from hub, execution nothing from hub or portfolio, portfolio nothing from hub.
+17. `Clock.call_at` gets a keyword-only `critical: bool = False`. A failing critical timer
+    (square-off, risk) publishes `SystemAlert(CRITICAL)` and calls the same fault callback as the
+    event bus. Approved interfaces.py change.
+18. After a critical failure, a handler raises one alert, not one per later event, until the fault
+    callback resets it.
+19. `__main__.py` may import only `app`. `tools/` may import any module. Nothing imports `tools`.
+    `tools/` follows the same lint rules as everything else (no Mode comparisons, no
+    `datetime.now()`).
+
 ## Open decisions (needed before phase 1)
 
 - First broker and second broker.

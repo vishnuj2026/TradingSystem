@@ -34,17 +34,20 @@ If `.venv` does not exist, create it once with `py -3.12 -m venv .venv`.
 
 ```
 src/trading/
-  core/        types, events, models, interfaces, bus, clock, calendar, config, engine
+  app/         engine (composition root), profile guards, command-line entry point
+  core/        types, events, models, interfaces, bus, clock, calendar, config
   instruments/ master, chain, per-broker loaders
   feeds/       base, per-broker adapters, failover, replay
   hub/         hub, bar_builder, journal, subscription_planner
   features/    registry, engine, library/ (sma, ema, atr, supertrend)
   strategies/  base, supertrend/
-  execution/   resolver, risk, oms, router, brokers/ (base, per-broker, simulated, sessions/)
+  execution/   resolver, risk, oms, router, brokers/ (base, per-broker, simulated)
+  sessions/    session manager, per-broker login
   portfolio/   positions, pnl, reconcile
   storage/     parquet, sqlite, journal files
   reporting/   metrics, reports, alerts
   tools/       import_history, run_backtest, compact_eod, run_recorder
+config/        configuration files; calendars/ holds calendar and expiry data
 tests/         unit, integration, golden_replay
 ```
 
@@ -63,19 +66,31 @@ Dependencies point one way: strategy, then feature engine, then hub, then feed. 
 
 | Module | May import from |
 |---|---|
+| app (composition root) | all modules except tools |
+| `__main__.py` | app |
+| tools | all modules |
 | core | nothing in the project |
+| sessions | core, storage |
 | instruments, storage | core |
 | feeds | core, instruments |
-| hub | core, instruments, feeds (interfaces only), storage |
-| features | core, hub (read interface only) |
+| hub | core, instruments, storage |
+| features | core |
 | strategies | core, features |
-| execution (resolver, risk, oms, brokers) | core, instruments, hub (read), portfolio (read) |
-| portfolio | core, hub (read), storage |
+| execution (resolver, risk, oms, brokers) | core, instruments, storage |
+| portfolio | core, storage |
 | reporting | core, storage, portfolio |
 
+- Feeds, hub data and portfolio data are reached through the interfaces in `core/interfaces.py`
+  (`FeedAdapter`, `MarketDataView`, `PortfolioView`), passed in by the composition root.
+- `sessions` reports problems by publishing `SystemAlert` and `SessionStatusChanged` on the bus.
+  It never imports `reporting`.
 - The hub never imports strategies, risk, the order manager or the portfolio.
+- Only `__main__.py` and `tools/` may import `app`. Nothing imports `tools`. `tools/` follows the
+  same lint rules as everything else (no mode checks, no `datetime.now()`).
+- Feeds, instrument loaders and brokers use the `SessionManager` interface from core, never the
+  `sessions` package.
 - The feature library is pure functions and small classes: no I/O, no hub access.
-- Only the composition root (`core/engine.py`) knows which profile is running. No other module may
+- Only the composition root (`app/engine.py`) knows which profile is running. No other module may
   check the mode. There is no `if mode == "live"` anywhere else.
 
 ## Coding conventions

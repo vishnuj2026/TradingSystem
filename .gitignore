@@ -1,6 +1,6 @@
 .env
 *.env
-data/
+/data/
 secrets/
 __pycache__/
 *.pyc

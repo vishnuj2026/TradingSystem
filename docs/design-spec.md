@@ -114,11 +114,11 @@ Records: Storage, Reporting
 
 ### 5.1 Composition root and configuration
 
-**Purpose:** build the whole system from config and wire dependencies. The only place that knows the mode. **Responsibilities:** validate config, instantiate clock, feed, broker and every module for the selected profile (backtest, paper, live or record), refuse to start in live mode without the confirm flag, apply the mode’s storage namespace. **Interface:** build\_engine(config) returns an Engine with start(), stop() and kill(). **Depends on:** none. **Used by:** the command-line entry point. **Implementation:** a factory function with one branch per mode. No other module may test the mode. A code review rule and a lint check enforce this.
+**Purpose:** build the whole system from config and wire dependencies. The only place that knows the mode. **Location:** src/trading/app/engine.py, outside core, so that core imports no other module. The profile guards are in src/trading/app/profiles.py; the configuration schema in core does not check the mode. **Responsibilities:** validate config, instantiate clock, feed, broker and every module for the selected profile (backtest, paper, live or record), refuse to start in live mode without the confirm flag, apply the mode’s storage namespace. **Interface:** build\_engine(config) returns an Engine with start(), stop() and kill(). **Depends on:** every module it wires. **Used by:** the command-line entry point. **Implementation:** a factory function with one branch per mode. No other module may test the mode. A code review rule and a lint check enforce this.
 
 ### 5.2 Clock and calendar
 
-**Purpose:** a single source of time and market sessions. **Responsibilities:** now(); schedule timers (square-off time, bar close timers); session open and close; holidays; weekly and monthly expiry dates; previous and next trading day. **Interface:** Clock.now(), Clock.call\_at(ts, fn); Calendar.is\_open(exchange, ts), Calendar.next\_expiry(underlying, rule, ts), Calendar.trading\_days(exchange, a, b). **Implementations:** RealClock, SimClock (advances only when the replay feed delivers an event). **Depends on:** config, holiday and expiry data. **Used by:** almost every module. **Implementation:** calendar data loaded from versioned files and refreshed from official exchange circulars. Expiry rules are data, not hardcoded, because they have changed before. Holidays and expiry rules are kept per exchange (NSE and BSE), and an expiry that falls on a trading holiday moves to the previous trading day.
+**Purpose:** a single source of time and market sessions. **Responsibilities:** now(); schedule timers (square-off time, bar close timers); session open and close; holidays; weekly and monthly expiry dates; previous and next trading day. **Interface:** Clock.now(), Clock.call\_at(ts, fn, \*, critical=False), which returns a TimerHandle with cancel(). A failing critical timer (square-off, risk) publishes SystemAlert(CRITICAL) and calls the same fault callback as the event bus. Calendar.is\_open(exchange, ts), Calendar.next\_expiry(underlying, rule, ts), Calendar.trading\_days(exchange, a, b). **Implementations:** RealClock, SimClock (advances only when the replay feed delivers an event). **Depends on:** config, holiday and expiry data. **Used by:** almost every module. **Implementation:** calendar data loaded from versioned files and refreshed from official exchange circulars. Expiry rules are data, not hardcoded, because they have changed before. Holidays and expiry rules are kept per exchange (NSE and BSE), and an expiry that falls on a trading holiday moves to the previous trading day.
 
 ### 5.3 Instrument master
 
@@ -277,6 +277,8 @@ Parquet partitions are date, underlying and expiry.
 
 ### 5.18 Broker session manager
 
+**Location:** src/trading/sessions/. Feed adapters, instrument loaders and brokers receive the SessionManager interface from core and never import this package.
+
 **Purpose:** own login, authorisation and token lifetime for every broker, so that feed adapters, order adapters, instrument master loaders and the recorder all use one valid session per broker.
 
 **Responsibilities:**
@@ -298,7 +300,7 @@ Parquet partitions are date, underlying and expiry.
 - If the order broker’s session fails, the order manager stops sending orders to it, then routes by the fallback policy or alerts.
 - Credentials never appear in config files, logs, the journal, reports, or in backtest and paper builds that do not need them.
 
-**Depends on:** config (secrets source), clock, storage (audit log), alerts. **Used by:** feed adapters, broker adapters, instrument master loaders, recorder.
+**Depends on:** config (secrets source), clock, storage (audit log), event bus. Problems are reported by publishing SystemAlert and SessionStatusChanged; the session manager never imports reporting. **Used by:** feed adapters, broker adapters, instrument master loaders, recorder.
 
 **Implementation:** one session provider per broker behind a common base class. The clock schedules the daily login before the instrument master refresh. Secrets come from environment variables or a secrets manager. Each broker’s login flow, endpoints, token lifetime and second-factor handling are kept in a separate adapter notes document, because they change often.
 
@@ -323,9 +325,29 @@ Parquet partitions are date, underlying and expiry.
 | Storage | config | most modules |
 | Reporting | storage, portfolio, hub | operator |
 | Market data recorder | feed layer, hub, instrument master, calendar, storage | backtests (replay data), reporting |
-| Broker session manager | config (secrets), clock, storage, alerts | feed adapters, broker adapters, instrument master loaders, recorder |
+| Broker session manager | config (secrets), clock, storage, event bus | feed adapters, broker adapters, instrument master loaders, recorder |
 
 The hub does not depend on strategies, the OMS, risk or the portfolio. The feature library does not depend on the hub.
+
+The table above shows which modules work together at run time. Imports are stricter. Modules reach each other through the interfaces in core (for example FeedAdapter, MarketDataView and PortfolioView), passed in by the composition root. Each package may import itself and only the packages listed here:
+
+| Package | May import |
+| --- | --- |
+| app | all packages except tools |
+| \_\_main\_\_.py | app |
+| tools | all packages |
+| core | none |
+| instruments, storage | core |
+| sessions | core, storage |
+| feeds | core, instruments |
+| hub | core, instruments, storage |
+| features | core |
+| strategies | core, features |
+| execution | core, instruments, storage |
+| portfolio | core, storage |
+| reporting | core, storage, portfolio |
+
+Nothing imports tools. The tools follow the same lint rules as every other package: no mode comparisons and no calls to the system time.
 
 **Startup order:** config, clock and calendar, storage, broker sessions (login and verify), instrument master refresh and load, hub (journal replay), feature engine (warmup), portfolio (restore from fills, reconcile in live), risk, resolver, OMS and adapters, feed connection, strategies last, once features are ready and a fresh price exists. **Shutdown order:** stop strategies, cancel or confirm open orders per policy, flush the journal, disconnect feeds, close broker sessions, write the end-of-day summary, compact data.
 
@@ -370,18 +392,20 @@ The hub does not depend on strategies, the OMS, risk or the portfolio. The featu
 
 ```
 trading/
-  core/        events, bus, clock, calendar, config, engine (composition root)
+  app/         engine (composition root), profile guards, command-line entry point
+  core/        types, events, models, interfaces, bus, clock, calendar, config
   instruments/ master, chain, loaders per broker
   feeds/       base, zerodha, upstox, failover, replay
   hub/         hub, bar_builder, journal, subscription_planner
   features/    registry, engine, library/ (sma, ema, atr, supertrend, ...)
   strategies/  base, supertrend/
-  execution/   resolver, risk, oms, router, brokers/ (base, zerodha, upstox, simulated), sessions/ (session manager, per-broker login)
+  execution/   resolver, risk, oms, router, brokers/ (base, zerodha, upstox, simulated)
+  sessions/    session manager, per-broker login
   portfolio/   positions, pnl, reconcile
   storage/     parquet, sqlite, journal
   reporting/   metrics, reports, alerts
   tools/       import_history, run_backtest, compact_eod, run_recorder
-configs/       run configs, strategy configs, cost tables
+config/        run configs, strategy configs, cost tables, calendars/ (versioned data, committed)
 tests/         unit, integration, golden_replay
 ```
 
@@ -413,7 +437,7 @@ tests/         unit, integration, golden_replay
 
 Phase 8 is the real validation of the design: if a second broker requires engine changes, the interfaces need rework.
 
-The recorder (section 5.17) can start as soon as phase 6 provides a live feed, and it should then run every session, because option data that was not recorded cannot be recovered later.
+The recorder (section 5.17) does not wait for phase 6. As soon as phase 2 is done, the first live feed adapter (P6-1) and a minimal recorder (P6-3) are pulled forward, so data is collected while phases 3 to 5 are built. It should then run every session, because option data that was not recorded cannot be recovered later.
 
 ## 13. Risks, assumptions and open questions
 
