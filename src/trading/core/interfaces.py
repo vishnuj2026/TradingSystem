@@ -84,7 +84,9 @@ class EventBus(ABC):
     def publish(self, event: Event) -> None: ...
 
     @abstractmethod
-    def subscribe(self, event_type: type[E], handler: Callable[[E], None]) -> None: ...
+    def subscribe(
+        self, event_type: type[E], handler: Callable[[E], None], *, critical: bool = False
+    ) -> None: ...
 
 
 # --- Instruments and sessions -----------------------------------------------------------

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -152,3 +153,9 @@ def test_all_interfaces_import_and_are_declared() -> None:
         "QuoteSource", "MarketDataView", "GreeksProvider", "PortfolioView", "Context",
     ):
         assert hasattr(interfaces, name), name
+
+
+def test_event_bus_subscribe_has_a_keyword_only_critical_flag() -> None:
+    critical = inspect.signature(interfaces.EventBus.subscribe).parameters["critical"]
+    assert critical.kind is inspect.Parameter.KEYWORD_ONLY
+    assert critical.default is False

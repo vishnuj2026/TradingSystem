@@ -106,7 +106,12 @@ Records: Storage, Reporting
 
 **4.4 Numbers.** Prices and money use Decimal. Quantity is stored in units, with lots derived from lot size valid on the date.
 
-**4.5 Bus and concurrency.** An asyncio event loop with one queue per subscriber preserves event order. Handlers must be fast. A slow or failing strategy handler is caught, logged and disabled without stopping the engine.
+**4.5 Bus and concurrency.** An asyncio event loop with one global FIFO queue, drained by a single dispatch loop. Handlers are synchronous and must be fast. publish() only queues; the engine calls dispatch\_pending(). An event published inside a handler is delivered after the current event finishes, never re-entrantly. Subscribing to a type also receives its subclasses, and handlers for one event run in subscription order.
+
+- **Non-critical handler failure:** logged; the other handlers still run. Disabling a failed strategy is the job of the strategy wrapper, not the bus.
+- **Critical handler failure** (subscribed with critical=True: risk, portfolio, order manager, journal): logged at CRITICAL, a SystemAlert(CRITICAL) carrying the failed event's ts is published, and the fault callback set by the composition root is called. The other handlers still run.
+- **One alert per handler:** later failures raise no new alert until the fault callback's owner resets the handler, but each is still logged and calls the callback. A failure while handling the bus's own alert publishes no further alert.
+- **Queue depth:** the queue has a configurable maximum. A publish beyond it is a fault: it is reported like a critical failure and publish() raises, so no event is lost silently. Publications made while a fault is being reported are accepted above the limit.
 
 **4.6 Configuration.** YAML validated by pydantic models. One file per run plus one per strategy. Secrets come from environment variables or a secrets store, never from config files.
 
@@ -329,23 +334,7 @@ Parquet partitions are date, underlying and expiry.
 
 The hub does not depend on strategies, the OMS, risk or the portfolio. The feature library does not depend on the hub.
 
-The table above shows which modules work together at run time. Imports are stricter. Modules reach each other through the interfaces in core (for example FeedAdapter, MarketDataView and PortfolioView), passed in by the composition root. Each package may import itself and only the packages listed here:
-
-| Package | May import |
-| --- | --- |
-| app | all packages except tools |
-| \_\_main\_\_.py | app |
-| tools | all packages |
-| core | none |
-| instruments, storage | core |
-| sessions | core, storage |
-| feeds | core, instruments |
-| hub | core, instruments, storage |
-| features | core |
-| strategies | core, features |
-| execution | core, instruments, storage |
-| portfolio | core, storage |
-| reporting | core, storage, portfolio |
+The table above shows which modules work together at run time. Imports are stricter. Modules reach each other through the interfaces in core (for example FeedAdapter, MarketDataView and PortfolioView), passed in by the composition root. Each package may import itself and only the packages allowed by the dependency table in CLAUDE.md, which is the authoritative table (tests/test_architecture.py checks the code against it).
 
 Nothing imports tools. The tools follow the same lint rules as every other package: no mode comparisons and no calls to the system time.
 

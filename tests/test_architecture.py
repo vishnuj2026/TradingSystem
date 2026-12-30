@@ -36,7 +36,7 @@ PACKAGES = (
     "tools",
 )
 
-# The dependency table in CLAUDE.md and design-spec section 6. A package may import itself.
+# The dependency table in CLAUDE.md. A package may import itself.
 # A test below fails if this differs from the CLAUDE.md table.
 ANY_BUT_TOOLS = frozenset(
     {
