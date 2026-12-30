@@ -1,4 +1,4 @@
-# P1-3: Canonical IDs, chain queries, lot sizes and expired contracts
+# P1-3: Canonical IDs, chain queries and lot sizes
 
 Status: DRAFT, 30 December 2026. Not approved. Do not implement. Order: 2 of 6 (decision 39).
 Needs: P1-1.
@@ -10,8 +10,7 @@ Goal: the `InstrumentMaster` interface answers mapping, chain and lot-size quest
 | Item | State |
 |---|---|
 | P1-1 | Needed first. |
-| `from_broker` date and tick-size query | Approved in principle (decision 38). Review the proposal below. |
-| Audit A-1 and a lot-size source | **Partly.** The card can be built on fixtures. Loading real expired contracts and old lot sizes needs both. |
+| `from_broker` date and tick-size query | Approved in principle (decision 38). **Review the proposal below before code.** |
 
 ## Contract changes, for review before code
 
@@ -36,8 +35,8 @@ Requirements:
   The link between them is data, not string rules.
 - Implements `InstrumentMaster`. Loaded into memory at startup.
 - `strikes` returns listed strikes in ascending order. No assumed spacing.
-- Expiries, strikes and lot sizes are as of the date asked, and include expired contracts for past
-  dates.
+- Expiries, strikes and lot sizes are as of the date asked. History starts at the first refresh:
+  contracts that expire after it are kept, and nothing older is loaded (decision 41).
 - An unknown instrument, token or date raises or returns None as the interface says. No default.
 
 Acceptance tests (must pass, on made-up data):

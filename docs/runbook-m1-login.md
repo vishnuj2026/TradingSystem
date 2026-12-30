@@ -1,7 +1,10 @@
 # Runbook: M1 real login (run by the owner)
 
 Status: DRAFT, 30 December 2026. **The login code does not exist yet** (P1-5), so only the first
-section can be done now. Decision 37.
+section can be done now. Decisions 37 and 46.
+
+**Calendar deadline:** calendar files covering 2028 must be added before **2 November 2027**. After
+that, paper and live refuse to start (P1-8, not built yet).
 
 Agents never use live credentials. You run this yourself, and you never paste a key, secret, token,
 password or one-time code into a chat, an issue, a file in this repository or a screenshot.
@@ -14,7 +17,9 @@ password or one-time code into a chat, an issue, a file in this repository or a 
    file name, URL or header. Keep the column header row and the values of the instrument columns.
 3. Include rows for the NIFTY 50 and SENSEX indexes, an equity, a NIFTY future, a NIFTY CE and PE,
    and SENSEX (BFO) derivatives if the file has them.
-4. Put it in `data/samples/zerodha/`. `/data/` is ignored by git. It does not become a test fixture
+4. Compare the lot sizes in the dump for NIFTY and SENSEX derivatives with 65 and 20, the fixed
+   values for historical backtests (decision 43), and report any difference.
+5. Put it in `data/samples/zerodha/`. `/data/` is ignored by git. It does not become a test fixture
    until Zerodha's terms on storing it have been checked.
 
 ## 2. Environment variables
@@ -37,9 +42,8 @@ $s = Read-Host "DATA_ZERODHA_API_SECRET" -AsSecureString
 $env:DATA_ZERODHA_API_SECRET = [System.Net.NetworkCredential]::new("", $s).Password
 ```
 
-**Read-only credentials are not verified.** If Zerodha does not issue them, the `DATA_` key can
-also place orders, and the separation is by name only (decision 28). Check this before the first
-real login.
+**Assume there is no read-only credential** until Zerodha's documentation shows one (decision 46):
+treat the `DATA_` key as one that can place orders. Log in by hand; do not script the login.
 
 ## 3. Login (after P1-5)
 

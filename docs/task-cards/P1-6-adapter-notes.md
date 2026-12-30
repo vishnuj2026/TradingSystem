@@ -32,7 +32,10 @@ Requirements:
   spot and India VIX, how far back, and the limits per request (decision 34).
 - Plan features, rate limits and historical-data inclusion are marked unverified until read from
   Zerodha's own documentation. Forum posts and other sites do not count (decision 33).
-- Terms on automated login and on storing data.
+- Terms on automated login and on storing data. Automating the login waits for this.
+- Whether a read-only credential exists. Until shown otherwise, assume none (decision 46).
+- Every call of the API and client library that places, changes or cancels an order, for the
+  P1-5 architecture test.
 - Once Zerodha's real key and token formats are verified, record them with their
   source, and add custom gitleaks rules for them (P0-8). Do not guess formats.
 - Every statement has a source and a date, or is marked "not verified".

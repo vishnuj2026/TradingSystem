@@ -8,20 +8,45 @@ Goal: instruments and their broker mappings are stored in SQLite and survive res
 
 | Item | State |
 |---|---|
-| SQLite or Postgres | **Open. Needed before approval.** This card is written for SQLite. |
-| Storage interface | Approved in principle (decision 38). Review the proposal below. |
-| Location of the instrument list | Decided: one shared reference database (decision 35). |
+| SQLite or Postgres | Settled: SQLite, behind the storage interface (decision 44). |
+| Storage interface and the two models | Approved in principle. **Review the proposal below before code.** |
 
 ## Contract changes, for review before code
 
-Proposed shape, not final. Nothing here is written until the owner approves it.
-- A storage interface in core/interfaces.py for the reference database:
-  `InstrumentStore.load(snapshot_id: str | None) -> InstrumentSnapshot` (None means the latest) and
-  `InstrumentStore.save(records: Sequence[InstrumentRecord], taken_at: datetime) -> str`, which
+Nothing here is written until the owner approves it.
+
+A storage interface in core/interfaces.py for the reference database:
+- `InstrumentStore.load(snapshot_id: str | None) -> InstrumentSnapshot` (None means the latest).
+- `InstrumentStore.save(records: Sequence[InstrumentRecord], taken_at: datetime) -> str`, which
   returns the new snapshot id.
-- It needs two frozen dataclasses in core/models.py, `InstrumentRecord` (the instrument, its broker
-  mappings, lot size, tick size, valid_from, valid_to) and `InstrumentSnapshot` (id, taken_at,
-  records). **These two models go beyond what decision 38 names**, so they need approval too.
+
+Two frozen dataclasses in core/models.py. One `InstrumentRecord` is one instrument for one validity
+period:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `instrument_id` | `InstrumentId` | canonical id |
+| `kind` | `InstrumentKind` | EQ, IDX, FUT or OPT |
+| `exchange` | `str` | NSE, BSE, NFO or BFO |
+| `underlying` | `str \| None` | the name derivatives use (`NIFTY`, also on `NSE:NIFTY50`) |
+| `expiry` | `date \| None` | futures and options |
+| `strike` | `Decimal \| None` | options |
+| `opt_type` | `OptionType \| None` | options |
+| `isin` | `str \| None` | equities; whether the dump has it is not verified |
+| `lot_size` | `int` | the value `InstrumentMaster.lot_size` answers |
+| `tick_size` | `Decimal` | the value the tick-size query answers |
+| `valid_from` | `date` | first refresh date with these values |
+| `valid_to` | `date \| None` | last date; None while still listed |
+| `brokers` | `tuple[BrokerInstrument, ...]` | the existing model, one per broker |
+
+`BrokerInstrument` also holds a lot and tick size. Those are each broker's own values, kept so that
+P1-7 can flag a disagreement.
+
+| `InstrumentSnapshot` field | Type | Meaning |
+|---|---|---|
+| `snapshot_id` | `str` | what a backtest records |
+| `taken_at` | `datetime` | timezone-aware, stored in UTC |
+| `records` | `tuple[InstrumentRecord, ...]` | everything known when it was taken |
 
 Read first: CLAUDE.md, docs/design-spec.md sections 4.3, 5.3 and 5.14, docs/decisions.md (data
 decisions, 11, 13).
@@ -40,6 +65,7 @@ Requirements:
 - Expired contracts are never deleted.
 - Prices, strikes and tick sizes are stored exactly and read back as `Decimal`, never `float`.
 - Times are stored in UTC.
+- Current contracts come from the Zerodha dump only; nothing older is loaded (decision 41).
 - One shared reference database outside the run folders (decision 35). Its path is a config value.
   Runs open it read-only; only the daily refresh writes.
 - Each save has a snapshot id. Loading an id gives the same data later, so that a backtest can
@@ -55,8 +81,5 @@ Acceptance tests (must pass):
 - An unknown schema version is refused.
 - A read-only connection cannot write.
 - Loading an earlier snapshot id gives the same records after a later save.
-
-Open point: decision 35 lets only the daily refresh write. Expired contracts and old lot sizes
-from before the first refresh (P1-3, after audit A-1) have no writer yet.
 
 Done when: pytest, ruff and mypy are clean.

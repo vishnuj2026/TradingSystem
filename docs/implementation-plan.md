@@ -81,6 +81,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P1-5: session manager base class and the first broker’s session provider, with login, token handling, health events, audit log and secrets handling (section 5.18). Secrets are loaded by role, with the role in the name (DATA\_<broker>\_..., TRADING\_<broker>\_...), so a data feed cannot read trading keys (decision 28). Check whether the broker issues separate read-only credentials; without them the separation is by name only. **Human review.**
 - P1-6: adapter notes document for the first broker.
 - P1-7: cross-broker matching tested against a saved dump from a second broker, used as a fixture.
+- P1-8: paper and live refuse to start unless the calendar covers the next 60 days (decision 36).
 
 **Milestone M1:** token to canonical ID to token round-trips for equities, the index and NIFTY options; the daily refresh runs unattended; login and token refresh work with the first broker using read-only credentials.
 
@@ -95,6 +96,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P2-3: journal writer with asynchronous batches, and journal replay on restart.
 - P2-4: Parquet storage layout and the end-of-day compaction job.
 - P2-5: ReplayFeed driving SimClock.
+- A-1 (pre-backtest task): audit of the owner's 2021 to 2026 NIFTY option data (decision 42).
 - P2-6: historical importer with a validation report. Load at least 12 months of 1-minute NIFTY underlying data.
 - P2-7: golden replay fixture of one recorded day.
 

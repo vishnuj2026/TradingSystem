@@ -194,14 +194,16 @@ override the older text.
     (a) 1-minute NIFTY option data, January 2021 to May 2026: the owner holds it as a zip of about
     980 MB, downloaded from a third-party public Google Drive folder. Its provenance and terms are
     **unknown**. It is a research dataset until audit task A-1 passes. A-1 is the audit against the
-    data audit checklist below; it has no task card yet. The 2026 holdout is therefore January to
-    May.
+    data audit checklist below (card `task-cards/A-1-data-audit.md`, decision 42). The 2026 holdout is therefore
+    January to May.
     (b) NIFTY spot and India VIX 1-minute history are to come from Zerodha's historical API. That
     the plan includes it is unverified.
 35. Instrument list: one shared reference database outside the run folders. It is read-only for
-    runs and written only by the daily refresh task. Each backtest records the snapshot id in its
-    manifest. This is an exception to specification 5.14 (no shared namespace, mode and run_id on
-    every record) for this reference data only.
+    runs and written only by the daily refresh task, its one writer. Each backtest records the
+    snapshot id in its manifest. This is an exception to specification 5.14 (no shared namespace,
+    mode and run_id on every record) for this reference data only.
+    Amended the same day (decision 41): the historical importer, as a second writer, is deferred to
+    the data phase.
 36. Live-readiness, in addition to decision 32: paper and live refuse to start unless the calendar
     covers at least the next 60 days. Not built yet. Human review required.
 37. The real login is run by the owner, following `docs/runbook-m1-login.md`. The owner supplies
@@ -212,11 +214,41 @@ override the older text.
 39. Phase 1 card order: P1-1, P1-3, P1-6, P1-2, P1-5, P1-4.
 40. Still open: the items listed under "Open decisions" below.
 
+41. Scope of Phase 1: reference data for **current** contracts, from the Zerodha dump only. One
+    writer to the instrument database, the daily refresh. Runs stay read-only. Backtests build
+    canonical ids for expired contracts from the data folder, the strike and the side, without the
+    instrument database. The historical importer and a second writer are deferred to the data
+    phase. Not designed yet: where a historical backtest gets its strike list, and what its
+    manifest records as the snapshot id when it reads no snapshot.
+42. Audit A-1 (the owner's 2021 to 2026 NIFTY option data) is not part of Phase 1. It is a separate
+    pre-backtest task, not implemented now. What was seen in one sample expiry folder is recorded in
+    its card, to be confirmed.
+43. Lot size in historical backtests is fixed: NIFTY 65 and SENSEX 20. It is a backtest config
+    setting (`lot_size_policy: fixed`, with the two values), not instrument data. There is no lot
+    size history file. Paper and live take the lot size from the broker dump and refuse the fixed
+    policy. The run manifest records the policy and the values. Volume and OI are treated as units
+    and are never converted by lot size for historical data. The config setting, the refusal and
+    the manifest entry belong to the backtest work (Phase 5); no card yet.
+44. Storage: SQLite for the reference database and run databases, behind the storage interface, so
+    that Postgres remains possible later. Runs open the reference database read-only.
+    `InstrumentRecord` and `InstrumentSnapshot` are approved in principle as frozen dataclasses;
+    P1-1 lists their fields for review before code. Specification 5.14 is updated together with the
+    P1-1 code.
+45. Decision 36 is built by a new card, P1-8. The error names the calendar file and the date. 2028
+    calendar files must be added before 2 November 2027.
+46. Credentials. Working assumption until verified: **Zerodha issues no read-only Kite
+    credential.** So the `DATA_` key is to be handled as a key that can place orders, in record and
+    paper too, and the role names separate nothing by themselves (decision 28). P1-5 adds an
+    architecture test: the market-data code path imports and calls no order method. Automating the
+    daily login is blocked until Zerodha's terms are checked; until then the owner logs in by hand.
+    Milestone M1's "using read-only credentials" cannot be met under this assumption.
+47. Confirmed: decisions 33, 38 and 39 stand. SQLite or Postgres is settled (decision 44). What is
+    still open is listed below.
+
 ## Open decisions
 
 - Second broker (deferred; blocks P1-7).
 - Hosting for the recorder: local machine or a small always-on VM.
-- SQLite or Postgres (suggested: SQLite first). Needed before P1-1 is approved.
 - Whether the permanent recorded layer keeps ticks, 1-minute bars or both (suggested: both at first).
 - Live risk budget: maximum daily loss and lot cap.
 - Team size and weekly time available.
@@ -235,5 +267,5 @@ override the older text.
 - Expired contracts included; strike coverage; expiry coverage (weekly and monthly).
 - Symbol format and mapping to canonical IDs.
 - Missing days, special sessions, pre-open rows.
-- Lot size history source (exchange circulars).
+- No lot size history is needed: historical backtests use the fixed policy (decision 43).
 - Put-call parity check against spot at the same minute, and a one-minute shift test.

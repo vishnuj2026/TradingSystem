@@ -26,6 +26,7 @@ Do not change: contract files.
 Requirements:
 - Covers NFO and, if the broker serves it, BFO, plus the NIFTY 50 and SENSEX indexes and the
   equities.
+- Current contracts in the dump only (decision 41).
 - Output is structured fields. Canonical IDs come from the P1-3 builder, never from parsing them
   out of a broker symbol.
 - Strikes, tick sizes and prices are `Decimal`, parsed from text, never through `float`.
