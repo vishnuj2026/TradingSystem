@@ -258,6 +258,56 @@ def test_kill_stops_accepting_events(how: str, caplog: pytest.LogCaptureFixture)
     assert any(r.levelno == logging.CRITICAL for r in caplog.records)
 
 
+def test_kill_tells_the_owner_once_and_still_logs(caplog: pytest.LogCaptureFixture) -> None:
+    notifier = FakeNotifier()
+    engine = build(notifier)
+    engine.kill("first")
+    engine.kill("second")
+    (message,) = notifier.messages
+    assert "kill switch" in message and "first" in message
+    logged = [r.getMessage() for r in caplog.records if r.levelno == logging.CRITICAL]
+    assert any("first" in m for m in logged) and any("second" in m for m in logged)
+
+
+def test_a_kill_switch_event_tells_the_owner_once() -> None:
+    notifier = FakeNotifier()
+    engine = build(notifier)
+
+    def on_tick(tick: TickEvent) -> None:
+        for _ in range(2):
+            engine.bus.publish(
+                KillSwitchTriggered(ts=tick.ts, reason="max loss", triggered_by="max_loss")
+            )
+
+    engine.bus.subscribe(TickEvent, on_tick)
+    engine.start()
+    (message,) = notifier.messages
+    assert "max loss" in message
+    assert engine.status is RunStatus.KILLED
+
+
+def test_a_kill_after_a_fault_is_also_told() -> None:
+    notifier = FakeNotifier()
+    engine = build(notifier)
+    engine.bus.report_critical_failure("one", RuntimeError(), FAKE_START)
+    engine.kill()
+    assert len(notifier.messages) == 2
+    assert engine.status is RunStatus.FAILED
+
+
+def test_a_failing_notifier_does_not_stop_the_kill(caplog: pytest.LogCaptureFixture) -> None:
+    class Broken(FakeNotifier):
+        def notify(self, message: str) -> None:
+            raise RuntimeError("no network")
+
+    engine = build(Broken())
+    engine.bus.subscribe(TickEvent, lambda tick: engine.kill())
+    engine.start()  # does not raise
+    assert engine.status is RunStatus.KILLED
+    assert engine.strategy.ticks_seen == 1
+    assert any("notifier failed" in r.getMessage() for r in caplog.records)
+
+
 def test_stop_ends_the_run_early_and_kill_afterwards_is_remembered() -> None:
     engine = build()
     engine.bus.subscribe(TickEvent, lambda tick: engine.stop())

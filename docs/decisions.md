@@ -169,6 +169,14 @@ interfaces.py, the specification and the tests. Until then these decisions overr
     `config/calendars/` are drafts awaiting the owner's check. Regular hours 09:15-15:30 are the
     owner's choice and not taken from a circular. The 29 October 2027 Muhurat session is left out
     until its timings are announced.
+32. Live-readiness items (30 December 2026). Both must be done before the live profile is allowed
+    to start. Neither is built in Phase 0. Human review required.
+    (a) Live refuses to start with a fake notifier; a real notifier is required.
+    (b) In live, a clock reporter failure (decision 22) must force the event bus into the faulted
+    state, so that critical handlers (kill switch, journal) still run, instead of halting all
+    dispatch. The backtest behaviour stays as it is: nothing more is delivered.
+    Also from the P0-7 review: `kill()` tells the owner once, like a fault, and still logs. A
+    failing notifier does not stop the kill.
 
 ## Open decisions (needed before phase 1)
 

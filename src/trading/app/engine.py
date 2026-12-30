@@ -4,8 +4,8 @@ Phase 0 builds one thing: a backtest of the toy loop, where a fake tick source d
 The source is also the replay driver: it moves the clock from timer to timer between ticks, so a
 timer fires at its simulated time and before a later tick.
 
-A critical fault, or the kill switch, stops the run. Nothing calls reset_fault() here: a backtest
-with a fault ends FAILED (decision 21).
+A critical fault, or the kill switch, stops the run and tells the owner. Nothing calls
+reset_fault() here: a backtest with a fault ends FAILED (decision 21).
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from trading.core.types import Mode, Severity
 MAX_TIMERS_WITHOUT_PROGRESS = 1000
 _HEARTBEAT = timedelta(seconds=5)
 _TOY_TICKS = 30
+_KILL_SOURCE = object()  # the kill switch, among the things the owner is told about
 
 _log = logging.getLogger(__name__)
 
@@ -77,7 +78,7 @@ class Engine:
         self.status = RunStatus.NOT_STARTED
         self._ticks = ticks
         self._notifier = notifier
-        self._notified: list[object] = []  # fault sources the owner has been told about
+        self._notified: list[object] = []  # what the owner has already been told about
 
         self.bus = InProcessEventBus(self._on_fault)
         self.clock = SimClock(
@@ -119,6 +120,7 @@ class Engine:
         _log.critical("kill switch: %s; stopping", reason)
         if self.status is not RunStatus.FAILED:
             self.status = RunStatus.KILLED
+        self._notify_once(_KILL_SOURCE, f"kill switch: {reason}")
 
     def _running(self) -> bool:
         # A method, because mypy would otherwise assume a handler cannot change the status.
@@ -176,6 +178,9 @@ class Engine:
     def _fail(self, source: object, message: str) -> None:
         _log.critical("%s; stopping", message)
         self.status = RunStatus.FAILED
+        self._notify_once(source, message)
+
+    def _notify_once(self, source: object, message: str) -> None:
         if source in self._notified:
             return
         self._notified.append(source)

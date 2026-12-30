@@ -170,6 +170,11 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P7-5: timeout, retry and duplicate-order tests, and failure drills.
 - P7-6: operations runbook for start, stop, daily checks and incidents.
 
+**Live-readiness items** (decision 32), required before live is allowed to start, as part of P7-4. **Human review.**
+
+- (a) Live refuses to start with a fake notifier; a real notifier is required.
+- (b) In live, a clock reporter failure forces the event bus into the faulted state, so critical handlers (kill switch, journal) still run, instead of halting all dispatch. The backtest behaviour stays as it is.
+
 **Milestone M7:** the first live order at 1 lot is filled and reconciled; then 10 live trading days at 1 lot with no reconciliation mismatch and no unexplained reject.
 
 ### Phase 8: Second broker and failover (3 weeks)
@@ -206,7 +211,7 @@ The day counts below are suggestions to adjust to your risk tolerance.
 | Gate | Before | Criteria |
 | --- | --- | --- |
 | A | Starting paper trading | M5 met. Backtest is deterministic. Cost table checked against current charges. Data limitations are labelled in reports. |
-| B | Going live | At least 20 trading days of paper with no unexplained rejects, crashes or data gaps. Paper signals match backtest signals. Kill switch drilled. Reconciliation tested. Live credentials separated. Runbook written. Compliance checks done. Daily loss limit set to an amount you can afford. |
+| B | Going live | At least 20 trading days of paper with no unexplained rejects, crashes or data gaps. Paper signals match backtest signals. Kill switch drilled. Reconciliation tested. Live credentials separated. Runbook written. Live-readiness items of decision 32 done. Compliance checks done. Daily loss limit set to an amount you can afford. |
 | C | Increasing size | At least 20 live trading days at 1 lot. No reconciliation mismatch. Slippage in line with paper. Every incident reviewed. Then increase in small steps. |
 | D | Multi-broker live routing | M8 met. Second broker run in paper beside the first for at least 10 days. Fallback route tested live at 1 lot. |
 
