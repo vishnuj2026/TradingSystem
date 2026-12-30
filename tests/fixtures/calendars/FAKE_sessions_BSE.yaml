@@ -1,0 +1,14 @@
+# FAKE DATA for tests only. Not the real BSE calendar. Never copy into config/calendars/.
+kind: sessions
+version: "fake-1"
+fake: true
+exchange: BSE
+covers: {from: 2031-01-01, to: 2031-12-31}
+weekend: [saturday, sunday]
+regular: {open: "11:00", close: "17:00"}
+holidays:
+  - 2031-01-20
+  - 2031-02-11
+  - 2031-03-17
+special_sessions:
+  - {date: 2031-03-16, open: "12:00", close: "13:00"}  # a Sunday before a holiday Monday

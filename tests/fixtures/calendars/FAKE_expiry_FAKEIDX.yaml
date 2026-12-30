@@ -1,0 +1,9 @@
+# FAKE DATA for tests only. Not a real expiry rule.
+kind: expiry_rules
+version: "fake-1"
+fake: true
+underlying: FAKEIDX
+exchange: NSE
+rules:
+  - {effective_from: 2031-01-01, weekly: wednesday, monthly: wednesday}
+  - {effective_from: 2031-07-01, weekly: friday, monthly: friday}

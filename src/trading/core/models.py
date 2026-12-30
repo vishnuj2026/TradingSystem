@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from trading.core.events import ResolutionReject, ResolvedOrder
@@ -40,6 +40,16 @@ class Session:
     expires_at: datetime
     access_token: str = field(repr=False)
     headers: Mapping[str, str] = field(repr=False, default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class TradingSession:
+    """One trading session of an exchange. open is included, close is not."""
+
+    exchange: str
+    day: date
+    open: datetime
+    close: datetime
 
 
 @dataclass(frozen=True, slots=True)

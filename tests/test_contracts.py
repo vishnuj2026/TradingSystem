@@ -179,3 +179,8 @@ def test_secrets_provider_returns_a_named_value() -> None:
     assert signature.return_annotation == "str"
     assert "get" in interfaces.SecretsProvider.__abstractmethods__
     assert issubclass(interfaces.SecretNotFound, Exception)
+
+
+def test_calendar_declares_sessions_and_trading_day_steps() -> None:
+    for name in ("session", "previous_trading_day", "next_trading_day"):
+        assert name in interfaces.Calendar.__abstractmethods__

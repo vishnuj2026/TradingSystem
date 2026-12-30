@@ -1,0 +1,370 @@
+"""Trading calendar (task P0-5). Every date, time and weekday here is FAKE test data."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time
+from pathlib import Path
+
+import pytest
+
+from trading.core.calendar import CalendarError, FileCalendar, load_calendar
+from trading.core.clock import EXCHANGE_TZ
+from trading.core.errors import SafeMessageError
+from trading.core.interfaces import Calendar
+from trading.core.models import TradingSession
+
+ROOT = Path(__file__).resolve().parents[1]
+FAKE = ROOT / "tests" / "fixtures" / "calendars"
+
+
+def at(month: int, day: int, hour: int = 10, minute: int = 0) -> datetime:
+    return datetime(2031, month, day, hour, minute, tzinfo=EXCHANGE_TZ)
+
+
+def d(month: int, day: int) -> date:
+    return date(2031, month, day)
+
+
+@pytest.fixture(scope="module")
+def cal() -> FileCalendar:
+    return load_calendar(FAKE, allow_fake=True)
+
+
+# --- Sessions ---------------------------------------------------------------------------
+
+
+def test_the_file_calendar_is_a_calendar(cal: FileCalendar) -> None:
+    assert isinstance(cal, Calendar)
+    assert issubclass(CalendarError, SafeMessageError)
+
+
+def test_a_regular_session(cal: FileCalendar) -> None:
+    assert cal.session("NSE", d(1, 2)) == TradingSession("NSE", d(1, 2), at(1, 2, 10), at(1, 2, 16))
+
+
+@pytest.mark.parametrize("day", [d(1, 4), d(1, 5), d(1, 14)])  # Saturday, Sunday, holiday
+def test_weekends_and_holidays_have_no_session(cal: FileCalendar, day: date) -> None:
+    assert cal.session("NSE", day) is None
+    assert not cal.is_open("NSE", datetime.combine(day, time(12), EXCHANGE_TZ))
+
+
+def test_nse_and_bse_holidays_and_hours_differ(cal: FileCalendar) -> None:
+    assert cal.session("NSE", d(1, 14)) is None
+    assert cal.session("BSE", d(1, 14)) is not None
+    assert cal.session("BSE", d(1, 20)) is None
+    assert cal.session("NSE", d(1, 20)) is not None
+    assert not cal.is_open("BSE", at(1, 2, 10, 30))
+    assert cal.is_open("NSE", at(1, 2, 10, 30))
+
+
+def test_a_special_session_on_a_weekend(cal: FileCalendar) -> None:
+    assert cal.session("NSE", d(2, 16)) == TradingSession(
+        "NSE", d(2, 16), at(2, 16, 12), at(2, 16, 13)
+    )
+    assert cal.is_open("NSE", at(2, 16, 12, 30))
+    assert cal.session("BSE", d(2, 16)) is None
+
+
+def test_a_special_session_on_a_holiday_replaces_the_hours(cal: FileCalendar) -> None:
+    assert not cal.is_open("NSE", at(4, 9, 12))
+    assert cal.is_open("NSE", at(4, 9, 18, 30))
+
+
+def test_is_open_includes_the_open_and_excludes_the_close(cal: FileCalendar) -> None:
+    assert not cal.is_open("NSE", at(1, 2, 9, 59))
+    assert cal.is_open("NSE", at(1, 2, 10))
+    assert cal.is_open("NSE", at(1, 2, 15, 59))
+    assert not cal.is_open("NSE", at(1, 2, 16))
+
+
+def test_a_timestamp_in_another_zone_is_converted(cal: FileCalendar) -> None:
+    assert cal.is_open("NSE", datetime(2031, 1, 2, 4, 30, tzinfo=UTC))  # 10:00 IST
+    assert not cal.is_open("NSE", datetime(2031, 1, 2, 10, 30, tzinfo=UTC))  # 16:00 IST
+
+
+def test_a_naive_timestamp_is_refused(cal: FileCalendar) -> None:
+    with pytest.raises(ValueError, match="timezone"):
+        cal.is_open("NSE", datetime(2031, 1, 2, 11))
+    with pytest.raises(ValueError, match="timezone"):
+        cal.next_expiry("FAKEIDX", "weekly_nearest", datetime(2031, 1, 2, 11))
+
+
+def test_trading_days_are_inclusive(cal: FileCalendar) -> None:
+    assert list(cal.trading_days("NSE", d(1, 10), d(1, 15))) == [d(1, 10), d(1, 13), d(1, 15)]
+    assert list(cal.trading_days("NSE", d(2, 14), d(2, 17))) == [d(2, 14), d(2, 16), d(2, 17)]
+    assert list(cal.trading_days("NSE", d(1, 15), d(1, 10))) == []
+
+
+def test_previous_and_next_trading_day_are_strict(cal: FileCalendar) -> None:
+    assert cal.next_trading_day("NSE", d(1, 13)) == d(1, 15)
+    assert cal.previous_trading_day("NSE", d(1, 15)) == d(1, 13)
+    assert cal.previous_trading_day("NSE", d(2, 17)) == d(2, 16)
+    assert cal.next_trading_day("NSE", d(1, 3)) == d(1, 6)
+
+
+# --- Expiries ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rule", "expected"),
+    [
+        ("weekly_nearest", d(1, 8)),
+        ("weekly_next", d(1, 15)),
+        ("monthly_nearest", d(1, 28)),  # the 29th is a holiday
+        ("monthly_next_distinct", d(1, 28)),
+    ],
+)
+def test_each_expiry_rule(cal: FileCalendar, rule: str, expected: date) -> None:
+    assert cal.next_expiry("FAKEIDX", rule, at(1, 2)) == expected
+
+
+@pytest.mark.parametrize("ts", [at(1, 16), at(1, 23)])  # monthly is weekly_next, then nearest
+def test_monthly_next_distinct_skips_a_date_the_weeklies_give(
+    cal: FileCalendar, ts: datetime
+) -> None:
+    assert cal.next_expiry("FAKEIDX", "monthly_nearest", ts) == d(1, 28)
+    assert cal.next_expiry("FAKEIDX", "monthly_next_distinct", ts) == d(2, 26)
+
+
+def test_an_expiry_on_a_holiday_moves_back_past_every_closed_day(cal: FileCalendar) -> None:
+    assert cal.next_expiry("FAKEIDX", "weekly_nearest", at(2, 27)) == d(3, 3)
+
+
+def test_a_holiday_with_a_special_session_still_moves_the_expiry(cal: FileCalendar) -> None:
+    assert cal.next_expiry("FAKEIDX", "weekly_nearest", at(4, 3)) == d(4, 8)
+
+
+def test_each_exchange_uses_its_own_holidays(cal: FileCalendar) -> None:
+    assert cal.next_expiry("FAKEBSE", "weekly_nearest", at(1, 14)) == d(1, 17)
+    assert cal.next_expiry("FAKEBSE", "weekly_next", at(1, 14)) == d(1, 27)
+
+
+def test_an_expiry_can_move_to_a_special_weekend_session(cal: FileCalendar) -> None:
+    assert cal.next_expiry("FAKEBSE", "weekly_nearest", at(3, 11)) == d(3, 16)
+
+
+def test_today_is_returned_until_the_expiry_session_closes(cal: FileCalendar) -> None:
+    for ts in (at(1, 8, 0), at(1, 8, 15, 59)):
+        assert cal.next_expiry("FAKEIDX", "weekly_nearest", ts) == d(1, 8)
+    assert cal.next_expiry("FAKEIDX", "weekly_nearest", at(1, 8, 16)) == d(1, 15)
+
+
+def test_the_close_of_a_shifted_expiry_day_counts(cal: FileCalendar) -> None:
+    assert cal.next_expiry("FAKEIDX", "monthly_nearest", at(1, 28, 15, 59)) == d(1, 28)
+    assert cal.next_expiry("FAKEIDX", "monthly_nearest", at(1, 28, 16)) == d(2, 26)
+
+
+def test_a_rule_change_applies_from_its_effective_date(cal: FileCalendar) -> None:
+    assert cal.next_expiry("FAKEIDX", "weekly_nearest", at(6, 19)) == d(6, 25)
+    assert cal.next_expiry("FAKEIDX", "weekly_next", at(6, 19)) == d(7, 4)
+    assert cal.next_expiry("FAKEIDX", "monthly_nearest", at(6, 26)) == d(7, 25)
+
+
+def test_an_underlying_with_only_monthly_expiries(cal: FileCalendar) -> None:
+    for rule in ("monthly_nearest", "monthly_next_distinct"):
+        assert cal.next_expiry("FAKEMONTHLY", rule, at(1, 2)) == d(1, 31)
+    assert cal.next_expiry("FAKEMONTHLY", d(1, 31), at(1, 2)) == d(1, 31)
+    with pytest.raises(CalendarError, match="weekly"):
+        cal.next_expiry("FAKEMONTHLY", "weekly_nearest", at(1, 2))
+
+
+@pytest.mark.parametrize("day", [d(1, 15), d(1, 28), d(2, 26)])
+def test_an_explicit_expiry_date_is_returned(cal: FileCalendar, day: date) -> None:
+    assert cal.next_expiry("FAKEIDX", day, at(1, 2)) == day
+
+
+@pytest.mark.parametrize(
+    "day",
+    [
+        d(1, 9),  # not an expiry weekday
+        d(1, 29),  # holiday: the expiry moved
+        d(1, 1),  # already expired
+        d(7, 2),  # old weekday after the rule change
+    ],
+)
+def test_an_explicit_date_that_is_not_an_expiry_raises(cal: FileCalendar, day: date) -> None:
+    with pytest.raises(CalendarError, match="not an expiry"):
+        cal.next_expiry("FAKEIDX", day, at(1, 2))
+
+
+def test_an_unknown_rule_raises_without_echoing_it(cal: FileCalendar) -> None:
+    for rule in ("weekly_third", datetime(2031, 1, 8, tzinfo=EXCHANGE_TZ)):
+        with pytest.raises(CalendarError, match="unknown expiry rule") as caught:
+            cal.next_expiry("FAKEIDX", rule, at(1, 2))
+        assert "third" not in str(caught.value)
+
+
+# --- Uncovered data ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("day", [date(2030, 12, 31), date(2032, 1, 1)])
+def test_an_uncovered_date_raises(cal: FileCalendar, day: date) -> None:
+    with pytest.raises(CalendarError, match="covered"):
+        cal.session("NSE", day)
+    with pytest.raises(CalendarError, match="covered"):
+        cal.is_open("NSE", datetime.combine(day, time(12), EXCHANGE_TZ))
+    with pytest.raises(CalendarError, match="covered"):
+        cal.trading_days("NSE", day, day)
+
+
+def test_stepping_outside_the_covered_range_raises(cal: FileCalendar) -> None:
+    with pytest.raises(CalendarError, match="covered"):
+        cal.previous_trading_day("NSE", d(1, 1))
+    with pytest.raises(CalendarError, match="covered"):
+        cal.next_trading_day("NSE", d(12, 31))
+
+
+@pytest.mark.parametrize(
+    "rule", ["weekly_nearest", "monthly_nearest", "monthly_next_distinct", date(2032, 1, 2)]
+)
+def test_an_expiry_beyond_the_covered_range_raises(
+    cal: FileCalendar, rule: str | date
+) -> None:
+    with pytest.raises(CalendarError):
+        cal.next_expiry("FAKEIDX", rule, at(12, 29))
+
+
+def test_an_unknown_exchange_or_underlying_raises(cal: FileCalendar) -> None:
+    with pytest.raises(CalendarError, match="MCX"):
+        cal.session("MCX", d(1, 2))
+    with pytest.raises(CalendarError, match="UNLISTED"):
+        cal.next_expiry("UNLISTED", "weekly_nearest", at(1, 2))
+
+
+# --- Loading ----------------------------------------------------------------------------
+
+SESSIONS = """\
+kind: sessions
+version: "1"
+exchange: NSE
+covers: {from: 2031-01-01, to: 2031-12-31}
+weekend: [saturday, sunday]
+regular: {open: "10:00", close: "16:00"}
+holidays: [2031-01-14]
+"""
+RULES = """\
+kind: expiry_rules
+version: "1"
+underlying: FAKEIDX
+exchange: NSE
+rules:
+  - {effective_from: 2031-02-01, weekly: wednesday, monthly: wednesday}
+"""
+
+
+def write(folder: Path, sessions: str = SESSIONS, rules: str = RULES) -> Path:
+    (folder / "sessions.yaml").write_text(sessions, encoding="utf-8")
+    (folder / "rules.yaml").write_text(rules, encoding="utf-8")
+    return folder
+
+
+def test_unmarked_files_load_without_asking_for_fake_data(tmp_path: Path) -> None:
+    assert load_calendar(write(tmp_path)).session("NSE", d(1, 14)) is None
+
+
+def test_a_date_before_the_first_rule_raises(tmp_path: Path) -> None:
+    calendar = load_calendar(write(tmp_path))
+    with pytest.raises(CalendarError, match="no expiry rule"):
+        calendar.next_expiry("FAKEIDX", "weekly_nearest", at(1, 2))
+
+
+def test_fake_files_are_refused_unless_asked_for() -> None:
+    with pytest.raises(CalendarError, match="FAKE"):
+        load_calendar(FAKE)
+
+
+def test_a_file_marked_fake_is_refused_whatever_its_name(tmp_path: Path) -> None:
+    with pytest.raises(CalendarError, match="FAKE"):
+        load_calendar(write(tmp_path, SESSIONS + "fake: true\n"))
+    with pytest.raises(CalendarError, match="FAKE_"):
+        load_calendar(tmp_path, allow_fake=True)
+
+
+@pytest.mark.parametrize("allow_fake", [False, True])
+def test_a_fake_named_file_without_the_mark_is_refused(tmp_path: Path, allow_fake: bool) -> None:
+    write(tmp_path)
+    (tmp_path / "sessions.yaml").rename(tmp_path / "FAKE_sessions.yaml")
+    with pytest.raises(CalendarError, match="fake: true"):
+        load_calendar(tmp_path, allow_fake=allow_fake)
+
+
+def test_the_committed_calendar_folder_holds_no_fake_data() -> None:
+    folder = ROOT / "config" / "calendars"
+    assert (folder / "README.md").is_file()
+    for file in folder.glob("*.y*ml"):
+        assert not file.name.startswith("FAKE")
+        assert "fake: true" not in file.read_text(encoding="utf-8")
+
+
+def test_a_missing_or_empty_folder_raises(tmp_path: Path) -> None:
+    for folder in (tmp_path, tmp_path / "absent"):
+        with pytest.raises(CalendarError, match="no calendar files"):
+            load_calendar(folder)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('version: "1"\n', "", "version"),
+        ("holidays: [2031-01-14]\n", "", "holidays"),
+        ("holidays:", "holiday:", "holiday"),
+        ("holidays: [2031-01-14]", "holidays: [2030-01-14]", "outside"),
+        ("holidays: [2031-01-14]", "holidays: [2031-01-14, 2031-01-14]", "twice"),
+        ("holidays: [2031-01-14]", "holidays: [20310114]", "holidays"),
+        ('open: "10:00"', "open: 10:00", "HH:MM"),  # YAML reads this as the number 600
+        ('open: "10:00"', 'open: "16:00"', "before"),
+        ("to: 2031-12-31", "to: 2030-12-31", "covers"),
+        ("[saturday, sunday]", "[saturday, funday]", "weekend"),
+        ("kind: sessions", "kind: holidays", "kind"),
+        ("holidays: [2031-01-14]\n", "holidays: [2031-01-14]\nholidays: []\n", "duplicate"),
+        ("holidays: [2031-01-14]", "holidays: [", "YAML"),
+        ("holidays: [2031-01-14]", "holidays: [2031-02-30]", "YAML"),
+    ],
+)
+def test_a_bad_sessions_file_is_refused(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    assert old in SESSIONS
+    with pytest.raises(CalendarError, match=message) as caught:
+        load_calendar(write(tmp_path, SESSIONS.replace(old, new)))
+    assert "sessions.yaml" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('version: "1"\n', "", "version"),
+        ("effective_from: 2031-02-01, ", "", "effective_from"),
+        (", weekly: wednesday, monthly: wednesday", "", "weekly or monthly"),
+        ("2031-02-01", "2031-02-02", "first of a month"),
+        ("monthly: wednesday}", "monthly: wednesday}\n  - {effective_from: 2031-02-01, "
+         "weekly: friday}", "ascending"),
+        ("exchange: NSE", "exchange: MCX", "no sessions file"),
+    ],
+)
+def test_a_bad_rules_file_is_refused(tmp_path: Path, old: str, new: str, message: str) -> None:
+    assert old in RULES
+    with pytest.raises(CalendarError, match=message):
+        load_calendar(write(tmp_path, rules=RULES.replace(old, new)))
+
+
+def test_a_weekly_change_may_start_on_any_day(tmp_path: Path) -> None:
+    rules = RULES + "  - {effective_from: 2031-03-12, weekly: friday, monthly: wednesday}\n"
+    calendar = load_calendar(write(tmp_path, rules=rules))
+    assert calendar.next_expiry("FAKEIDX", "weekly_nearest", at(3, 12)) == d(3, 14)
+
+
+@pytest.mark.parametrize("text", [SESSIONS, RULES])
+def test_two_files_for_one_exchange_or_underlying_are_refused(tmp_path: Path, text: str) -> None:
+    write(tmp_path)
+    (tmp_path / "again.yaml").write_text(text, encoding="utf-8")
+    with pytest.raises(CalendarError, match="second"):
+        load_calendar(tmp_path)
+
+
+def test_a_load_error_does_not_quote_the_file(tmp_path: Path) -> None:
+    text = SESSIONS + "note: hunter2-value\n"
+    with pytest.raises(CalendarError) as caught:
+        load_calendar(write(tmp_path, text))
+    assert "hunter2" not in str(caught.value)
+    assert caught.value.__context__ is None

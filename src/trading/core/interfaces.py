@@ -37,6 +37,7 @@ from trading.core.models import (
     ResolutionResult,
     RiskDecision,
     Session,
+    TradingSession,
 )
 from trading.core.types import (
     BrokerName,
@@ -101,7 +102,20 @@ class Calendar(ABC):
     def next_expiry(self, underlying: str, rule: ExpiryRule, ts: datetime) -> date: ...
 
     @abstractmethod
-    def trading_days(self, exchange: str, start: date, end: date) -> Sequence[date]: ...
+    def trading_days(self, exchange: str, start: date, end: date) -> Sequence[date]:
+        """Days with a session, from start to end, both included."""
+
+    @abstractmethod
+    def session(self, exchange: str, day: date) -> TradingSession | None:
+        """The day's session, or None if the exchange is closed all day."""
+
+    @abstractmethod
+    def previous_trading_day(self, exchange: str, day: date) -> date:
+        """The last day with a session strictly before day."""
+
+    @abstractmethod
+    def next_trading_day(self, exchange: str, day: date) -> date:
+        """The first day with a session strictly after day."""
 
 
 class EventBus(ABC):

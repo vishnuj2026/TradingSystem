@@ -1,0 +1,18 @@
+# FAKE DATA for tests only. Not the real NSE calendar. Never copy into config/calendars/.
+kind: sessions
+version: "fake-1"
+fake: true
+exchange: NSE
+covers: {from: 2031-01-01, to: 2031-12-31}
+weekend: [saturday, sunday]
+regular: {open: "10:00", close: "16:00"}
+holidays:
+  - 2031-01-14
+  - 2031-01-29
+  - 2031-02-12
+  - 2031-03-04
+  - 2031-03-05
+  - 2031-04-09
+special_sessions:
+  - {date: 2031-02-16, open: "12:00", close: "13:00"}  # a Sunday
+  - {date: 2031-04-09, open: "18:00", close: "19:00"}  # on a holiday
