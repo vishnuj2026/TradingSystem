@@ -165,9 +165,11 @@ interfaces.py, the specification and the tests. Until then these decisions overr
 30. One-off expiry moves (30 December 2026). The calendar file format cannot write a one-off move
     of a single expiry, only rules and holidays. Phase 1's instrument-master cross-check covers it
     (decision 11: the master wins).
-31. Draft 2027 calendar data (30 December 2026). The holiday and expiry files in
-    `config/calendars/` are drafts awaiting the owner's check. Regular hours 09:15-15:30 are the
-    owner's choice and not taken from a circular. The 29 October 2027 Muhurat session is left out
+31. Calendar data (30 December 2026). The files in `config/calendars/` cover 2021 to 2027 (they
+    first covered 2027 only). The owner has checked 2027 against the NSE circulars, for NSE
+    sessions and the NIFTY expiry rule. 2021 to 2026, BSE (dates copied from NSE) and SENSEX are
+    not checked. Regular hours 09:15-15:30 are the owner's
+    choice and not taken from a circular. The 29 October 2027 Muhurat session is left out
     until its timings are announced.
 32. Live-readiness items (30 December 2026). Both must be done before the live profile is allowed
     to start. Neither is built in Phase 0. Human review required.

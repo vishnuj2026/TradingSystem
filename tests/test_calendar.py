@@ -1,7 +1,7 @@
 """Trading calendar (task P0-5).
 
 Every date, time and weekday here is FAKE test data, except in the last section, which checks the
-committed 2027 draft files in config/calendars/.
+committed files in config/calendars/.
 """
 
 from __future__ import annotations
@@ -399,7 +399,7 @@ def test_provenance_keys_are_accepted_and_reported(tmp_path: Path) -> None:
     assert by_file["rules.yaml"] == Provenance("rules.yaml", "FAKEIDX", "1")
 
 
-# --- The committed 2027 files: real draft data, not yet checked by the owner ------------
+# --- The committed files: real data. The owner has checked 2027 for NSE and NIFTY only -----
 
 CLOSED_WEEKDAYS_2027 = {
     date(2027, 1, 26),
@@ -459,8 +459,62 @@ def test_2027_monthly_expiries(real: FileCalendar, underlying: str) -> None:
     assert found == MONTHLY_2027[underlying]
 
 
-def test_2027_files_say_they_await_the_owners_check(real: FileCalendar) -> None:
-    assert sorted(item.subject for item in real.provenance) == ["BSE", "NIFTY", "NSE", "SENSEX"]
-    for item in real.provenance:
-        assert item.status == "draft_awaiting_owner_check"
-        assert item.sources
+def test_the_files_say_what_the_owner_has_checked(real: FileCalendar) -> None:
+    status = {item.subject: item.status for item in real.provenance}
+    nse_checked = "2027 checked by owner 2026-12-30; 2021-2026 not checked"
+    assert status == {
+        "NSE": nse_checked,
+        "NIFTY": nse_checked,
+        "BSE": "draft_awaiting_owner_check",
+        "SENSEX": "draft_awaiting_owner_check",
+    }
+    notes = {item.subject: " ".join(item.notes) for item in real.provenance}
+    assert "owner chose" in notes["NSE"]
+    assert "owner chose" in notes["BSE"]
+    assert "COPIED FROM NSE" in notes["BSE"]
+    assert all(item.sources for item in real.provenance)
+
+
+@pytest.mark.parametrize(
+    ("year", "count"),
+    [(2021, 247), (2022, 247), (2023, 245), (2024, 246), (2025, 248), (2026, 245), (2027, 251)],
+)
+def test_nse_trading_days_per_year(real: FileCalendar, year: int, count: int) -> None:
+    days = real.trading_days("NSE", date(year, 1, 1), date(year, 12, 31))
+    assert len(days) == count
+
+
+def test_the_2025_saturday_budget_session(real: FileCalendar) -> None:
+    assert date(2025, 2, 1).weekday() == 5
+    assert real.session("NSE", date(2025, 2, 1)) is not None
+
+
+@pytest.mark.parametrize("exchange", ["NSE", "BSE"])
+def test_the_day_before_the_2027_files_began_has_a_session(
+    real: FileCalendar, exchange: str
+) -> None:
+    assert real.session(exchange, date(2026, 12, 30)) is not None
+
+
+@pytest.mark.parametrize(
+    "day", [date(2023, 6, 29), date(2024, 5, 20), date(2024, 11, 20), date(2026, 1, 15)]
+)
+def test_holidays_added_by_later_circulars(real: FileCalendar, day: date) -> None:
+    assert real.session("NSE", day) is None
+
+
+@pytest.mark.parametrize(
+    ("today", "expiry"),
+    [
+        (date(2021, 3, 8), date(2021, 3, 10)),  # Thursday is a holiday
+        (date(2023, 6, 26), date(2023, 6, 28)),  # Thursday is a holiday
+        (date(2025, 8, 25), date(2025, 8, 28)),  # the last Thursday expiry
+        (date(2025, 9, 1), date(2025, 9, 2)),  # the first Tuesday expiry
+        (date(2026, 1, 12), date(2026, 1, 13)),
+    ],
+)
+def test_nifty_weekly_expiries_across_the_years(
+    real: FileCalendar, today: date, expiry: date
+) -> None:
+    ts = datetime.combine(today, time(10), EXCHANGE_TZ)
+    assert real.next_expiry("NIFTY", "weekly_nearest", ts) == expiry

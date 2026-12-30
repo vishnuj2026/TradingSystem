@@ -1,0 +1,175 @@
+# DRAFT real data, NOT CHECKED AGAINST BSE. The holidays are COPIED FROM THE NSE LIST.
+kind: sessions
+version: "3"
+fake: false
+status: draft_awaiting_owner_check
+prepared: 2026-12-30
+sources:
+  - "BSE did not publish a list that was read for this file. These dates are COPIED FROM THE NSE LIST above. BSE notice 20261222-8 (2027) was only seen through broker and news reports. Check them against BSE's own notices."
+  - "2021: NSE/CMTR/46623, Ref 113/2020, 11 Dec 2020 (read directly)"
+  - "2022: NSE/CMTR/50560, Ref 117/2021, 10 Dec 2021 (read directly)"
+  - "2023: NSE/CMTR/54757, Ref 150/2022, 8 Dec 2022 (snippets of the circular and a copy of it on a broker site; row list assembled from them)"
+  - "2024: NSE/CMTR/59722 (154/2023) and NSE/FAOP/59723 (188/2023), 12 Dec 2023 (read via a broker copy of both circulars)"
+  - "2025: NSE/CMTR/65587, Ref 170/2024, 13 Dec 2024 (read directly)"
+  - "2026: NSE/FAOP/71777, Ref 212/2025, 12 Dec 2025 (read directly)"
+  - "2027: NSE/CMTR/78111 and NSE/FAOP/78112, 22 Dec 2026 (read directly)"
+  - "Added dates: 20 May 2024 NSE/FAOP/61517 (cited in NSE/FAOP/62001); 20 Nov 2024 NSE/CMTR/64960; 15 Jan 2026 NSE/FAOP/72262 (all seen as snippets); 29 Jun 2023 see notes"
+  - "Archive address pattern: https://nsearchives.nseindia.com/content/circulars/<ref>.pdf"
+notes:
+  - "BSE HOLIDAYS ARE COPIED FROM NSE AND ARE NOT VERIFIED AGAINST BSE NOTICES FOR ANY YEAR."
+  - "Covers equity and equity derivatives only. Currency derivatives lists differ and are NOT used."
+  - "2027 dates are copied from the NSE list, which the owner checked against the NSE circulars on 2026-12-30. They are not checked against BSE. 2021 to 2026 are copied from NSE and not checked by the owner."
+  - "Later one-off changes to the yearly lists are included where found: 29 Jun 2023 (Bakri Id moved from 28 Jun), 20 May 2024 (Mumbai Lok Sabha polls), 20 Nov 2024 (Maharashtra polls), 15 Jan 2026 (Maharashtra municipal polls). There may be others that were not found."
+  - "Regular hours 09:15-15:30 IST are NOT read from a circular. The owner chose them on 2026-12-30. Check them."
+  - "NOT included, because timings are unknown or unverified: the Muhurat sessions (2021-11-04, 2022-10-24, 2023-11-12, 2024-11-01, 2025-10-21, 2026-11-08, 2027-10-29), the Saturday special sessions of 2024-01-20, 2024-03-02 and 2024-05-18 (circulars NSE/MSD/59999, 60677, 61893), and the Sunday Budget session of 2026-02-01 (one broker page says 09:15-15:00, not checked). The calendar treats these days as closed until they are added."
+  - "The list of weekend special sessions may be incomplete. Cross-check against the dates that have rows in the 2021 to 2026 option data."
+  - "The 2023 Bakri Id move to 29 Jun comes from SLBS circulars NCL/CMPT/57293 and 57296 that cite NSE/CMTR/57285, which was not read directly."
+exchange: BSE
+covers: {from: 2021-01-01, to: 2027-12-31}
+weekend: [saturday, sunday]
+regular: {open: "09:15", close: "15:30"}  # owner choice, see notes
+holidays:
+  # 2021
+  - 2021-01-26  # Republic Day
+  - 2021-03-11  # Mahashivratri
+  - 2021-03-29  # Holi
+  - 2021-04-02  # Good Friday
+  - 2021-04-14  # Ambedkar Jayanti
+  - 2021-04-21  # Ram Navami
+  - 2021-04-25  # Mahavir Jayanti (weekend)
+  - 2021-05-01  # Maharashtra Day (weekend)
+  - 2021-05-13  # Id-ul-Fitr
+  - 2021-07-21  # Bakri Id
+  - 2021-08-15  # Independence Day (weekend)
+  - 2021-08-19  # Muharram
+  - 2021-09-10  # Ganesh Chaturthi
+  - 2021-10-02  # Gandhi Jayanti (weekend)
+  - 2021-10-15  # Dussehra
+  - 2021-11-04  # Diwali Laxmi Pujan (Muhurat)
+  - 2021-11-05  # Diwali Balipratipada
+  - 2021-11-19  # Gurunanak Jayanti
+  - 2021-12-25  # Christmas (weekend)
+  # 2022
+  - 2022-01-26  # Republic Day
+  - 2022-03-01  # Mahashivratri
+  - 2022-03-18  # Holi
+  - 2022-04-10  # Ram Navami (weekend)
+  - 2022-04-14  # Ambedkar Jayanti / Mahavir Jayanti
+  - 2022-04-15  # Good Friday
+  - 2022-05-01  # Maharashtra Day (weekend)
+  - 2022-05-03  # Id-ul-Fitr
+  - 2022-07-10  # Bakri Id (weekend)
+  - 2022-08-09  # Moharram
+  - 2022-08-15  # Independence Day
+  - 2022-08-31  # Ganesh Chaturthi
+  - 2022-10-02  # Gandhi Jayanti (weekend)
+  - 2022-10-05  # Dussehra
+  - 2022-10-24  # Diwali Laxmi Pujan (Muhurat)
+  - 2022-10-26  # Diwali Balipratipada
+  - 2022-11-08  # Gurunanak Jayanti
+  - 2022-12-25  # Christmas (weekend)
+  # 2023
+  - 2023-01-26  # Republic Day
+  - 2023-02-18  # Mahashivratri (weekend)
+  - 2023-03-07  # Holi
+  - 2023-03-30  # Ram Navami
+  - 2023-04-04  # Mahavir Jayanti
+  - 2023-04-07  # Good Friday
+  - 2023-04-14  # Ambedkar Jayanti
+  - 2023-04-22  # Id-ul-Fitr (weekend)
+  - 2023-05-01  # Maharashtra Day
+  - 2023-06-29  # Bakri Id (moved from 28 Jun by a later circular)
+  - 2023-07-29  # Moharram (weekend)
+  - 2023-08-15  # Independence Day
+  - 2023-09-19  # Ganesh Chaturthi
+  - 2023-10-02  # Gandhi Jayanti
+  - 2023-10-24  # Dussehra
+  - 2023-11-12  # Diwali Laxmi Pujan (Muhurat) (weekend)
+  - 2023-11-14  # Diwali Balipratipada
+  - 2023-11-27  # Gurunanak Jayanti
+  - 2023-12-25  # Christmas
+  # 2024
+  - 2024-01-26  # Republic Day
+  - 2024-03-08  # Mahashivratri
+  - 2024-03-25  # Holi
+  - 2024-03-29  # Good Friday
+  - 2024-04-11  # Id-ul-Fitr
+  - 2024-04-14  # Ambedkar Jayanti (weekend)
+  - 2024-04-17  # Ram Navami
+  - 2024-04-21  # Mahavir Jayanti (weekend)
+  - 2024-05-01  # Maharashtra Day
+  - 2024-05-20  # Lok Sabha election, Mumbai (added by circular)
+  - 2024-06-17  # Bakri Id
+  - 2024-07-17  # Moharram
+  - 2024-08-15  # Independence Day
+  - 2024-09-07  # Ganesh Chaturthi (weekend)
+  - 2024-10-02  # Gandhi Jayanti
+  - 2024-10-12  # Dussehra (weekend)
+  - 2024-11-01  # Diwali Laxmi Pujan (Muhurat)
+  - 2024-11-02  # Diwali Balipratipada (weekend)
+  - 2024-11-15  # Gurunanak Jayanti
+  - 2024-11-20  # Maharashtra assembly election (added by circular)
+  - 2024-12-25  # Christmas
+  # 2025
+  - 2025-01-26  # Republic Day (weekend)
+  - 2025-02-26  # Mahashivratri
+  - 2025-03-14  # Holi
+  - 2025-03-31  # Id-ul-Fitr
+  - 2025-04-06  # Ram Navami (weekend)
+  - 2025-04-10  # Mahavir Jayanti
+  - 2025-04-14  # Ambedkar Jayanti
+  - 2025-04-18  # Good Friday
+  - 2025-05-01  # Maharashtra Day
+  - 2025-06-07  # Bakri Id (weekend)
+  - 2025-07-06  # Muharram (weekend)
+  - 2025-08-15  # Independence Day
+  - 2025-08-27  # Ganesh Chaturthi
+  - 2025-10-02  # Gandhi Jayanti / Dussehra
+  - 2025-10-21  # Diwali Laxmi Pujan (Muhurat)
+  - 2025-10-22  # Diwali Balipratipada
+  - 2025-11-05  # Guru Nanak Dev
+  - 2025-12-25  # Christmas
+  # 2026
+  - 2026-01-15  # Maharashtra municipal election (added by circular)
+  - 2026-01-26  # Republic Day
+  - 2026-02-15  # Mahashivratri (weekend)
+  - 2026-03-03  # Holi
+  - 2026-03-21  # Id-ul-Fitr (weekend)
+  - 2026-03-26  # Ram Navami
+  - 2026-03-31  # Mahavir Jayanti
+  - 2026-04-03  # Good Friday
+  - 2026-04-14  # Ambedkar Jayanti
+  - 2026-05-01  # Maharashtra Day
+  - 2026-05-28  # Bakri Id
+  - 2026-06-26  # Muharram
+  - 2026-08-15  # Independence Day (weekend)
+  - 2026-09-14  # Ganesh Chaturthi
+  - 2026-10-02  # Gandhi Jayanti
+  - 2026-10-20  # Dussehra
+  - 2026-11-08  # Diwali Laxmi Pujan (Muhurat) (weekend)
+  - 2026-11-10  # Diwali Balipratipada
+  - 2026-11-24  # Guru Nanak Dev
+  - 2026-12-25  # Christmas
+  # 2027
+  - 2027-01-26  # Republic Day
+  - 2027-03-06  # Mahashivratri (weekend)
+  - 2027-03-10  # Id-ul-Fitr
+  - 2027-03-22  # Holi
+  - 2027-03-26  # Good Friday
+  - 2027-04-14  # Ambedkar Jayanti
+  - 2027-04-15  # Ram Navami
+  - 2027-04-19  # Mahavir Jayanti
+  - 2027-05-01  # Maharashtra Day (weekend)
+  - 2027-05-17  # Bakri Id
+  - 2027-06-16  # Muharram
+  - 2027-08-15  # Independence Day (weekend)
+  - 2027-09-04  # Ganesh Chaturthi (weekend)
+  - 2027-10-02  # Gandhi Jayanti (weekend)
+  - 2027-10-09  # Dussehra (weekend)
+  - 2027-10-29  # Diwali Laxmi Pujan (Muhurat)
+  - 2027-10-30  # Diwali Balipratipada (weekend)
+  - 2027-11-14  # Guru Nanak Dev (weekend)
+  - 2027-12-25  # Christmas (weekend)
+special_sessions:
+  # Saturday 1 Feb 2025 Union Budget session, normal hours (NSE/MSD/66381 dated 30 Jan 2025; NSE/CMTR/65729).
+  - {date: 2025-02-01, open: "09:15", close: "15:30"}

@@ -1,7 +1,7 @@
 # Milestone M0 checklist (Phase 0)
 
-As of 30 December 2026. **Phase 0 is complete pending CI.** This is a snapshot: after a later push,
-check the Actions page instead of this file.
+As of 30 December 2026. **M0 is met: CI passed on `e8b4fcf`.** This is a snapshot: after a later
+push, check the Actions page instead of this file.
 
 M0 (implementation plan): "a toy loop driven by SimClock and a fake tick source passes events
 through the bus in continuous integration, and a determinism test shows the same input gives the
@@ -16,20 +16,18 @@ of tests CI ran is not confirmed.
 
 | Commit | What it is | CI |
 |---|---|---|
-| b7ca442 | P0-7, newest pushed commit | passed, all three jobs |
+| e8b4fcf | this checklist and the Phase 1 drafts; includes 079b2d2 | passed, all three jobs |
+| b7ca442 | P0-7 | passed, all three jobs |
 | 99b5632, 52c1f90, 3be623e, 3c49d78, 4d625d8, 01ae874, 85c45fa, 3e354ac, c1698da | earlier pushed heads | passed |
-| 43ce771, 8d33a30, 0f932cf, 648569d, 082f019, 03989e6, 992804a, 37a1649 | pushed together with a later commit | no run of their own; a later head passed |
-| 079b2d2 | `kill()` tells the owner; decision 32 | **not run (not pushed)** |
+| 079b2d2, 43ce771, 8d33a30, 0f932cf, 648569d, 082f019, 03989e6, 992804a, 37a1649 | pushed together with a later commit | no run of their own; a later head passed |
 
-Also not run by CI:
-- Any commit after 079b2d2, including the one that adds this file.
+Not run by CI:
+- Any commit after e8b4fcf, including the 2021 to 2027 calendar files and their tests.
 - Secret scanning. P0-8 is still a draft.
 - Anything with a broker, a network feed or credentials. None exists yet.
 
-Locally, at 079b2d2, on Windows with Python 3.12: 445 tests passed, ruff and mypy were clean.
-Python 3.11 has only been run in CI.
-
-To close M0: push, and check that all three jobs pass.
+Locally, on Windows with Python 3.12, after the calendar change: 464 tests passed, ruff and mypy
+were clean. Python 3.11 has only been run in CI.
 
 ## Acceptance items
 
@@ -124,18 +122,18 @@ Test names are in `tests/`, in the file named at the start of each section.
 | Paper, record and live refuse | `test_other_profiles_refuse_to_start_and_build_nothing`, `test_the_command_refuses_and_writes_nothing` | yes |
 | Log file for live and record only, redacted | `test_live_and_record_log_to_a_redacted_file_in_the_run_storage_folder`, `test_backtest_and_paper_get_no_log_file` | yes |
 | Command exits non-zero after a critical failure | `test_the_command_exits_non_zero_after_a_critical_failure` | yes |
-| Runs in CI with no network and no credentials | No test. CI is given no credentials, but nothing blocks its network. | yes (b7ca442) |
+| Runs in CI with no network and no credentials | No test. CI is given no credentials, but nothing blocks its network. | yes |
 
-### Added after P0-7 approval (commit 079b2d2)
+### Added after P0-7 approval (commit 079b2d2, run in CI as part of e8b4fcf)
 
 | Item | Test | CI |
 |---|---|---|
-| `kill()` tells the owner once and still logs | `test_engine.py::test_kill_tells_the_owner_once_and_still_logs`, `test_a_kill_switch_event_tells_the_owner_once`, `test_a_kill_after_a_fault_is_also_told` | **no** |
-| A failing notifier does not stop the kill | `test_engine.py::test_a_failing_notifier_does_not_stop_the_kill` | **no** |
+| `kill()` tells the owner once and still logs | `test_engine.py::test_kill_tells_the_owner_once_and_still_logs`, `test_a_kill_switch_event_tells_the_owner_once`, `test_a_kill_after_a_fault_is_also_told` | yes |
+| A failing notifier does not stop the kill | `test_engine.py::test_a_failing_notifier_does_not_stop_the_kill` | yes |
 
 ## Not done, or carried forward
 
 - P0-8 (secret scanning) is in the plan's Phase 0 list. It is a draft card and is not built.
-- The 2027 calendar files are drafts that the owner has not checked, and they cover 2027 only. Any
-  date in 2026 or earlier is an error. M0 does not depend on them.
+- The calendar files cover 2021 to 2027. The owner has checked only 2027, for NSE and NIFTY (see
+  `config/calendars/README.md`). M0 does not depend on them.
 - Decision 32: the two live-readiness items. Phase 7.

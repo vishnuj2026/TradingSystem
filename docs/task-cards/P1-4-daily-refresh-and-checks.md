@@ -16,8 +16,8 @@ Goal: the instrument master is refreshed daily, and the system does not start on
 
 Also needed before approval:
 - **Hosting and operating system**, to decide how the unattended daily run is scheduled (M1).
-- **Checked calendar data.** The expiry cross-check (decisions 11 and 30) uses it. The current
-  files are unchecked drafts and cover 2027 only, so a date in 2026 raises.
+- **Checked calendar data.** The expiry cross-check (decisions 11 and 30) uses it. The files cover
+  2021 to 2027, but 2026 and earlier, BSE and SENSEX are not checked (decision 31).
 - Whether the daily chain snapshot (spec 5.3) is built here or with the recorder (P6-3).
 
 Read first: CLAUDE.md, docs/design-spec.md sections 5.3 and 6 (startup order),

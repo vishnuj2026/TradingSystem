@@ -1,18 +1,20 @@
-# DRAFT real data, NOT YET CHECKED BY THE OWNER.
-# Converted from draft/expiry-rules.yaml, dates and rules unchanged.
+# Real data. The 2027 rule checked by the owner on 2026-12-30. 2021 to 2026 NOT checked.
 kind: expiry_rules
-version: "1"
+version: "3"
 fake: false
-status: draft_awaiting_owner_check
+status: "2027 checked by owner 2026-12-30; 2021-2026 not checked"
 prepared: 2026-12-30
 sources:
-  - "NSE and BSE circulars of August 2025 on revised expiry days, as reported by Upstox, Angel One, Kotak Neo and Business Standard (not read from the circulars themselves)."
-  - "Zerodha support page on weekly expiries (reports the same current schedule)."
-  - "Bajaj Finserv and DSIJ pages state this is still the schedule in July 2026."
+  - "Until 28 Aug 2025: NIFTY weekly expiry Thursday and monthly last Thursday (Business Standard, 28 Aug 2025; Upstox and Kotak Neo notices). Not read from the NSE circular."
+  - "From 1 Sep 2025: Tuesday weekly and last Tuesday monthly (NSE circular of Aug 2025, as reported by Upstox, Angel One, Kotak Neo, Business Standard, Zerodha support). Contracts expiring on or before 31 Aug 2025 are unchanged."
+  - "Bajaj Finserv and DSIJ pages state Tuesday is still the schedule in July 2026."
 notes:
-  - "Earlier rules (Thursday for NIFTY before Sept 2025; Friday then Tuesday for SENSEX) are NOT recorded here. Exact effective dates are unverified. They are needed for the 2021 to 2026 backtest data and belong to the data audit and Phase 1, taken from the exchange circulars."
-  - "Per decision 11 the instrument master wins any disagreement."
+  - "2027 expiry rule: checked by owner against the NSE circulars on 2026-12-30. The rules for 2021 to 2026 are NOT checked by the owner."
+  - "The first rule starts on 2021-01-01 only because the sessions files start there. NIFTY weekly Thursday expiry is older than that, but earlier years are outside the covered range."
+  - "Per decision 11 the instrument master wins any disagreement. Use the expiries printed in the option data and compare them with this rule in the data audit."
+  - "One-off moves of a single expiry cannot be written yet. Known cases are covered by the holiday list: the expiry moves to the previous trading day."
 underlying: NIFTY
 exchange: NSE
 rules:
-  - {effective_from: 2025-09-01, weekly: tuesday, monthly: tuesday}  # monthly: the last one of the month
+  - {effective_from: 2021-01-01, weekly: thursday, monthly: thursday}
+  - {effective_from: 2025-09-01, weekly: tuesday, monthly: tuesday}

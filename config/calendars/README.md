@@ -2,19 +2,31 @@
 
 This folder holds the official holiday, session and expiry data.
 
-**The 2027 files here are drafts that the owner has not checked**
-(`status: draft_awaiting_owner_check`). Do not rely on them for trading. They cover 2027 only, so
-any other date is an error.
+**Only part of this data has been checked.** The files cover 2021-01-01 to 2027-12-31.
+
+| File | Checked by the owner |
+|---|---|
+| `sessions-NSE.yaml` | 2027 only, 30 December 2026. 2021 to 2026 not checked. |
+| `expiry-NIFTY.yaml` | 2027 only, 30 December 2026. 2021 to 2026 not checked. |
+| `sessions-BSE.yaml` | No. The dates are copied from NSE. |
+| `expiry-SENSEX.yaml` | No. It starts on 2025-09-01; earlier dates raise an error. |
+
+The regular session hours (09:15-15:30) are an owner choice of 30 December 2026 in every year, not
+taken from a circular.
 
 ## To do
 
-- [ ] Owner: check every 2027 holiday and both expiry rules against the circulars, including the
-      BSE notice and the August 2025 expiry circulars, which have not been read directly.
-- [ ] Check the regular session hours (09:15-15:30). They are an owner choice of 30 December 2026,
-      not taken from a circular.
-- [ ] Add the Muhurat session of 29 October 2027 to both sessions files when its timings are
-      announced. Until then the calendar treats that day as closed.
-- [ ] Add the earlier expiry rules and holiday years needed for 2021 to 2026 (data audit, Phase 1).
+- [x] Add NSE sessions and NIFTY expiry rules for 2021 to 2026.
+- [ ] Owner: check 2021 to 2026 for NSE and NIFTY against the circulars.
+- [ ] Check BSE separately, against BSE's own notices, for every year. Check the SENSEX expiry
+      rule too.
+- [ ] Check the regular session hours.
+- [ ] Add the Muhurat sessions and the weekend special sessions when their timings are verified.
+      The dates known so far are in the notes of the sessions files. Until then the calendar treats
+      those days as closed.
+- [ ] Cross-check the weekend special sessions against the option data: any weekend date with
+      rows that has no session here is a missed special session.
+- [ ] Add SENSEX expiry history (rules before 2025-09-01).
 
 Never invent, guess or copy from memory a holiday, a session time or an expiry rule. Take each
 one from an official NSE or BSE circular and have a second person check it. Test data is FAKE,
