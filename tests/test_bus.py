@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from trading.core.bus import Fault, InProcessEventBus, QueueFullError
+from trading.core.bus import QUEUE_SOURCE, Fault, InProcessEventBus, QueueFullError
 from trading.core.events import Event, KillSwitchTriggered, SystemAlert
 from trading.core.types import Severity
 
@@ -46,7 +46,7 @@ def make_bus(max_depth: int = 1000) -> tuple[InProcessEventBus, list[Fault]]:
 
 def collect_alerts(bus: InProcessEventBus) -> list[SystemAlert]:
     alerts: list[SystemAlert] = []
-    bus.subscribe(SystemAlert, alerts.append)
+    bus.subscribe(SystemAlert, alerts.append, critical=True)  # still served when faulted
     return alerts
 
 
@@ -196,11 +196,11 @@ def test_critical_failure_logs_alerts_and_calls_the_fault_callback(
     alerts = collect_alerts(bus)
     seen: list[int] = []
     bus.subscribe(Ping, boom, critical=True)
-    bus.subscribe(Ping, lambda e: seen.append(e.n))
+    bus.subscribe(Ping, lambda e: seen.append(e.n), critical=True)
     bus.publish(ping(7))
     bus.dispatch_pending()
 
-    assert seen == [7]  # other handlers for the same event still run
+    assert seen == [7]  # other critical handlers for the same event still run
     assert len(records_at(caplog, logging.CRITICAL)) == 1
     [alert] = alerts
     assert alert.severity is Severity.CRITICAL
@@ -318,7 +318,7 @@ def test_fault_callback_that_raises_is_logged_and_dispatch_continues(
     bus = InProcessEventBus(bad_callback)
     seen: list[int] = []
     bus.subscribe(Ping, boom, critical=critical)
-    bus.subscribe(Ping, lambda e: seen.append(e.n))
+    bus.subscribe(Ping, lambda e: seen.append(e.n), critical=True)
     bus.publish(ping(1))
     bus.publish(ping(2))
     bus.dispatch_pending()
@@ -350,7 +350,7 @@ def test_exceeding_max_depth_is_a_fault_and_is_not_silent(
     bus, faults = make_bus(max_depth=2)
     seen: list[int] = []
     alerts = collect_alerts(bus)
-    bus.subscribe(Ping, lambda e: seen.append(e.n))
+    bus.subscribe(Ping, lambda e: seen.append(e.n), critical=True)
     bus.publish(ping(1))
     bus.publish(ping(2))
     for n in (3, 4):
@@ -373,7 +373,7 @@ def test_fault_callback_can_publish_when_the_queue_is_full() -> None:
         bus.publish(KillSwitchTriggered(ts=fault.ts, reason=fault.message, triggered_by="bus"))
 
     bus = InProcessEventBus(trip_kill_switch, max_depth=1)
-    bus.subscribe(Event, seen.append)
+    bus.subscribe(Event, seen.append, critical=True)
     bus.publish(ping(1))
     with pytest.raises(QueueFullError):
         bus.publish(ping(2))
@@ -394,8 +394,171 @@ def test_overflow_inside_a_handler_does_not_stop_dispatch() -> None:
             bus.publish(Pong(ts=event.ts, n=n))
 
     bus.subscribe(Ping, flood)
-    bus.subscribe(Pong, lambda e: seen.append(e.n))
+    bus.subscribe(Pong, lambda e: seen.append(e.n), critical=True)
     bus.publish(ping(1))
     bus.dispatch_pending()
     assert seen == [0, 1]
     assert len(faults) == 1
+
+
+# --- Faulted state ----------------------------------------------------------------------
+
+
+def fail_on(*numbers: int) -> Callable[[Ping], None]:
+    def risk(event: Ping) -> None:
+        if event.n in numbers:
+            raise RuntimeError("risk broke")
+
+    return risk
+
+
+def recorder(bus: InProcessEventBus, *, critical: bool = False) -> list[int]:
+    seen: list[int] = []
+    bus.subscribe(Ping, lambda e: seen.append(e.n), critical=critical)
+    return seen
+
+
+def publish_and_dispatch(bus: InProcessEventBus, *numbers: int) -> None:
+    for n in numbers:
+        bus.publish(ping(n))
+    bus.dispatch_pending()
+
+
+def test_non_critical_handlers_get_nothing_after_a_critical_failure() -> None:
+    bus, faults = make_bus()
+    before = recorder(bus)
+    bus.subscribe(Ping, fail_on(2), critical=True)
+    after = recorder(bus)
+
+    publish_and_dispatch(bus, 1, 2, 3)  # 3 is already queued when 2 fails
+    assert bus.faulted
+    assert before == [1, 2]  # ran on 2 before the failure
+    assert after == [1]
+    publish_and_dispatch(bus, 4)
+    assert before == [1, 2]
+
+    bus.reset_fault(faults[0].source)
+    bus.dispatch_pending()
+    assert not bus.faulted
+    assert before == [1, 2, 3, 4]  # held, not dropped, and nothing is delivered twice
+    assert after == [1, 2, 3, 4]
+
+
+def test_critical_handlers_still_get_events_while_faulted() -> None:
+    bus, faults = make_bus()
+    bus.subscribe(Ping, fail_on(1), critical=True)
+    critical = recorder(bus, critical=True)
+    publish_and_dispatch(bus, 1, 2, 3)
+    publish_and_dispatch(bus, 4)
+    assert critical == [1, 2, 3, 4]
+
+    bus.reset_fault(faults[0].source)
+    bus.dispatch_pending()
+    assert critical == [1, 2, 3, 4]  # not redelivered
+
+
+def test_a_raising_fault_callback_leaves_the_bus_faulted() -> None:
+    bus: InProcessEventBus
+
+    def reset_then_raise(fault: Fault) -> None:
+        bus.reset_fault(fault.source)
+        raise RuntimeError("callback broke")
+
+    bus = InProcessEventBus(reset_then_raise)
+    bus.subscribe(Ping, fail_on(1), critical=True)
+    seen = recorder(bus)
+    publish_and_dispatch(bus, 1, 2)
+    assert bus.faulted
+    assert seen == []
+
+
+def test_the_bus_stays_faulted_until_every_source_is_reset() -> None:
+    bus, faults = make_bus()
+    bus.subscribe(Ping, fail_on(1), critical=True)
+    bus.subscribe(Ping, fail_on(1), critical=True)
+    seen = recorder(bus)
+    publish_and_dispatch(bus, 1)
+    first, second = bus.faulted_sources
+    assert [f.source for f in faults] == [first, second]
+
+    bus.reset_fault(first)
+    bus.dispatch_pending()
+    assert bus.faulted
+    assert seen == []
+
+    bus.reset_fault(second)
+    bus.dispatch_pending()
+    assert seen == [1]
+
+
+def test_resetting_an_unknown_source_does_not_leave_the_faulted_state() -> None:
+    bus, _ = make_bus()
+    bus.report_critical_failure(boom, RuntimeError("late"), T0)
+    bus.reset_fault(fail_on())
+    assert bus.faulted
+
+
+def test_report_critical_failure_enters_the_faulted_state() -> None:
+    bus, _ = make_bus()
+    seen = recorder(bus)
+    bus.report_critical_failure(boom, RuntimeError("late"), T0)
+    publish_and_dispatch(bus, 1)
+    assert seen == []
+
+
+def test_a_full_queue_enters_the_faulted_state() -> None:
+    bus, _ = make_bus(max_depth=1)
+    seen = recorder(bus)
+    bus.publish(ping(1))
+    with pytest.raises(QueueFullError):
+        bus.publish(ping(2))
+    bus.dispatch_pending()
+    assert bus.faulted_sources == (QUEUE_SOURCE,)
+    assert seen == []
+
+
+def test_a_non_critical_failure_alone_does_not_change_delivery() -> None:
+    bus, _ = make_bus()
+    bus.subscribe(Ping, boom)
+    seen = recorder(bus)
+    publish_and_dispatch(bus, 1, 2)
+    assert not bus.faulted
+    assert seen == [1, 2]
+
+
+def test_reset_during_dispatch_keeps_events_in_order() -> None:
+    bus, faults = make_bus()
+
+    def operator(event: Ping) -> None:
+        if event.n == 3:
+            bus.reset_fault(faults[0].source)
+
+    bus.subscribe(Ping, fail_on(1), critical=True)
+    bus.subscribe(Ping, operator, critical=True)
+    seen = recorder(bus)
+    publish_and_dispatch(bus, 1, 2, 3, 4)
+    assert seen == [1, 2, 3, 4]
+
+
+def test_held_backlog_is_bounded_and_never_blocks_critical_handlers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bus, faults = make_bus(max_depth=3)
+    alerts: list[SystemAlert] = []
+    bus.subscribe(SystemAlert, alerts.append)  # non-critical
+    bus.subscribe(Ping, fail_on(1), critical=True)
+    critical = recorder(bus, critical=True)
+    seen = recorder(bus)
+
+    publish_and_dispatch(bus, 1, 2, 3)  # already queued at the fault: all kept
+    for n in range(4, 10):
+        publish_and_dispatch(bus, n)  # never refused
+    assert critical == list(range(1, 10))
+    dropped = [r for r in caplog.records if "backlog is full" in r.getMessage()]
+    assert [r.levelno for r in dropped] == [logging.CRITICAL]  # logged once, not per event
+
+    bus.reset_fault(faults[0].source)
+    bus.dispatch_pending()
+    assert seen == [1, 2, 3]
+    assert len(alerts) == 1  # the fault alert is kept even though the backlog was full
+    assert any("6 events were not delivered" in r.getMessage() for r in caplog.records)

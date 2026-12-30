@@ -4,7 +4,7 @@ Status: APPROVED with changes, 30 December 2026. Order: 2 of 7. Needs: P0-1.
 
 Goal: one deterministic FIFO event bus with isolated handler failures.
 
-Read first: CLAUDE.md, docs/decisions.md (Phase 0: 5, 17, 18), docs/design-spec.md sections 4.1,
+Read first: CLAUDE.md, docs/decisions.md (Phase 0: 5, 17, 18, 20), docs/design-spec.md sections 4.1,
 4.5 and 9, src/trading/core/interfaces.py (EventBus). The event types already exist in events.py.
 
 Files to create or change:
@@ -35,7 +35,14 @@ Details:
 - The concrete class has `report_critical_failure(...)`, which does the log, alert and callback
   steps. The clock uses it too (P0-4), so both behave the same.
 - The concrete class has `reset_fault(...)` to allow a new alert. The bus never resets by itself.
-- After a critical failure, the other handlers for that event still run.
+- After a critical failure, the other critical handlers for that event still run.
+- Faulted state (decision 20): after a critical failure, or a fault callback that raises, only
+  critical subscribers receive events. Deliveries to non-critical subscribers are held in order,
+  including events already queued. A full queue counts as a critical failure.
+- `reset_fault(source)` clears one source; the bus resumes only when no faulted source is left.
+  `faulted` and `faulted_sources` report the state.
+- The held backlog is bounded by the maximum depth. Events queued at the time of the fault are kept;
+  if the backlog fills, newer ones are not delivered to non-critical subscribers (logged CRITICAL).
 - If a critical handler fails while handling the bus's own alert, log CRITICAL and call the
   callback, but publish no further alert.
 - The alert takes the failed event's `ts`.
@@ -54,6 +61,10 @@ Acceptance tests (must pass):
 - A fault callback that raises is logged and does not stop dispatch.
 - Exceeding the maximum depth is reported as a fault.
 - Two identical runs deliver an identical sequence.
+- After a critical failure, a non-critical handler gets nothing, including events already queued;
+  critical handlers still get events.
+- A raising fault callback leaves the bus faulted. `reset_fault` resumes delivery.
+- A non-critical failure alone does not change delivery.
 
 Done when: pytest, ruff and mypy are clean. Human review: fault handling (it will drive the kill
 switch).

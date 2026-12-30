@@ -103,6 +103,14 @@ interfaces.py, the specification and the tests. Until then these decisions overr
 19. `__main__.py` may import only `app`. `tools/` may import any module. Nothing imports `tools`.
     `tools/` follows the same lint rules as everything else (no Mode comparisons, no
     `datetime.now()`).
+20. Fail-safe dispatch: after a critical failure, or a fault callback that raises, the event bus is
+   faulted and delivers only to critical subscribers. Non-critical subscribers receive nothing,
+   including events already queued; those are held and delivered after the reset. A full queue and
+   a failing critical timer count as critical failures. `reset_fault(source)` takes one source, and
+   the bus stays faulted until every faulted source is reset. The held backlog is bounded by the
+   maximum queue depth: everything queued when the fault happened is kept, and if the backlog fills,
+   newer events are not delivered to non-critical subscribers (logged at CRITICAL and counted).
+   Critical subscribers are never refused events because of the backlog.
 
 ## Open decisions (needed before phase 1)
 

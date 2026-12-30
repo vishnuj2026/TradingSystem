@@ -26,11 +26,15 @@ Details:
   backtest run_ids stay unique and meaningful. Comparisons between runs ignore run_id.
 - As a safety net, fields whose names contain token, secret, password, api_key or authorization
   are replaced with `***`. This does not replace the rule never to log them.
+- Tracebacks and exception messages may contain secrets (for example a request header in an HTTP
+  error). The formatter must redact them or not log them. Field-name redaction does not cover this.
+  The event bus already logs handler exceptions with tracebacks.
 
 Acceptance tests (must pass):
 - Output parses as JSON and has all fields.
 - run_id matches the format, with a fake clock and fixed random source.
 - Sensitive field names are redacted.
+- A secret inside an exception message or traceback does not appear in the output.
 - Configuring twice does not duplicate handlers.
 
 Done when: pytest, ruff and mypy are clean.

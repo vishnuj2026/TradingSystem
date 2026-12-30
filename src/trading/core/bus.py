@@ -1,4 +1,8 @@
-"""The in-process event bus: one FIFO queue, one dispatch loop (spec section 4.5)."""
+"""The in-process event bus: one FIFO queue, one dispatch loop (spec section 4.5).
+
+Fail-safe: after a critical failure the bus is faulted and delivers to critical subscribers only.
+What non-critical subscribers have not received is held until reset_fault() (decision 20).
+"""
 
 from __future__ import annotations
 
@@ -39,6 +43,12 @@ class _Subscription(NamedTuple):
     critical: bool
 
 
+class _Queued(NamedTuple):
+    event: Event
+    is_bus_alert: bool
+    droppable: bool  # published while faulted, so the held backlog limit applies to it
+
+
 class InProcessEventBus(EventBus):
     """Single-threaded. publish() only queues; the engine calls dispatch_pending()."""
 
@@ -49,13 +59,27 @@ class InProcessEventBus(EventBus):
             raise ValueError("max_depth must be positive")
         self._on_fault = on_fault
         self._max_depth = max_depth
-        self._queue: deque[tuple[Event, bool]] = deque()  # (event, is the bus's own alert)
+        self._queue: deque[_Queued] = deque()
+        # Deliveries owed to non-critical subscribers, oldest first. They precede the queue.
+        self._held: deque[tuple[Event, deque[_Subscription]]] = deque()
         self._subscriptions: list[_Subscription] = []
         self._by_type: dict[type[Event], tuple[_Subscription, ...]] = {}
         # A list compared with ==, because a bound method of an unhashable object cannot be hashed.
         self._alerted: list[object] = []
+        self._faulted: list[object] = []  # sources not yet reset; non-empty means faulted
+        self._discarded = 0
+        self._entering_fault = False
         self._dispatching = False
         self._reporting = 0
+
+    @property
+    def faulted(self) -> bool:
+        return bool(self._faulted)
+
+    @property
+    def faulted_sources(self) -> tuple[object, ...]:
+        """The sources still to be reset, in the order they failed."""
+        return tuple(self._faulted)
 
     def publish(self, event: Event) -> None:
         # Publications made while a fault is being reported skip the limit, so that the
@@ -66,7 +90,9 @@ class InProcessEventBus(EventBus):
             )
             self._report(QUEUE_SOURCE, error, event.ts, publish_alert=True)
             raise error
-        self._queue.append((event, False))
+        # What the fault callback publishes as the bus becomes faulted is never discarded.
+        droppable = self.faulted and not self._entering_fault
+        self._queue.append(_Queued(event, is_bus_alert=False, droppable=droppable))
 
     def subscribe(
         self, event_type: type[E], handler: Callable[[E], None], *, critical: bool = False
@@ -80,10 +106,13 @@ class InProcessEventBus(EventBus):
             return
         self._dispatching = True
         try:
-            while self._queue:
-                event, is_bus_alert = self._queue.popleft()
-                for subscription in self._subscriptions_for(type(event)):
-                    self._deliver(event, subscription, is_bus_alert)
+            while True:
+                if self._held and not self._faulted:
+                    self._deliver_held()
+                elif self._queue:
+                    self._deliver_queued(self._queue.popleft())
+                else:
+                    break
         finally:
             self._dispatching = False
 
@@ -92,9 +121,22 @@ class InProcessEventBus(EventBus):
         self._report(source, error, ts, publish_alert=True)
 
     def reset_fault(self, source: object) -> None:
-        """Allow the next failure of `source` to raise a new alert."""
+        """Clear the fault of one source and allow it to raise a new alert.
+
+        The bus leaves the faulted state only when every faulted source has been reset. Held events
+        are delivered by the next dispatch_pending().
+        """
         if source in self._alerted:
             self._alerted.remove(source)
+        if source not in self._faulted:
+            return
+        self._faulted.remove(source)
+        if not self._faulted and self._discarded:
+            _log.warning(
+                "event bus resumed: %d events were not delivered to non-critical handlers",
+                self._discarded,
+            )
+            self._discarded = 0
 
     def _subscriptions_for(self, event_class: type[Event]) -> tuple[_Subscription, ...]:
         found = self._by_type.get(event_class)
@@ -104,6 +146,38 @@ class InProcessEventBus(EventBus):
             )
             self._by_type[event_class] = found
         return found
+
+    def _deliver_queued(self, queued: _Queued) -> None:
+        event = queued.event
+        waiting: deque[_Subscription] = deque()
+        for subscription in self._subscriptions_for(type(event)):
+            # Checked per handler: a failure stops the non-critical handlers that come after it.
+            # Anything already held or waiting goes first, to keep the order.
+            if not subscription.critical and (self._faulted or self._held or waiting):
+                waiting.append(subscription)
+            else:
+                self._deliver(event, subscription, queued.is_bus_alert)
+        if waiting:
+            self._hold(event, waiting, queued.droppable)
+
+    def _hold(self, event: Event, waiting: deque[_Subscription], droppable: bool) -> None:
+        if droppable and self._faulted and len(self._held) >= self._max_depth:
+            if not self._discarded:
+                _log.critical(
+                    "held backlog is full (%d): newer events are not delivered to "
+                    "non-critical handlers",
+                    self._max_depth,
+                )
+            self._discarded += 1
+            return
+        self._held.append((event, waiting))
+
+    def _deliver_held(self) -> None:
+        event, waiting = self._held[0]
+        subscription = waiting.popleft()
+        if not waiting:
+            self._held.popleft()
+        self._deliver(event, subscription, is_bus_alert=False)
 
     def _deliver(self, event: Event, subscription: _Subscription, is_bus_alert: bool) -> None:
         try:
@@ -127,7 +201,10 @@ class InProcessEventBus(EventBus):
     ) -> None:
         # The exception text stays in the log. The alert leaves the machine, so it gets the type.
         message = f"critical failure in {_name(source)}: {type(error).__name__}"
-        _log.critical("%s", message, exc_info=error)
+        entering = not self._faulted
+        note = "; the event bus is now faulted" if entering else ""
+        _log.critical("%s%s", message, note, exc_info=error)
+        self._mark_faulted(source)
         if publish_alert and source not in self._alerted:
             self._alerted.append(source)
             alert = SystemAlert(
@@ -136,14 +213,22 @@ class InProcessEventBus(EventBus):
                 message=message,
                 module=getattr(source, "__module__", __name__),
             )
-            self._queue.append((alert, True))
+            self._queue.append(_Queued(alert, is_bus_alert=True, droppable=False))
         self._reporting += 1
+        was_entering = self._entering_fault
+        self._entering_fault = entering or was_entering
         try:
             self._on_fault(Fault(source, message, error, ts))
         except Exception:
             _log.critical("fault callback failed while reporting: %s", message, exc_info=True)
+            self._mark_faulted(source)  # even if the callback reset it before raising
         finally:
             self._reporting -= 1
+            self._entering_fault = was_entering
+
+    def _mark_faulted(self, source: object) -> None:
+        if source not in self._faulted:
+            self._faulted.append(source)
 
 
 def _name(source: object) -> str:
