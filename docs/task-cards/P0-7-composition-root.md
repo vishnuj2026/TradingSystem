@@ -19,8 +19,12 @@ Requirements:
 - `build_engine(config)` returns an Engine with `start()`, `stop()` and `kill()`. No Engine
   interface is added.
 - Only app/ knows the profile.
-- The composition root sets the fault callback and passes the bus's failure reporting to the
-  clock.
+- The composition root sets the fault callback and passes the bus's failure reporting and its
+  `faulted` state to the clock.
+- The replay driver (the fake tick source here) steps timer by timer: while `SimClock.next_due()`
+  is not later than the next tick, it calls `advance_to(next_due())` and then `dispatch_pending()`.
+  A periodic timer must re-register for a strictly later time, or this loop never ends.
+- Handlers take event time from `event.ts`, never from `clock.now()`.
 - The profile guards in app/profiles.py (P0-3) run before anything is built.
 - `python -m trading --config <file>` runs the toy loop.
 

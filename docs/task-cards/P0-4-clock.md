@@ -28,6 +28,14 @@ Requirements:
 
 Details:
 - Both clocks take the bus's `report_critical_failure` as a required constructor argument.
+- Both clocks take a required `faulted: Callable[[], bool]`. While it returns True, non-critical
+  timers are dropped with a CRITICAL log and critical timers still fire (decision 22).
+- Critical timers must be named functions, not lambdas: alerts are counted by callback name, so two
+  lambdas in one function would share one alert.
+- A timer that raises past the clock's own handling does not lose the other due timers. A failing
+  reporter is logged and the clock carries on.
+- `SimClock.next_due()` (not on the interface) returns when the next timer will fire, never before
+  `now()`, or None.
 - The alert takes the timer's due time. One alert per callback name until reset, as for bus
   handlers (decision 18), so a square-off that re-schedules itself cannot flood alerts.
 - "Next dispatch" for SimClock means the next `advance_to`, including `advance_to(now())`. A timer

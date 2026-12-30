@@ -125,6 +125,12 @@ interfaces.py, the specification and the tests. Until then these decisions overr
      not reduce exposure; only cancels and flatten orders pass. Human review required.
    - After a reset in live, warmup gating re-opens before strategies act again.
 
+22. Timers in the faulted state (30 December 2026). Both clocks take a `faulted` callable, normally
+   the bus's `faulted` property. While it returns True, non-critical timers are dropped with a
+   CRITICAL log and critical timers still fire. A dropped timer is not run after a reset.
+23. Flatten path. The code that turns a kill-switch flatten request into orders is critical. It uses
+   the held instrument ids, never the entry resolver. Human review required.
+
 ## Open decisions (needed before phase 1)
 
 - First broker and second broker.
