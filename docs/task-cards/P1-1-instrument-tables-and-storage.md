@@ -1,6 +1,6 @@
 # P1-1: Instrument tables and operational storage
 
-Status: APPROVED to implement, 30 December 2026 (decision 50). Third of the three.
+Status: IMPLEMENTED 30 December 2026, awaiting owner review (decision 50). Third of the three.
 
 Goal: instruments and their broker mappings are stored in SQLite and survive restarts and expiry.
 
@@ -69,10 +69,12 @@ P1-7 can flag a disagreement.
 Read first: CLAUDE.md, docs/design-spec.md sections 4.3, 5.3 and 5.14, docs/decisions.md (data
 decisions, 11, 13).
 
-Files to create or change (proposed):
-- src/trading/storage/sqlite.py
-- src/trading/instruments/ (table definitions and access, on top of storage)
-- tests/test_storage.py
+Files created or changed:
+- src/trading/storage/sqlite.py (tables and access; nothing in instruments/, which may not import
+  storage)
+- src/trading/core/interfaces.py, src/trading/core/models.py
+- src/trading/core/config.py (`storage.reference_db`)
+- tests/test_storage.py, tests/test_contracts.py, tests/test_config.py
 
 Contract files: only the changes listed above, after they are approved. Update the specification
 (5.3, and 5.14 for decision 35) and the tests with them.

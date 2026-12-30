@@ -9,9 +9,9 @@ As of 30 December 2026 (decisions 33 to 50).
 
 | Order | Card | Status | Needs first | Open or unverified, blocks it | Waits on the owner |
 |---|---|---|---|---|---|
-| 1 | P1-6 adapter notes | approved | none | none | review the notes |
-| 2 | P1-8 calendar coverage guard | approved | none | none | review |
-| 3 | P1-1 tables and storage | approved | none | none | review the interface |
+| 1 | P1-6 adapter notes | written, in review | none | none | review the notes |
+| 2 | P1-8 calendar coverage guard | implemented, in review | none | none | review |
+| 3 | P1-1 tables and storage | implemented, in review | none | none | review the interface |
 | next | P1-3 IDs and chain queries | approved, held | P1-1 | none | go-ahead |
 | next | P1-9 lot size policy | approved, held | none | none | go-ahead |
 | next | P1-5 session manager | approved, held | P1-6 | none for manual login | go-ahead, transport signature, real login |

@@ -45,6 +45,8 @@ class BrokerConfig(_Model):
 
 class StorageConfig(_Model):
     root: str = "data"  # the profile decides the folder below it
+    # Shared by all runs, outside the run folders. Runs read it; only the daily refresh writes.
+    reference_db: str = "data/reference/instruments.sqlite"
 
 
 class StrategyConfig(_Model):

@@ -1,0 +1,319 @@
+"""The shared reference database: instruments and their broker mappings (spec 5.3 and 5.14).
+
+Each version of an instrument is stored once and never edited. A save that changes an instrument,
+also only its valid_to, adds a new version and marks the old one as replaced from that snapshot on.
+A snapshot is the set of versions known when it was taken, so a later save never changes what an
+earlier snapshot id returns. Nothing is deleted.
+
+Decimals are stored as text, dates and times as ISO text, times in UTC.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Collection, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from trading.core.clock import EXCHANGE_TZ
+from trading.core.errors import SafeMessageError
+from trading.core.interfaces import InstrumentStore
+from trading.core.models import BrokerInstrument, InstrumentRecord, InstrumentSnapshot
+from trading.core.types import BrokerName, InstrumentId, InstrumentKind, OptionType
+
+SCHEMA_VERSION = 1
+
+_SCHEMA = (
+    """CREATE TABLE snapshot (
+        seq INTEGER PRIMARY KEY,
+        snapshot_id TEXT NOT NULL UNIQUE,
+        taken_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE instrument (
+        row_id INTEGER PRIMARY KEY,
+        instrument_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        exchange TEXT NOT NULL,
+        underlying TEXT,
+        expiry TEXT,
+        strike TEXT,
+        opt_type TEXT,
+        isin TEXT,
+        lot_size INTEGER NOT NULL,
+        tick_size TEXT NOT NULL,
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        added_seq INTEGER NOT NULL REFERENCES snapshot (seq),
+        replaced_seq INTEGER REFERENCES snapshot (seq)
+    )""",
+    """CREATE TABLE broker_instrument (
+        row_id INTEGER NOT NULL REFERENCES instrument (row_id),
+        broker TEXT NOT NULL,
+        exchange TEXT NOT NULL,
+        broker_symbol TEXT NOT NULL,
+        broker_token TEXT NOT NULL,
+        lot_size INTEGER NOT NULL,
+        tick_size TEXT NOT NULL,
+        PRIMARY KEY (row_id, broker)
+    )""",
+    "CREATE INDEX instrument_underlying ON instrument (underlying)",
+    "CREATE INDEX instrument_current ON instrument (replaced_seq, valid_to)",
+)
+
+
+class StorageError(SafeMessageError):
+    """The database cannot be read or written. The message carries no data."""
+
+
+class SqliteInstrumentStore(InstrumentStore):
+    """One connection per call. read_only is for runs; only the daily refresh writes."""
+
+    def __init__(self, path: Path, *, read_only: bool = False) -> None:
+        self._path = path
+        self._read_only = read_only
+
+    def load(self, snapshot_id: str | None, underlyings: Collection[str]) -> InstrumentSnapshot:
+        if isinstance(underlyings, str):
+            raise TypeError("underlyings is a collection of names, not one name")
+        with self._transaction(write=False) as db:
+            if snapshot_id is None:
+                found = db.execute("SELECT * FROM snapshot ORDER BY seq DESC LIMIT 1").fetchone()
+            else:
+                found = db.execute(
+                    "SELECT * FROM snapshot WHERE snapshot_id = ?", (snapshot_id,)
+                ).fetchone()
+            if found is None:
+                raise StorageError(f"no such snapshot in {self._path.name}")
+            known = (
+                "instrument.added_seq <= ? AND "
+                "(instrument.replaced_seq IS NULL OR instrument.replaced_seq > ?) AND "
+                f"instrument.underlying IN ({','.join('?' * len(underlyings))})"
+            )
+            rows = _read(db, known, (found["seq"], found["seq"], *underlyings))
+        return InstrumentSnapshot(
+            snapshot_id=found["snapshot_id"],
+            taken_at=datetime.fromisoformat(found["taken_at"]),
+            records=tuple(record for _, record in rows),
+        )
+
+    def save(self, records: Sequence[InstrumentRecord], taken_at: datetime) -> str:
+        if taken_at.utcoffset() is None:
+            raise StorageError("taken_at needs a timezone")
+        day = taken_at.astimezone(EXCHANGE_TZ).date()
+        _check(records, day)
+        utc = taken_at.astimezone(UTC)
+        snapshot_id = utc.strftime("%Y%m%dT%H%M%S.%fZ")
+        with self._transaction(write=True) as db:
+            latest = db.execute("SELECT taken_at FROM snapshot ORDER BY seq DESC LIMIT 1")
+            previous = latest.fetchone()
+            previous_day = None
+            if previous is not None:
+                previous_at = datetime.fromisoformat(previous["taken_at"])
+                if utc <= previous_at:
+                    raise StorageError("taken_at must be later than the latest snapshot")
+                previous_day = previous_at.astimezone(EXCHANGE_TZ).date()
+            seq = db.execute(
+                "INSERT INTO snapshot (snapshot_id, taken_at) VALUES (?, ?)",
+                (snapshot_id, utc.isoformat()),
+            ).lastrowid
+            assert seq is not None
+            _apply(db, records, day, previous_day, seq)
+        return snapshot_id
+
+    @contextmanager
+    def _transaction(self, *, write: bool) -> Iterator[sqlite3.Connection]:
+        """One transaction on a checked schema. Anything that fails is rolled back."""
+        try:
+            if self._read_only:
+                uri = f"{self._path.resolve().as_uri()}?mode=ro"
+                db = sqlite3.connect(uri, uri=True, isolation_level=None)
+            else:
+                if write:
+                    self._path.parent.mkdir(parents=True, exist_ok=True)
+                db = sqlite3.connect(self._path, isolation_level=None)
+            try:
+                db.row_factory = sqlite3.Row
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                self._check_schema(db, create=write)
+                yield db
+                db.execute("COMMIT")
+            finally:
+                db.close()  # closing rolls back an open transaction
+        except (sqlite3.Error, OSError) as error:
+            action = "write" if write else "read"
+            raise StorageError(
+                f"cannot {action} {self._path.name}: {type(error).__name__}"
+            ) from None
+
+    def _check_schema(self, db: sqlite3.Connection, *, create: bool) -> None:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == SCHEMA_VERSION:
+            return
+        empty = db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0
+        if version == 0 and empty and create and not self._read_only:
+            for statement in _SCHEMA:
+                db.execute(statement)
+            db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return
+        raise StorageError(f"{self._path.name}: unknown schema version {version}")
+
+
+def _check(records: Sequence[InstrumentRecord], day: date) -> None:
+    """save takes what the dump lists on one day; the store works out validity itself."""
+    if not records:
+        raise StorageError("the list of records is empty")
+    seen: set[InstrumentId] = set()
+    for record in records:
+        if record.instrument_id in seen:
+            raise StorageError("an instrument_id appears twice")
+        seen.add(record.instrument_id)
+        if record.valid_from != day:
+            raise StorageError("valid_from must be the date of taken_at in India")
+        if record.valid_to is not None:
+            raise StorageError("valid_to must be None")
+        if any(b.instrument_id != record.instrument_id for b in record.brokers):
+            raise StorageError("a broker row names another instrument_id")
+
+
+def _apply(
+    db: sqlite3.Connection,
+    records: Sequence[InstrumentRecord],
+    day: date,
+    previous_day: date | None,
+    seq: int,
+) -> None:
+    # Periods that ended before today cannot change, so they are not read.
+    current = {
+        record.instrument_id: (row_id, record)
+        for row_id, record in _read(
+            db,
+            "instrument.replaced_seq IS NULL AND "
+            "(instrument.valid_to IS NULL OR instrument.valid_to >= ?)",
+            (day.isoformat(),),
+        )
+    }
+    for record in records:
+        found = current.pop(record.instrument_id, None)
+        if found is None:
+            _insert(db, record, seq)  # new, or back after an earlier period
+            continue
+        row_id, old = found
+        if _values(old) == _values(record):
+            if old.valid_to is None:
+                continue
+            # Dropped by an earlier save today and listed again: the period goes on.
+            _replace(db, row_id, seq)
+            _insert(db, replace(old, valid_to=None), seq)
+            continue
+        _replace(db, row_id, seq)
+        if old.valid_from < day:  # otherwise a second save today replaces today's version
+            _insert(db, replace(old, valid_to=day - timedelta(days=1)), seq)
+        _insert(db, record, seq)
+
+    # What is left is not in the dump any more.
+    for row_id, old in current.values():
+        if old.valid_to is not None:
+            continue
+        assert previous_day is not None  # an open version came from an earlier save
+        expired = old.expiry is not None and old.valid_from <= old.expiry < day
+        _replace(db, row_id, seq)
+        _insert(db, replace(old, valid_to=old.expiry if expired else previous_day), seq)
+
+
+def _values(record: InstrumentRecord) -> InstrumentRecord:
+    """Everything that makes two versions different: not the validity, not the broker order."""
+    brokers = tuple(sorted(record.brokers, key=lambda b: b.broker))
+    return replace(record, valid_from=date.min, valid_to=None, brokers=brokers)
+
+
+def _replace(db: sqlite3.Connection, row_id: int, seq: int) -> None:
+    db.execute("UPDATE instrument SET replaced_seq = ? WHERE row_id = ?", (seq, row_id))
+
+
+def _insert(db: sqlite3.Connection, record: InstrumentRecord, seq: int) -> None:
+    row_id = db.execute(
+        "INSERT INTO instrument (instrument_id, kind, exchange, underlying, expiry, strike,"
+        " opt_type, isin, lot_size, tick_size, valid_from, valid_to, added_seq)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            record.instrument_id,
+            record.kind.value,
+            record.exchange,
+            record.underlying,
+            None if record.expiry is None else record.expiry.isoformat(),
+            None if record.strike is None else str(record.strike),
+            None if record.opt_type is None else record.opt_type.value,
+            record.isin,
+            record.lot_size,
+            str(record.tick_size),
+            record.valid_from.isoformat(),
+            None if record.valid_to is None else record.valid_to.isoformat(),
+            seq,
+        ),
+    ).lastrowid
+    db.executemany(
+        "INSERT INTO broker_instrument VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                row_id,
+                b.broker,
+                b.exchange,
+                b.broker_symbol,
+                b.broker_token,
+                b.lot_size,
+                str(b.tick_size),
+            )
+            for b in record.brokers
+        ],
+    )
+
+
+def _read(
+    db: sqlite3.Connection, where: str, parameters: Iterable[object]
+) -> list[tuple[int, InstrumentRecord]]:
+    """(row_id, record) for the matching rows, ordered by instrument_id and valid_from."""
+    values = tuple(parameters)
+    brokers: dict[int, list[sqlite3.Row]] = {}
+    for row in db.execute(
+        "SELECT broker_instrument.* FROM broker_instrument"
+        f" JOIN instrument USING (row_id) WHERE {where} ORDER BY broker",
+        values,
+    ):
+        brokers.setdefault(row["row_id"], []).append(row)
+    rows = db.execute(
+        f"SELECT * FROM instrument WHERE {where} ORDER BY instrument_id, valid_from", values
+    )
+    return [(row["row_id"], _record(row, brokers.get(row["row_id"], []))) for row in rows]
+
+
+def _record(row: sqlite3.Row, brokers: Sequence[sqlite3.Row]) -> InstrumentRecord:
+    instrument_id = InstrumentId(row["instrument_id"])
+    return InstrumentRecord(
+        instrument_id=instrument_id,
+        kind=InstrumentKind(row["kind"]),
+        exchange=row["exchange"],
+        underlying=row["underlying"],
+        expiry=None if row["expiry"] is None else date.fromisoformat(row["expiry"]),
+        strike=None if row["strike"] is None else Decimal(row["strike"]),
+        opt_type=None if row["opt_type"] is None else OptionType(row["opt_type"]),
+        isin=row["isin"],
+        lot_size=row["lot_size"],
+        tick_size=Decimal(row["tick_size"]),
+        valid_from=date.fromisoformat(row["valid_from"]),
+        valid_to=None if row["valid_to"] is None else date.fromisoformat(row["valid_to"]),
+        brokers=tuple(
+            BrokerInstrument(
+                broker=BrokerName(b["broker"]),
+                instrument_id=instrument_id,
+                exchange=b["exchange"],
+                broker_symbol=b["broker_symbol"],
+                broker_token=b["broker_token"],
+                lot_size=b["lot_size"],
+                tick_size=Decimal(b["tick_size"]),
+            )
+            for b in brokers
+        ),
+    )

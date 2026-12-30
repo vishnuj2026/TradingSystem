@@ -152,7 +152,7 @@ def test_all_interfaces_import_and_are_declared() -> None:
         "FeedAdapter",
         "Journal", "Feature", "Strategy", "ContractResolver", "RiskEngine", "Broker",
         "QuoteSource", "MarketDataView", "GreeksProvider", "PortfolioView", "Context",
-        "SecretsProvider", "SecretNotFound",
+        "SecretsProvider", "SecretNotFound", "InstrumentStore",
     ):
         assert hasattr(interfaces, name), name
 
@@ -184,3 +184,13 @@ def test_secrets_provider_returns_a_named_value() -> None:
 def test_calendar_declares_sessions_and_trading_day_steps() -> None:
     for name in ("session", "previous_trading_day", "next_trading_day"):
         assert name in interfaces.Calendar.__abstractmethods__
+
+
+def test_instrument_store_loads_by_snapshot_and_underlyings() -> None:
+    load = inspect.signature(interfaces.InstrumentStore.load)
+    assert list(load.parameters) == ["self", "snapshot_id", "underlyings"]
+    assert load.return_annotation == "InstrumentSnapshot"
+    save = inspect.signature(interfaces.InstrumentStore.save)
+    assert list(save.parameters) == ["self", "records", "taken_at"]
+    assert save.return_annotation == "str"
+    assert {"load", "save"} <= interfaces.InstrumentStore.__abstractmethods__

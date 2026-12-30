@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from typing import ClassVar, Protocol, TypeVar, runtime_checkable
@@ -32,6 +32,8 @@ from trading.core.models import (
     BrokerInstrument,
     BrokerOrderAck,
     FeedHealth,
+    InstrumentRecord,
+    InstrumentSnapshot,
     Margin,
     Position,
     ResolutionResult,
@@ -156,6 +158,22 @@ class InstrumentMaster(ABC):
     def contract(
         self, underlying: str, expiry: date, strike: Decimal, opt_type: OptionType
     ) -> InstrumentId | None: ...
+
+
+class InstrumentStore(ABC):
+    """The shared reference database (spec 5.14). Runs only load; the daily refresh saves."""
+
+    @abstractmethod
+    def load(self, snapshot_id: str | None, underlyings: Collection[str]) -> InstrumentSnapshot:
+        """The records known at that snapshot (None: the latest) for the listed underlyings."""
+
+    @abstractmethod
+    def save(self, records: Sequence[InstrumentRecord], taken_at: datetime) -> str:
+        """Record what is listed on the day of taken_at and return the new snapshot id.
+
+        Every record has valid_from equal to that day in Asia/Kolkata and valid_to None; the
+        store works out validity. All or nothing.
+        """
 
 
 class SessionManager(ABC):

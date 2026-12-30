@@ -15,6 +15,8 @@ from trading.core.types import (
     BrokerName,
     FeedState,
     InstrumentId,
+    InstrumentKind,
+    OptionType,
     StrategyId,
 )
 
@@ -30,6 +32,34 @@ class BrokerInstrument:
     broker_token: str
     lot_size: int
     tick_size: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentRecord:
+    """One instrument for one validity period, as the reference database holds it."""
+
+    instrument_id: InstrumentId
+    kind: InstrumentKind
+    exchange: str
+    underlying: str | None  # the name derivatives use, also set on equities and indices
+    expiry: date | None  # futures and options
+    strike: Decimal | None  # options
+    opt_type: OptionType | None  # options
+    isin: str | None  # equities
+    lot_size: int
+    tick_size: Decimal
+    valid_from: date  # first refresh date with these values
+    valid_to: date | None  # last date, None while still listed
+    brokers: tuple[BrokerInstrument, ...]  # one per broker, with that broker's own values
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentSnapshot:
+    """Everything known when a snapshot was taken. A backtest records its id."""
+
+    snapshot_id: str
+    taken_at: datetime
+    records: tuple[InstrumentRecord, ...]
 
 
 @dataclass(frozen=True, slots=True)
