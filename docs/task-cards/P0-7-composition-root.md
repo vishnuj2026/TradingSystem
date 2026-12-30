@@ -4,7 +4,7 @@ Status: APPROVED with changes, 30 December 2026. Order: 7 of 7. Needs: all other
 
 Goal: a toy loop driven by SimClock and a fake tick source runs end to end, deterministically.
 
-Read first: CLAUDE.md, docs/decisions.md (Phase 0: 4, 5, 6, 12, 15, 17, 18), docs/design-spec.md sections 5.1
+Read first: CLAUDE.md, docs/decisions.md (Phase 0: 4, 5, 6, 12, 15, 17, 18, 20, 21), docs/design-spec.md sections 5.1
 and 6, milestone M0 in docs/implementation-plan.md.
 
 Files to create or change:
@@ -30,7 +30,23 @@ Details:
 - Until the risk engine exists, the fault callback and `kill()` log, stop accepting events and stop
   the engine. The command line then exits non-zero.
 
+Fault handling (decision 21):
+- Every subscription made by the composition root passes `critical=` explicitly; none relies on the
+  default. A handler is critical if the system cannot get flat safely, or cannot tell the owner what
+  happened, without it. Critical: kill switch and risk, order manager, broker adapters, portfolio,
+  journal and recorder, alert sender. Non-critical: strategies, features, entry resolver, reporting.
+  Market data hub: undecided until it is built.
+- The fault callback sends the human alert directly: it logs, then calls a notifier passed to the
+  composition root. It does not rely on the bus. A failing notifier is logged and does not prevent
+  the engine from stopping. The notifier is defined in app/ (a fake in Phase 0); no contract change.
+- Backtest and paper: any critical fault ends the run as FAILED. Nothing calls `reset_fault`.
+- Live: `reset_fault` is called only for an explicit operator action, never automatically.
+
 Acceptance tests (must pass):
+- A test lists every subscription the composition root makes with its `critical` value, and fails if
+  one is added, removed, changed or left to the default.
+- The fault callback reaches the notifier without any bus dispatch.
+- A critical fault in a backtest run ends it as FAILED, and `reset_fault` is never called.
 - Ticks pass from the fake source through the bus, and a timer fires at its simulated time.
 - The same input gives the same event sequence twice.
 - Paper, record and live refuse to start as above.

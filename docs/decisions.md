@@ -111,6 +111,19 @@ interfaces.py, the specification and the tests. Until then these decisions overr
    maximum queue depth: everything queued when the fault happened is kept, and if the backlog fills,
    newer events are not delivered to non-critical subscribers (logged at CRITICAL and counted).
    Critical subscribers are never refused events because of the backlog.
+21. Fault handling around the bus.
+   - Critical-subscriber principle: a handler is critical if the system cannot get flat safely, or
+     cannot tell the owner what happened, without it. Draft list. Critical: kill switch and risk,
+     order manager, broker adapters, portfolio, journal and recorder, alert sender. Non-critical:
+     strategies, features, entry resolver, reporting. Undecided: market data hub (decide when it is
+     built). At the composition root every subscription states `critical` explicitly (no default),
+     and a test lists them.
+   - The fault callback sends the human alert directly (log and notifier), not only via the bus.
+   - Backtest and paper: any critical fault ends the run as FAILED, with no automatic reset. Live:
+     `reset_fault` is called only for an explicit operator action, never automatically.
+   - While faulted or kill-switched, the risk engine and order manager reject any order that does
+     not reduce exposure; only cancels and flatten orders pass. Human review required.
+   - After a reset in live, warmup gating re-opens before strategies act again.
 
 ## Open decisions (needed before phase 1)
 

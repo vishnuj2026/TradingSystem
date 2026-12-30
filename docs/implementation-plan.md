@@ -108,7 +108,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P3-1: feature base with warmup(), requires, and both incremental and vectorised implementations.
 - P3-2: library with SMA, EMA, ATR (Wilder) and Supertrend, each checked against an independent reference implementation.
 - P3-3: registry that merges strategy needs, de-duplicates keys, builds the dependency graph and requests timeframes from the hub.
-- P3-4: warmup from stored history and journal, the readiness gate, and the session-reset flag for features such as VWAP.
+- P3-4: warmup from stored history and journal, the readiness gate, and the session-reset flag for features such as VWAP. After a bus fault is reset in live, warmup gating re-opens before strategies act again.
 - P3-5: FeatureEvent publication, the last-closed rule for slower timeframes, and startup validation of declared needs.
 
 **Milestone M3:** incremental and vectorised results match over a year of data; Supertrend matches the reference; a strategy receives nothing until its features are ready.
@@ -132,8 +132,8 @@ Pulling the recorder forward differs from section 12 of the specification, which
 **Tasks**
 
 - P5-1: contract resolver with AbsoluteStrike, AtmOffset and PremiumTarget, expiry rules, stale-spot rejection and ResolvedOrder.
-- P5-2: risk engine with limits, quote sanity checks and the kill switch.
-- P5-3: order manager with the state machine, idempotent tags, freeze-quantity slicing and persistence.
+- P5-2: risk engine with limits, quote sanity checks and the kill switch. While faulted or kill-switched, reject any order that does not reduce exposure; only cancels and flatten orders pass. **Human review.**
+- P5-3: order manager with the state machine, idempotent tags, freeze-quantity slicing and persistence. While faulted or kill-switched, send only cancels and flatten orders, and reject any other order that does not reduce exposure, including orders approved before the fault. **Human review.**
 - P5-4: simulated broker with fill rules, slippage, a versioned cost table, expiry settlement and a margin check.
 - P5-5: portfolio and PnL with attribution by strategy.
 - P5-6: backtest reports with equity curve, drawdown, and a trade log showing the intent next to the resolved contract.
