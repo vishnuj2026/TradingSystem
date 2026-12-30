@@ -54,6 +54,14 @@ E = TypeVar("E", bound=Event)
 # --- Time and calendar ------------------------------------------------------------------
 
 
+class TimerHandle(ABC):
+    """Returned by Clock.call_at."""
+
+    @abstractmethod
+    def cancel(self) -> None:
+        """Stop the timer from firing. Does nothing if it already fired or was cancelled."""
+
+
 class Clock(ABC):
     """RealClock in paper and live. SimClock in backtest, advanced only by replayed data."""
 
@@ -61,7 +69,10 @@ class Clock(ABC):
     def now(self) -> datetime: ...
 
     @abstractmethod
-    def call_at(self, ts: datetime, fn: Callable[[], None]) -> None: ...
+    def call_at(
+        self, ts: datetime, fn: Callable[[], None], *, critical: bool = False
+    ) -> TimerHandle:
+        """Run fn at ts. A failing critical timer is a system fault, as on the event bus."""
 
 
 class Calendar(ABC):

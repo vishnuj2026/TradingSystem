@@ -148,7 +148,8 @@ def test_strategy_is_abstract_and_defaults_are_safe() -> None:
 
 def test_all_interfaces_import_and_are_declared() -> None:
     for name in (
-        "Clock", "Calendar", "EventBus", "InstrumentMaster", "SessionManager", "FeedAdapter",
+        "Clock", "TimerHandle", "Calendar", "EventBus", "InstrumentMaster", "SessionManager",
+        "FeedAdapter",
         "Journal", "Feature", "Strategy", "ContractResolver", "RiskEngine", "Broker",
         "QuoteSource", "MarketDataView", "GreeksProvider", "PortfolioView", "Context",
     ):
@@ -159,3 +160,13 @@ def test_event_bus_subscribe_has_a_keyword_only_critical_flag() -> None:
     critical = inspect.signature(interfaces.EventBus.subscribe).parameters["critical"]
     assert critical.kind is inspect.Parameter.KEYWORD_ONLY
     assert critical.default is False
+
+
+def test_clock_call_at_returns_a_cancellable_handle() -> None:
+    signature = inspect.signature(interfaces.Clock.call_at)
+    critical = signature.parameters["critical"]
+    assert critical.kind is inspect.Parameter.KEYWORD_ONLY
+    assert critical.default is False
+    assert signature.return_annotation == "TimerHandle"
+    assert inspect.isabstract(interfaces.TimerHandle)
+    assert "cancel" in interfaces.TimerHandle.__abstractmethods__
