@@ -1,6 +1,6 @@
 # P1-1: Instrument tables and operational storage
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Order: 1 of 6 (decision 39).
+Status: APPROVED to implement, 30 December 2026 (decision 50). Third of the three.
 
 Goal: instruments and their broker mappings are stored in SQLite and survive restarts and expiry.
 
@@ -9,14 +9,13 @@ Goal: instruments and their broker mappings are stored in SQLite and survive res
 | Item | State |
 |---|---|
 | SQLite or Postgres | Settled: SQLite, behind the storage interface (decision 44). |
-| Storage interface and the two models | Approved in principle. **Review the proposal below before code.** |
+| Storage interface and the two models | Approved (decision 50). |
 
-## Contract changes, for review before code
-
-Nothing here is written until the owner approves it.
+## Contract changes (approved, decision 50)
 
 A storage interface in core/interfaces.py for the reference database:
-- `InstrumentStore.load(snapshot_id: str | None) -> InstrumentSnapshot` (None means the latest).
+- `InstrumentStore.load(snapshot_id: str | None, underlyings: Collection[str]) -> InstrumentSnapshot`
+  (None means the latest; only records whose `underlying` is listed are returned).
 - `InstrumentStore.save(records: Sequence[InstrumentRecord], taken_at: datetime) -> str`, which
   returns the new snapshot id.
 
@@ -47,6 +46,25 @@ P1-7 can flag a disagreement.
 | `snapshot_id` | `str` | what a backtest records |
 | `taken_at` | `datetime` | timezone-aware, stored in UTC |
 | `records` | `tuple[InstrumentRecord, ...]` | everything known when it was taken |
+
+## Snapshots and validity
+
+- Each version of an instrument is stored once and never edited. A change, including a change of
+  `valid_to`, stores a new version and marks the old one as replaced from that snapshot on.
+- A snapshot is the set of versions known at its `taken_at`. So a later save never changes what an
+  earlier snapshot id returns.
+- `save` takes everything the dump lists on that day. Every record has `valid_from` equal to the
+  date of `taken_at` in Asia/Kolkata and `valid_to` None; the store works out validity. It refuses
+  anything else, an empty list, a repeated `instrument_id`, and a `taken_at` that is not later than
+  the latest snapshot's.
+- Changed values: the old version ends the day before, the new one starts that day. A second save on
+  the same day replaces that day's version.
+- `valid_to` of an **expired** contract (gone from the dump after its expiry) is its expiry date.
+- `valid_to` of a contract that **disappears** from the dump while not expired, or of a cash
+  instrument, is the date of the last save that listed it.
+- A contract that comes back starts a new validity period.
+- Every record from the loader sets `underlying`, also equities and indices (the symbol, or the
+  name derivatives use), so that the filter on load finds them.
 
 Read first: CLAUDE.md, docs/design-spec.md sections 4.3, 5.3 and 5.14, docs/decisions.md (data
 decisions, 11, 13).
@@ -80,6 +98,10 @@ Acceptance tests (must pass):
 - A write that fails half way changes nothing.
 - An unknown schema version is refused.
 - A read-only connection cannot write.
-- Loading an earlier snapshot id gives the same records after a later save.
+- Loading an earlier snapshot id gives the same records after a later save, including an
+  instrument whose `valid_to` was set after that snapshot.
+- `valid_to` is the expiry date for an expired option and the last listed date for a contract that
+  disappears early.
+- A load returns only the configured underlyings and indices.
 
 Done when: pytest, ruff and mypy are clean.

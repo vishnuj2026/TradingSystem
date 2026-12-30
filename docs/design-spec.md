@@ -308,7 +308,7 @@ Parquet partitions are date, underlying and expiry.
 - Hold the access token in memory. Write it to disk only if the broker’s flow requires it, encrypted and readable only by the engine’s service account.
 - Refresh or re-authenticate before expiry and on any authentication error, then notify the adapters so they reconnect.
 - Publish session health (valid, expiring, expired, failed) and the expiry time on the event bus.
-- Keep separate credential sets per mode and role: read-only market data credentials for record and paper, trading credentials only in live.
+- Keep separate credential sets per mode and role: none in backtest, data credentials (DATA\_) only in record and paper, trading credentials only in live. Data credentials are treated as able to place orders until the broker is shown to issue read-only ones, so the market-data path is order-incapable by its code and by an endpoint allow-list.
 - Load secrets by role, with the role in the secret name: DATA\_<broker>\_... and TRADING\_<broker>\_.... The session manager builds the name from the role and the broker, so a data feed cannot read trading keys. This is a real separation only if the broker issues separate read-only credentials, which is not verified.
 - Support a manual fallback when automated login cannot complete (for example a one-time code): raise an alert and wait in an operator-needed state.
 - Write an audit log of logins, refreshes and failures, with no secrets in it.

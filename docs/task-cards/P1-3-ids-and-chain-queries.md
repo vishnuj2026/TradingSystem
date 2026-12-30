@@ -1,7 +1,7 @@
 # P1-3: Canonical IDs, chain queries and lot sizes
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Order: 2 of 6 (decision 39).
-Needs: P1-1.
+Status: APPROVED with changes, 30 December 2026 (decision 50). **Waits for the owner's
+go-ahead. Do not implement yet.** Needs: P1-1.
 
 Goal: the `InstrumentMaster` interface answers mapping, chain and lot-size questions as of a date.
 
@@ -10,13 +10,14 @@ Goal: the `InstrumentMaster` interface answers mapping, chain and lot-size quest
 | Item | State |
 |---|---|
 | P1-1 | Needed first. |
-| `from_broker` date and tick-size query | Approved in principle (decision 38). **Review the proposal below before code.** |
+| `from_broker` date and tick-size query | Approved (decisions 38 and 50). |
 
-## Contract changes, for review before code
+## Contract changes (approved, decision 50)
 
-Proposed, on `InstrumentMaster` in core/interfaces.py:
-- `from_broker(broker: BrokerName, token_or_symbol: str, as_of: date) -> InstrumentId`
-  (adds `as_of`; a broker may reuse tokens after expiry, which is not verified).
+On `InstrumentMaster` in core/interfaces.py:
+- `from_broker(broker: BrokerName, token_or_symbol: str, as_of: date) -> InstrumentId | None`
+  (adds `as_of`, since a broker may reuse tokens after expiry, which is not verified; returns None
+  when nothing matches).
 - `tick_size(instrument_id: InstrumentId, on: date) -> Decimal` (new, like `lot_size`).
 
 Read first: CLAUDE.md, docs/design-spec.md sections 4.3 and 5.3, src/trading/core/types.py (ID
@@ -46,5 +47,6 @@ Acceptance tests (must pass, on made-up data):
 - `lot_size` and `tick_size` differ correctly on each side of a change.
 - A token used by two contracts at different times maps by `as_of`.
 - Unknown token and unknown contract.
+- `from_broker` with an `as_of` before history starts returns None, with no default.
 
 Done when: pytest, ruff and mypy are clean.

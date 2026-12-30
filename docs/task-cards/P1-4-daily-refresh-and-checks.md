@@ -10,7 +10,7 @@ Goal: the instrument master is refreshed daily, and the system does not start on
 | Item | State |
 |---|---|
 | P1-2, P1-3, P1-5 | Needed first. |
-| Hosting and operating system | **Open.** Needed to schedule the unattended run (M1). |
+| Hosting and operating system | **Open.** Needed to schedule the daily run. |
 | Second broker checks (lot sizes agree, standby mappings) | Deferred with P1-7 and phase 8. |
 | Calendar data for the expiry cross-check | 2021 to 2027 exist; only 2027, NSE and NIFTY, is checked (decision 31). |
 | Daily chain snapshot (spec 5.3) | To decide: here or with the recorder (P6-3). |
@@ -34,6 +34,8 @@ Requirements:
 - This task is the only writer of the reference database (decision 35). A successful refresh saves
   a new snapshot; a failed one saves none.
 - Time comes from the injected `Clock`.
+- With no valid session the refresh raises OPERATOR_NEEDED and publishes an alert. No retry loop
+  (decision 49).
 - Thresholds are config values, proposed by the card's implementer and agreed by the owner.
 
 Acceptance tests (must pass):
@@ -42,5 +44,6 @@ Acceptance tests (must pass):
   the refresh and leave the previous data.
 - The engine refuses to start after a failed refresh.
 - An expiry mismatch is flagged and the master's date is used.
+- No valid session: one alert, OPERATOR_NEEDED, no download attempt and no retry.
 
 Done when: pytest, ruff and mypy are clean. Human review: the refusal to start.

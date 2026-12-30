@@ -1,7 +1,6 @@
 # P1-8: Calendar coverage guard
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Small card, outside the order of
-the others. Needs: P0-5, P0-7.
+Status: APPROVED to implement, 30 December 2026 (decision 50). Second of the three. Needs: P0-5, P0-7.
 
 Goal: paper and live do not start on a calendar that is about to run out (decisions 36 and 45).
 

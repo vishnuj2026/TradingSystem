@@ -218,8 +218,8 @@ override the older text.
     writer to the instrument database, the daily refresh. Runs stay read-only. Backtests build
     canonical ids for expired contracts from the data folder, the strike and the side, without the
     instrument database. The historical importer and a second writer are deferred to the data
-    phase. Not designed yet: where a historical backtest gets its strike list, and what its
-    manifest records as the snapshot id when it reads no snapshot.
+    phase. Where a historical backtest gets its strike list, and what its manifest records as the
+    snapshot id, is a data-phase design item (see "Open decisions").
 42. Audit A-1 (the owner's 2021 to 2026 NIFTY option data) is not part of Phase 1. It is a separate
     pre-backtest task, not implemented now. What was seen in one sample expiry folder is recorded in
     its card, to be confirmed.
@@ -227,8 +227,9 @@ override the older text.
     setting (`lot_size_policy: fixed`, with the two values), not instrument data. There is no lot
     size history file. Paper and live take the lot size from the broker dump and refuse the fixed
     policy. The run manifest records the policy and the values. Volume and OI are treated as units
-    and are never converted by lot size for historical data. The config setting, the refusal and
-    the manifest entry belong to the backtest work (Phase 5); no card yet.
+    and are never converted by lot size for historical data.
+    Updated: card P1-9 builds the config setting and the refusal. The manifest entry stays in the
+    backtest phase.
 44. Storage: SQLite for the reference database and run databases, behind the storage interface, so
     that Postgres remains possible later. Runs open the reference database read-only.
     `InstrumentRecord` and `InstrumentSnapshot` are approved in principle as frozen dataclasses;
@@ -236,14 +237,29 @@ override the older text.
     P1-1 code.
 45. Decision 36 is built by a new card, P1-8. The error names the calendar file and the date. 2028
     calendar files must be added before 2 November 2027.
-46. Credentials. Working assumption until verified: **Zerodha issues no read-only Kite
-    credential.** So the `DATA_` key is to be handled as a key that can place orders, in record and
-    paper too, and the role names separate nothing by themselves (decision 28). P1-5 adds an
-    architecture test: the market-data code path imports and calls no order method. Automating the
-    daily login is blocked until Zerodha's terms are checked; until then the owner logs in by hand.
-    Milestone M1's "using read-only credentials" cannot be met under this assumption.
+46. Credentials (amended 30 December 2026). Working assumption until verified: **Zerodha issues
+    no read-only Kite credential**; P1-6 still checks its documentation for one.
+    - Backtest builds load no credentials.
+    - Record and paper load `DATA_` credentials only, and treat them as able to place orders. The
+      profile guard refuses any `TRADING_` secret in those profiles.
+    - The market-data path cannot place orders: by its code and by the endpoint allow-list
+      (decision 48). Paper's order path is the simulator.
+    - Automating the daily login is blocked until Zerodha's terms are checked; until then the
+      owner logs in by hand.
+    - Milestone M1 says "data-only code path" in place of "read-only credentials".
+    Human review required.
 47. Confirmed: decisions 33, 38 and 39 stand. SQLite or Postgres is settled (decision 44). What is
     still open is listed below.
+
+48. Network access. In the market-data path exactly one module may use a network library. It
+    allows only listed read-only endpoint paths, and the calls that log in, and refuses everything
+    else. P1-6 lists the data endpoints from Zerodha's own documentation; P1-5 builds the module
+    and its tests. Human review required.
+49. Manual login. "Unattended" is removed from milestone M1 for now. With no valid session the
+    daily refresh raises OPERATOR_NEEDED and an alert, with no retry loop.
+50. Approvals. P1-6, P1-8 and P1-1 are approved to implement, in that order. P1-3, P1-9 and P1-5
+    are approved with changes and wait for the owner's go-ahead. P1-2, P1-4 and P1-7 are not
+    approved.
 
 ## Open decisions
 
@@ -252,6 +268,8 @@ override the older text.
 - Whether the permanent recorded layer keeps ticks, 1-minute bars or both (suggested: both at first).
 - Live risk budget: maximum daily loss and lot cap.
 - Team size and weekly time available.
+- Data-phase design (from decision 41): where a historical backtest gets its strike list, and what
+  its manifest records as the snapshot id when it reads no snapshot.
 
 ## Compliance checks to do before going live
 

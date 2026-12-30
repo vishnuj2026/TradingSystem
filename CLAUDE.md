@@ -128,8 +128,12 @@ Dependencies point one way: strategy, then feature engine, then hub, then feed. 
   fixtures, replay data and the simulated broker only.
 - Never commit secrets, tokens, API keys or account numbers, including in fixtures and test data.
   Redact saved broker responses before storing them as fixtures.
-- Backtest and paper builds must not import or load real broker order adapters or trading
-  credentials.
+- Backtest builds load no credentials. Record and paper builds load `DATA_` credentials only, and
+  treat them as able to place orders; the profile guard refuses any `TRADING_` secret in them.
+- Backtest, paper and record builds never import or load a real broker order adapter. Paper orders
+  go only to the simulator.
+- The market-data path cannot place orders: by its code, and by the endpoint allow-list of the one
+  module there that may use a network library.
 - Anything touching order placement, the order state machine, risk limits, the kill switch or
   reconciliation needs human review. Say so clearly in your summary.
 - Do not guess broker API behaviour. Use the adapter notes and recorded sample responses. If they

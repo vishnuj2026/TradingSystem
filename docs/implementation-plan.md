@@ -44,7 +44,7 @@ Build effort totals about 21 to 29 weeks, or roughly 5 to 7 months for one devel
 | Track | Work | When |
 | --- | --- | --- |
 | Data | Choose the source for historical underlying data. Decide the option data plan. Start the recorder and let data accumulate. | Source decision before phase 2. Pull the live feed adapter (P6-1) and a minimal recorder (P6-3) forward as soon as phase 2 is done, so data collection starts while phases 3 to 5 are built. |
-| Operations and compliance | Get broker API keys, with read-only keys separate from trading keys. Read each broker’s terms on automated login and data storage. Check current exchange and broker rules for algorithmic and API trading (for example IP registration or strategy registration). Choose hosting, a secrets manager and backups. | Start in phase 0. Finish before phase 7. |
+| Operations and compliance | Get broker API keys, with read-only keys separate from trading keys if the broker issues them. Read each broker’s terms on automated login and data storage. Check current exchange and broker rules for algorithmic and API trading (for example IP registration or strategy registration). Choose hosting, a secrets manager and backups. | Start in phase 0. Finish before phase 7. |
 | Documentation | Adapter notes per broker, an operations runbook, and specification updates after each phase. | Continuous |
 
 Pulling the recorder forward differs from section 12 of the specification, which starts it after phase 6. If you accept this plan, update that section.
@@ -82,8 +82,9 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P1-6: adapter notes document for the first broker.
 - P1-7: cross-broker matching tested against a saved dump from a second broker, used as a fixture.
 - P1-8: paper and live refuse to start unless the calendar covers the next 60 days (decision 36).
+- P1-9: the fixed lot size policy in the config, refused by paper and live (decision 43).
 
-**Milestone M1:** token to canonical ID to token round-trips for equities, the index and NIFTY options; the daily refresh runs unattended; login and token refresh work with the first broker using read-only credentials.
+**Milestone M1:** token to canonical ID to token round-trips for equities, the index and NIFTY options; the daily refresh runs; login and token refresh work with the first broker using a data-only code path.
 
 ### Phase 2: Market data core and history (2 to 3 weeks)
 
@@ -97,6 +98,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P2-4: Parquet storage layout and the end-of-day compaction job.
 - P2-5: ReplayFeed driving SimClock.
 - A-1 (pre-backtest task): audit of the owner's 2021 to 2026 NIFTY option data (decision 42).
+- Design item (decision 41): the strike list of a historical backtest, and the snapshot id in its manifest.
 - P2-6: historical importer with a validation report. Load at least 12 months of 1-minute NIFTY underlying data.
 - P2-7: golden replay fixture of one recorded day.
 

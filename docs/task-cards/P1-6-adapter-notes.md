@@ -1,16 +1,16 @@
 # P1-6: Adapter notes for Zerodha (Kite Connect)
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Order: 3 of 6 (decision 39).
-(Listed sixth in the plan; P1-2 and P1-5 need it first.)
+Status: APPROVED to implement, 30 December 2026 (decision 50). First of the three.
 
-Goal: the broker behaviour that code relies on is written down, with its source.
+Goal: the broker behaviour that code relies on is written down, with its source and date, or marked
+"not verified".
 
 ## Blocked by
 
 | Item | State |
 |---|---|
 | First broker | Decided: Zerodha, Kite Connect (decision 33). |
-| Approval of this card | Needed. Nothing else blocks it. |
+| Approval of this card | Given (decision 50). |
 
 Read first: CLAUDE.md ("Do not guess broker API behaviour"), docs/design-spec.md sections 5.3,
 5.4 and 5.18.
@@ -36,6 +36,8 @@ Requirements:
 - Whether a read-only credential exists. Until shown otherwise, assume none (decision 46).
 - Every call of the API and client library that places, changes or cancels an order, for the
   P1-5 architecture test.
+- The allowed data endpoints (method and path), from Zerodha's own documentation, and the calls
+  that log in: the list for the P1-5 network module (decision 48).
 - Once Zerodha's real key and token formats are verified, record them with their
   source, and add custom gitleaks rules for them (P0-8). Do not guess formats.
 - Every statement has a source and a date, or is marked "not verified".

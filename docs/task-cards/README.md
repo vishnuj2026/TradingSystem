@@ -5,18 +5,19 @@ Write cards for a phase just before it starts.
 
 ## Phase 1 blockers
 
-As of 30 December 2026 (decisions 33 to 47). All Phase 1 cards are DRAFT: none is approved.
+As of 30 December 2026 (decisions 33 to 50).
 
-| Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
-|---|---|---|---|---|
-| 1 | P1-1 tables and storage | none | none | review the storage interface and record fields |
-| 2 | P1-3 IDs and chain queries | P1-1 | none | review `from_broker` and `tick_size` |
-| 3 | P1-6 adapter notes | none | none | approve the card |
-| 4 | P1-2 dump loader | P1-1, P1-3, P1-6 | terms on storing the dump; BFO; HTTP client | redacted sample dump |
-| 5 | P1-5 session manager | P1-6 | none for manual login (automated login is blocked) | real login |
-| 6 | P1-4 daily refresh | P1-2, P1-3, P1-5 | hosting and operating system | none |
-| any time | P1-8 calendar coverage guard | none | none | approve the card |
-| waiting | P1-7 cross-broker matching | P1-2, P1-3 | second broker (deferred) | choose it, supply its dump |
+| Order | Card | Status | Needs first | Open or unverified, blocks it | Waits on the owner |
+|---|---|---|---|---|---|
+| 1 | P1-6 adapter notes | approved | none | none | review the notes |
+| 2 | P1-8 calendar coverage guard | approved | none | none | review |
+| 3 | P1-1 tables and storage | approved | none | none | review the interface |
+| next | P1-3 IDs and chain queries | approved, held | P1-1 | none | go-ahead |
+| next | P1-9 lot size policy | approved, held | none | none | go-ahead |
+| next | P1-5 session manager | approved, held | P1-6 | none for manual login | go-ahead, transport signature, real login |
+| later | P1-2 dump loader | draft | P1-1, P1-3, P1-6 | terms on storing the dump; BFO; HTTP client | approval, redacted sample dump |
+| later | P1-4 daily refresh | draft | P1-2, P1-3, P1-5 | hosting and operating system | approval |
+| waiting | P1-7 cross-broker matching | draft | P1-2, P1-3 | second broker (deferred) | choose it, supply its dump |
 
 Not a Phase 1 blocker: A-1, the data audit (pre-backtest task).
 
