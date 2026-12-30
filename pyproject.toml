@@ -3,10 +3,10 @@ name = "trading"
 version = "0.1.0"
 description = "Modular automated trading system: core engine"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["pydantic>=2", "PyYAML", "tzdata"]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "mypy"]
+dev = ["pytest", "ruff", "mypy", "types-PyYAML"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
