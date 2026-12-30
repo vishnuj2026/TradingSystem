@@ -7,6 +7,7 @@ scan job. Keys are made up at run time, so that no key-shaped text is ever commi
 
 import os
 import secrets
+import shlex
 import shutil
 import string
 import subprocess
@@ -19,7 +20,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "8.30.1"
 SHA256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
-SCAN_ARGS = ["git", "--redact", "--no-banner", "."]
+# gitleaks puts `log -p -U0` in front of these. Without the last one, merge commits show no diff.
+LOG_OPTS = "--all --full-history --diff-merges=first-parent"
+SCAN_ARGS = ["git", "--redact", "--no-banner", f"--log-opts={LOG_OPTS}", "."]
 
 
 def _job() -> dict[str, Any]:
@@ -65,8 +68,9 @@ def test_checksum_is_checked_before_unpacking() -> None:
 
 def test_scan_command_is_the_approved_one() -> None:
     scans = [line for line in _scripts().splitlines() if '"$GITLEAKS_BIN"' in line]
-    assert scans == ['"$GITLEAKS_BIN" ' + " ".join(SCAN_ARGS)]
-    assert "--log-opts" not in _scripts()
+    assert [shlex.split(line) for line in scans] == [["$GITLEAKS_BIN", *SCAN_ARGS]]
+    # A verbose report would print commit authors' names and addresses in the CI log.
+    assert "--verbose" not in _scripts()
     assert not any("gitleaks-action" in step.get("uses", "") for step in _job()["steps"])
 
 
@@ -155,9 +159,6 @@ def test_key_on_a_branch_that_is_not_checked_out_fails(gitleaks: str, repo: Path
     assert _scan(gitleaks, repo).returncode == 1
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="known gap: git log -p shows no diff for merges"
-)
 def test_key_added_only_in_a_merge_resolution_fails(gitleaks: str, repo: Path) -> None:
     _git(repo, "checkout", "-q", "-b", "side")
     _commit(repo, "readme.txt", "side\n")

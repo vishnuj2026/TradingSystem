@@ -1,7 +1,7 @@
 # P0-8: Secret scanning in CI
 
-Status: approved by the owner and built, 30 December 2026. The CI job has not run yet: it first runs
-on the next push. Needs: P0-1.
+Status: approved by the owner and built, 30 December 2026. The CI job passed on `6e792f7`. The merge
+commit option was added after that and has not run in CI yet. Needs: P0-1.
 
 Goal: a committed secret fails the build.
 
@@ -29,9 +29,12 @@ Verified on 30 December 2026:
 
 Found while building (the Windows x64 binary of 8.30.1, run locally):
 - This repository's history passes: 21 commits, no leaks. No `.gitleaksignore` is needed.
-- A secret added only while resolving a merge conflict is **missed**. A test records this as an
-  expected failure. `--log-opts="--all --full-history --diff-merges=first-parent"` catches it, but is
-  not used: this card says no `--log-opts`. The repository had no merge commits at the time.
+- With no `--log-opts`, a secret added only while resolving a merge conflict is missed, because
+  `git log -p` shows no diff for merge commits. The owner approved `--log-opts="--all --full-history --diff-merges=first-parent"`, and a test covers it.
+  The v8.30.1 source appends these options after its own `log -p -U0`.
+- With that option, a secret that arrives through a merge commit is reported twice, under two
+  commits with two fingerprints. A `.gitleaksignore` entry would be needed for each. Expected but not
+  tried: on a pull request, GitHub's temporary merge commit adds one whose fingerprint changes.
 - Random made-up values: caught were a `ghp_` token, a 32-character `api_secret` or
   `access_token`, an environment-style `..._API_SECRET=`, a `password:` line and an
   `Authorization: token key:secret` line. **Missed** were a 16-character `api_key` value and a
@@ -52,7 +55,9 @@ Files to create or change:
 Requirements:
 - A separate job on push and pull request, with read-only permissions.
 - Scans the full history on every run: checkout with `fetch-depth: 0`, then
-  `gitleaks git --redact --no-banner .` with no `--log-opts`.
+  `gitleaks git --redact --no-banner --log-opts="--all --full-history --diff-merges=first-parent" .`
+  (gitleaks puts `log -p -U0` in front of these).
+- No `--verbose` in CI: the report includes commit authors' names and email addresses.
 - The version and SHA-256 are written in the workflow; the job fails before unpacking if the
   checksum differs.
 - Findings are redacted in the log: the log must not repeat the secret.
@@ -63,6 +68,20 @@ Acceptance tests (must pass):
 - A made-up key in a provider's format fails, in a temporary local repository that the test
   creates. No branch is pushed. Never use a real key. The test needs the binary (`GITLEAKS_BIN`,
   or `gitleaks` on PATH): it is skipped without it, except in the scan job, where that fails.
+
+## Finding the file when the job fails
+
+The CI log gives only the number of leaks. To see where, run gitleaks 8.30.1 locally from the
+repository root, on an up to date checkout of the branch that failed:
+
+```
+gitleaks git --redact --no-banner --verbose --log-opts="--all --full-history --diff-merges=first-parent" .
+```
+
+Each finding shows the file, line, commit and fingerprint, with the secret redacted. The output also
+has the commit author's name and email address, so do not paste it anywhere public. On Windows, use
+`gitleaks_8.30.1_windows_x64.zip` from the same release and check it against the release's checksums
+file.
 
 Out of scope: pre-commit hooks, GitHub's own secret scanning settings.
 

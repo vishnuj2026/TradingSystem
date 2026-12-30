@@ -64,7 +64,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P0-5: trading calendar with per-exchange sessions, holidays and expiry rules loaded from versioned data files.
 - P0-6: structured logging with run\_id and mode on every record.
 - P0-7: composition root skeleton with fake components, and the command-line entry point.
-- P0-8: secret scanning in continuous integration.
+- P0-8: secret scanning of the full history, merge commits included, in continuous integration.
 
 **Milestone M0:** a toy loop driven by SimClock and a fake tick source passes events through the bus in continuous integration, and a determinism test shows the same input gives the same output.
 

@@ -57,7 +57,7 @@ jobs:
           echo "GITLEAKS_BIN=$RUNNER_TEMP/gitleaks/gitleaks" >> "$GITHUB_ENV"
       - name: Scan the full history
         run: |
-          "$GITLEAKS_BIN" git --redact --no-banner .
+          "$GITLEAKS_BIN" git --redact --no-banner --log-opts="--all --full-history --diff-merges=first-parent" .
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
