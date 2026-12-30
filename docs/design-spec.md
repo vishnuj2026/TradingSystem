@@ -1,0 +1,434 @@
+# Automated Trading System: Core Engine Design Specification
+
+Version 0.1 (draft) | 20 December 2026 | Scope: core engine, pluggable strategy interface, Supertrend base strategy
+
+## 1. Purpose and scope
+
+This is the build specification for the core engine of a modular automated trading system. For each module it states the function, interfaces, dependencies and implementation approach. Strategies are plug-ins. Version 1 ships one strategy, Supertrend, as the reference implementation.
+
+**Goals**
+
+- One engine, three modes: backtest, paper, live. Strategy, feature, risk and order logic are identical in all modes. Only the data source, broker adapter and clock change.
+- Market data from multiple brokers with automatic failover.
+- Order placement through multiple brokers behind one interface.
+- Declarative, shared feature engineering with correct warmup.
+- Strategies added by dropping in a file and a config entry, with no engine changes.
+- The same reporting in every mode, plus a recorder profile that builds the option dataset backtests need.
+
+**Non-goals for v1**
+
+- Greeks/IV analytics and a strategy selector (extension points are in section 14).
+- Low-latency or co-located execution.
+- Portfolio optimisation, ML pipelines, a full web UI.
+- Asset classes beyond NSE cash, index and F&O.
+
+**Initial focus:** NIFTY index (spot or futures) for signals, and NIFTY weekly options as the traded instrument. Equities use the same model.
+
+## 2. Requirements
+
+| ID | Functional requirement |
+| --- | --- |
+| FR1 | Run backtest, paper and live from the same code, selected by one mode setting. |
+| FR2 | Ingest ticks from at least two brokers, serve one de-duplicated stream, fail over automatically. |
+| FR3 | Map every instrument to one canonical internal ID. Broker symbols exist only inside adapters. |
+| FR4 | Build bars from ticks with one builder used by live and replay. |
+| FR5 | Compute declared features once, share them, and enforce warmup before a strategy receives data. |
+| FR6 | Strategies declare needs and emit order intents. They never call a broker. |
+| FR7 | Resolve symbolic contracts (for example ATM weekly CE) to a canonical contract once per intent. |
+| FR8 | Pre-trade risk checks and a kill switch. |
+| FR9 | Route orders to a chosen broker idempotently, with a tracked order state machine. |
+| FR10 | Track positions and PnL per strategy and in total. Reconcile with the broker in live mode. |
+| FR11 | Persist raw ticks, bars, orders and fills. Compact to Parquet after market close. |
+| FR12 | Produce reports: equity curve, drawdown, trade log, daily PnL, slippage. |
+| FR13 | Authenticate each broker daily, keep sessions valid, expose their health, and keep credentials out of logs, data and non-live modes. |
+
+**Non-functional requirements**
+
+- Determinism: the same data and config give the same backtest result.
+- Durability: a mid-day restart restores state from the journal.
+- Safety: live mode needs explicit confirmation. Paper and backtest cannot load live credentials.
+- Observability: structured logs, metrics, and alerts on feed switch, order reject and kill switch.
+- Testability: every module runs with fakes. Golden replay tests exist for the pipeline.
+- Performance: single process. Tick-to-intent latency target is tens of milliseconds, to be measured rather than guaranteed.
+
+## 3. Architecture overview
+
+```
+Data sources -> Feed + failover -> Market data hub -> Feature engine -> Strategies
+   -> Contract resolver -> Risk engine -> Order manager -> Broker adapters
+                                              |                  |
+                                      Portfolio + PnL <--- fills +
+
+Shared services: Instrument master, Calendar, Clock, Config
+Records: Storage, Reporting
+```
+
+**3.1 Design principles**
+
+1. The edges change, the core does not. Data source, broker adapter and clock are the only mode-specific parts.
+2. Strategies never touch brokers or raw feeds.
+3. One single-threaded, deterministic event loop. Slow work goes to separate tasks or processes.
+4. Canonical instrument IDs everywhere inside the core.
+5. Nothing calls the system time. Everything asks the Clock.
+6. Resolve a contract once. Retries, modifies and cancels reuse the resolved ID.
+7. Dependencies point one way: strategy depends on engine depends on hub depends on feed, never the reverse.
+
+**3.2 Modes**
+
+| Slot | Backtest | Paper | Live |
+| --- | --- | --- | --- |
+| Data source | Replay of stored data | Live feeds with failover | Live feeds with failover |
+| Broker adapter | Simulated broker | Simulated broker | Real broker adapters |
+| Clock | Simulated, driven by data | Real | Real |
+| Instrument master | As of the simulated date | Today | Today |
+| Storage namespace | backtest/run\_id | paper/ | live/ |
+| Reconciliation | Off | Off | On |
+
+**Record profile.** A fourth run profile, record, uses the live feed and the hub with no strategies, risk or order manager, and writes the journal and compacted Parquet that later backtests replay (section 5.17).
+
+## 4. Cross-cutting conventions
+
+**4.1 Events.** All modules communicate through typed, immutable events on an in-process bus.
+
+| Event | Key fields |
+| --- | --- |
+| TickEvent | instrument\_id, price, volume\_delta, bid, ask, exchange\_ts, recv\_ts, source |
+| BarEvent | instrument\_id, timeframe, open, high, low, close, volume, start\_ts, end\_ts, source |
+| FeatureEvent | bar, values (feature key to value), ready flag |
+| OrderIntent | intent\_id, strategy\_id, spec (symbolic) or instrument\_id, side, lots, order\_type, limit\_price |
+| ResolvedOrder | intent, instrument\_id, qty, spot\_at\_resolution, resolved\_at |
+| OrderUpdate / FillEvent | order\_id, intent\_id, status, filled\_qty, price, fees, ts |
+| FeedSwitched, RiskReject, KillSwitch, SystemAlert | operational events |
+
+**4.2 Time.** Exchange timezone is Asia/Kolkata. Storage uses UTC nanoseconds. Every event carries the exchange timestamp. Bars close on exchange time, never on arrival time.
+
+**4.3 Identifiers.** Canonical IDs are built from structured fields, for example NSE:NIFTY50 for the index and NFO:NIFTY:OPT:2026-12-29:26000:CE for an option. Strikes are Decimal or scaled integers, never floats.
+
+**4.4 Numbers.** Prices and money use Decimal. Quantity is stored in units, with lots derived from lot size valid on the date.
+
+**4.5 Bus and concurrency.** An asyncio event loop with one queue per subscriber preserves event order. Handlers must be fast. A slow or failing strategy handler is caught, logged and disabled without stopping the engine.
+
+**4.6 Configuration.** YAML validated by pydantic models. One file per run plus one per strategy. Secrets come from environment variables or a secrets store, never from config files.
+
+## 5. Module specifications
+
+### 5.1 Composition root and configuration
+
+**Purpose:** build the whole system from config and wire dependencies. The only place that knows the mode. **Responsibilities:** validate config, instantiate clock, feed, broker and every module for the selected profile (backtest, paper, live or record), refuse to start in live mode without the confirm flag, apply the mode’s storage namespace. **Interface:** build\_engine(config) returns an Engine with start(), stop() and kill(). **Depends on:** none. **Used by:** the command-line entry point. **Implementation:** a factory function with one branch per mode. No other module may test the mode. A code review rule and a lint check enforce this.
+
+### 5.2 Clock and calendar
+
+**Purpose:** a single source of time and market sessions. **Responsibilities:** now(); schedule timers (square-off time, bar close timers); session open and close; holidays; weekly and monthly expiry dates; previous and next trading day. **Interface:** Clock.now(), Clock.call\_at(ts, fn); Calendar.is\_open(exchange, ts), Calendar.next\_expiry(underlying, rule, ts), Calendar.trading\_days(exchange, a, b). **Implementations:** RealClock, SimClock (advances only when the replay feed delivers an event). **Depends on:** config, holiday and expiry data. **Used by:** almost every module. **Implementation:** calendar data loaded from versioned files and refreshed from official exchange circulars. Expiry rules are data, not hardcoded, because they have changed before. Holidays and expiry rules are kept per exchange (NSE and BSE), and an expiry that falls on a trading holiday moves to the previous trading day.
+
+### 5.3 Instrument master
+
+**Purpose:** canonical instruments and their mapping to each broker. **Responsibilities:** daily download of each broker’s instrument dump before market open; normalise to structured fields; cross-match on ISIN for equities and on (underlying, expiry, strike, type) for derivatives; version lot size, tick size and validity dates; keep expired contracts forever; archive a chain snapshot (strikes, lot size, tick size, expiries) every day; cover NSE (NFO) and BSE (BFO) derivatives; expose chain queries. **Interface:** to\_broker(id, broker), from\_broker(broker, token), lot\_size(id, date), chain.expiries(underlying), chain.strikes(underlying, expiry), chain.contract(underlying, expiry, strike, type). **Depends on:** storage, broker dump downloads. **Used by:** feed adapters, hub, resolver, adapters, importer. **Implementation:** tables instrument and broker\_instrument in a relational store, loaded into in-memory dictionaries at startup. Sanity checks (counts, lot sizes agree across brokers, expiries are trading days). The system refuses to start if the refresh fails or mappings for the standby broker are missing for subscribed instruments.
+
+### 5.4 Feed layer
+
+**Purpose:** get normalised ticks from brokers and present one stream. **Components:** FeedAdapter per broker, FailoverManager, ReplayFeed for backtest. **Adapter responsibilities:** connect, take the authenticated session from the broker session manager (section 5.18), subscribe by broker token, parse, convert to TickEvent with the canonical ID, expose health (connected, last message time, lag). **Failover responsibilities:** keep the standby connected and subscribed; choose the active feed from health signals (connection, heartbeat, staleness of liquid canary instruments, latency); apply hysteresis before switching back; dedupe by instrument, exchange timestamp and cumulative volume; recompute volume deltas against the new feed’s baseline on switch; trigger gap-fill from the new broker’s historical API; emit FeedSwitched; journal raw ticks from both feeds. **Interface:** subscribe(instruments), events() as an async iterator, health(). **Depends on:** instrument master, clock, config. **Used by:** the hub. **ReplayFeed:** reads Parquet in timestamp order, advances SimClock, emits the same TickEvent or BarEvent types. **Notes:** staleness checks must use liquid canaries because illiquid options may not tick for minutes. Respect each broker’s WebSocket instrument cap by prioritising open positions, then ATM-near strikes. Subscriptions can change during the session (strikes are added as spot moves), span several segments (NFO and BFO), and are split across sockets when a connection cap is reached. The standby broker receives the same set, and a startup check confirms that it can serve every subscribed segment.
+
+### 5.5 Market data hub
+
+**Purpose:** the single source of market data during the session. It ingests, holds and serves. It does not trade or compute indicators. **Responsibilities:** maintain the subscription registry (union of all needs plus the option window plan from the subscription planner, pushed to the feed layer); hold latest tick, a bounded tick ring buffer and in-progress bars; build bars at requested timeframes (1m from ticks, higher from 1m, aligned to 09:15 boundaries, with open interest and last bid/ask carried on option bars); close a bar on the first tick at or after the boundary or on a timer; publish BarEvent; append raw ticks to the journal asynchronously; replay the journal on restart through the same code path; serve history of closed bars. **Interface:** register\_need(instrument, timeframe), latest(id), recent(id, n), bars(id, timeframe, n), plus BarEvent publication. **Depends on:** feed layer, clock, calendar, instrument master, storage. **Used by:** feature engine, resolver, risk, portfolio, simulated broker, reporting. **Implementation:** dictionaries keyed by canonical ID, all structures bounded. Journal writer is a separate task batching writes every 100 ms or 1,000 ticks. Pre-open and post-close ticks are filtered by session. End of day compaction writes Parquet partitioned by date and underlying, and reconciles the day’s 1m bars against the broker’s official bars.
+
+### 5.6 Feature engine
+
+**Purpose:** compute indicators from closed bars, once, and share results. **Responsibilities:** read strategy needs and build a de-duplicated registry keyed by (instrument, timeframe, feature, params); request timeframes from the hub; resolve feature dependencies (Supertrend needs ATR); update features on each BarEvent; publish FeatureEvent; manage warmup and readiness. **Feature library:** pure functions and small stateful classes with no I/O and no dependency on the hub. Each declares warmup() and requires. Each supports incremental update for live and vectorised computation for research. A test asserts both give identical results. **Warmup:** total bars needed is the maximum across subscribers. At startup the engine pulls that many closed bars from the hub, which draws on stored history, journal replay and, for gaps, broker historical data marked as backfill. Recursive indicators use a multiple of their period. Indicators carry over across days except those declared as session-reset (for example VWAP). A strategy receives data only when all of its features are ready. **Interface:** FeatureEngine.register(needs), on BarEvent publishes FeatureEvent, is\_ready(strategy). **Depends on:** hub, feature library, calendar. **Used by:** strategies. **Multi-timeframe rule:** a strategy triggers on its fastest timeframe and receives the last closed value of slower ones. Never the forming bar.
+
+### 5.7 Strategy framework
+
+**Purpose:** a stable plug-in contract so new strategies need no engine changes.
+
+```python
+class Strategy(ABC):
+    id: str
+    needs: list[Need]                 # instruments, timeframes, features
+    def on_start(self, ctx): ...
+    def on_bar(self, bar, features, ctx) -> list[OrderIntent]: ...
+    def on_tick(self, tick, ctx) -> list[OrderIntent]: ...   # optional
+    def on_fill(self, fill, ctx): ...
+    def on_stop(self, ctx): ...
+```
+
+**Context (read-only):** hub.latest, hub.bars, portfolio view for this strategy, clock, logger, strategy parameters. No broker access, no file or network access by convention. **Registration:** strategies are discovered from a strategies package and enabled through YAML. The loader validates parameters and declared features at startup and refuses to start a strategy that asks for something unavailable. **Isolation:** each strategy has its own state and parameters. Exceptions are caught, the strategy is disabled and an alert is raised. Position and PnL are attributed by strategy\_id carried in every order tag. **Depends on:** feature engine, hub (read), portfolio (read), clock. **Used by:** resolver (via intents).
+
+### 5.8 Base strategy: Supertrend
+
+**Parameters:** instrument NSE:NIFTY50, timeframe 5m, period 10, multiplier 3, lots 1, option expiry rule weekly\_nearest, strike rule ATM, trade\_both\_sides true or false, entry cutoff 14:45, square-off 15:15, optional stop-loss percent on premium. **Algorithm:** hl2 is (high + low) / 2. ATR uses Wilder smoothing over the period. Basic upper band is hl2 plus multiplier times ATR, basic lower band is hl2 minus multiplier times ATR. Final bands ratchet: the final upper band only moves down unless the previous close was above it, and the final lower band only moves up unless the previous close was below it. Trend flips to up when the close crosses above the final upper band, and to down when the close crosses below the final lower band. **Rules:**
+
+- Flip to up: emit intent BUY CE, ATM, weekly\_nearest, N lots.
+- Flip to down: if trade\_both\_sides, emit BUY PE with the same spec. Otherwise only close any open CE.
+- Opposite flip while holding: close the held contract by its instrument\_id, then follow the entry rule.
+- Time rules: no entries after the cutoff. Square off all positions at the square-off time.
+- Expiry day rule: if days to expiry is below a configured value, use the next expiry (configurable).
+- At most one open position per side per strategy instance. **Features required:** supertrend(10,3), which requires atr(10). Warmup is about 50 five-minute bars, carried from previous sessions. **Exits use the position, not the spec.** The strategy passes the held instrument\_id so the exit never re-resolves to a different strike.
+
+### 5.9 Contract resolver
+
+**Purpose:** convert symbolic intents to one canonical contract, once. **Spec types:** AbsoluteStrike, AtmOffset(n) and PremiumTarget in v1. DeltaTarget is specified below and is enabled when a Greeks provider is configured. **Responsibilities:** pick the expiry via the calendar rule; read underlying spot from the hub and reject if stale beyond a threshold; find ATM as the nearest listed strike; step n positions through the actual strike list, not by a fixed spacing; reject if the strike is not listed; fetch lot size as of now; produce ResolvedOrder carrying both the spec and the result; resolve all legs of a multi-leg intent from one spot snapshot. **Interface:** resolve(intent, now) returns ResolvedOrder or a rejection. **Depends on:** instrument master, hub, calendar, clock. **Used by:** risk and the order manager. **Rule:** intents that already carry an instrument\_id (exits, modifies, retries) bypass resolution.
+
+**Strike rules.** PremiumTarget and DeltaTarget scan the listed strikes of the chosen expiry and pick the closest match to the target.
+
+- PremiumTarget(value) matches on option mid price (the bid/ask midpoint, never the last traded price) and needs only quotes from the hub.
+- DeltaTarget(value) matches on absolute delta, so one rule serves both CE and PE, and needs a Greeks provider.
+- Candidates come only from the subscribed option window. A strike with no fresh quote is skipped. If the best match is farther than the configured tolerance (for example a 0.30 delta target that can only be matched at 0.45), the intent is rejected.
+- The ResolvedOrder stores the target and the matched value. Exits use the held instrument\_id, as before.
+
+The resolver depends on two small interfaces rather than on the hub or a Greeks module directly:
+
+```python
+class QuoteSource:        # implemented by the hub
+    def mid(self, instrument_id) -> Decimal | None: ...
+
+class GreeksProvider:     # implemented by a future Greeks module
+    def delta(self, instrument_id) -> Decimal | None: ...
+```
+
+A strategy that uses DeltaTarget with no GreeksProvider configured is refused at startup. Backtesting either rule needs recorded option quotes (section 5.17) and, for delta, a way to compute historical delta from them.
+
+### 5.10 Risk engine
+
+**Purpose:** the last gate before an order leaves the system. **Checks:** max order size and freeze-quantity slicing; per-strategy and global position limits; max daily loss per strategy and global; margin availability; price band and quote sanity (no quote or very wide spread means reject or convert to limit); order rate limits; duplicate intent\_id; trading window; mode guards. **Kill switch:** triggered by the operator, by max loss, or by a feed or broker fault. Effect: block new orders, cancel open orders, optionally flatten positions. Persists across restarts until cleared by the operator. **Interface:** check(resolved\_order) returns Approved(order, sliced) or Rejected(reason). Rejections emit RiskReject and are logged with the reason. **Depends on:** portfolio, hub, instrument master, config. **Used by:** the order manager.
+
+### 5.11 Order manager (OMS) and router
+
+**Purpose:** own the order lifecycle and choose the broker. **State machine:** NEW, SUBMITTED, PARTIAL, FILLED, CANCELLED, REJECTED, with legal transitions enforced. **Responsibilities:** assign client tags derived from strategy\_id and intent\_id for idempotency; choose the broker by routing policy (fixed per strategy, or primary with fallback); validate the contract is mapped and tradable on the chosen broker before sending; slice above freeze quantity into child orders; retry only after confirming through the order book that the first attempt did not execute; process order updates and fills and forward them; persist every transition. **Interface:** submit(approved\_order), cancel(order\_id), modify(order\_id, ...), on\_update(update). **Depends on:** risk output, broker adapters, instrument master, storage. **Used by:** portfolio and strategies (via on\_fill).
+
+### 5.12 Broker adapters and simulated broker
+
+**Common interface:** place\_order, modify\_order, cancel\_order, get\_orders, get\_positions, get\_margin, and an order-update stream. **Real adapters (Zerodha, Upstox, others later):** translate the canonical ID to the broker’s symbol or key at the last moment, use the authenticated session from the broker session manager (section 5.18), respect rate limits, map broker statuses to the internal state machine. **Simulated broker (backtest and paper):**
+
+- Fill price: next available price after the signal, or bid/ask when quotes exist. Never the same bar that produced the signal.
+- Limit orders fill only when price trades through. Stops trigger on price crossing.
+- Slippage and spread model, configurable per instrument class.
+- Cost model: brokerage, STT, exchange charges, GST, stamp duty, loaded from a versioned table because rates change.
+- Rejections for no quote and freeze-quantity breach. A simple margin check.
+- Expiry handling: auto-close or settle positions at expiry.
+- In paper mode it fills from live hub quotes. In backtest from replayed data. **Depends on:** instrument master, clock, hub (simulated broker only). **Used by:** the order manager.
+
+### 5.13 Portfolio and PnL
+
+**Purpose:** the authoritative internal record of positions and PnL. **Responsibilities:** rebuild positions from fills (never from signals); key positions by (instrument\_id, broker, strategy\_id); realised and unrealised PnL using latest prices from the hub; apply fees; provide read-only views to strategies and risk; in live mode reconcile against the broker’s positions on a schedule and raise an alert on mismatch. **Depends on:** fill events, hub, storage. **Used by:** risk, strategies, reporting.
+
+### 5.14 Storage
+
+**Purpose:** durable records.
+
+- Raw tick journal: append-only files per day per feed, MessagePack or JSONL at first.
+- Market data: Parquet partitioned by date, underlying and expiry, for ticks and bars, with strike and option type as real columns.
+- Operational data: SQLite to start (Postgres later) for orders, fills, positions, instrument master, run metadata.
+- Every record carries mode and run\_id. Backtest, paper and live never share a namespace.
+- Retention: compress or archive journals after compaction.
+
+### 5.15 Reporting and monitoring
+
+**Reports:** equity curve, drawdown, Sharpe and Sortino, win rate, per-trade log showing the intent next to the resolved contract, monthly returns, slippage versus expected (paper and live), daily PnL, reconciliation status, and a daily data-quality report for recorded market data. **Output:** HTML and Parquet. Optional Streamlit dashboard. **Alerts (Telegram):** feed switch, order reject, kill switch, reconciliation mismatch, strategy disabled, data gap. **Metrics:** tick rate, queue depth, tick-to-intent latency, feed lag. **Depends on:** storage, portfolio, hub. **Used by:** the operator.
+
+### 5.16 Historical data importer
+
+**Purpose:** load history once, then top it up. **Responsibilities:** read broker or vendor formats; map symbols to canonical IDs; validate (no missing sessions, sane prices, ordered timestamps, no duplicates); write partitioned Parquet; store instrument master snapshots by date. **Daily top-up:** the end-of-day compaction from paper or live sessions feeds the same store, so the dataset grows automatically. Recording your own option data from the first day is a priority because historical expired-option data is hard to obtain. **Data needed for the Supertrend backtest:** underlying 1m bars, option 1m bars including expired contracts, instrument master snapshots, holiday and expiry calendar, and extra history before the start date for warmup.
+
+### 5.17 Market data recorder
+
+**Purpose:** record NIFTY and SENSEX option chains every session, because backtests of option strategies need option data and data that was not recorded cannot be recovered later. The recorder should run every session from the first day a live feed works.
+
+**Run profile:** record mode runs the feed layer, hub, journal and end-of-day compaction, with no strategies, risk, order manager or portfolio. It runs as its own service, so deploying or restarting a trading process never creates a recording gap.
+
+**Instruments recorded**
+
+| Item | Rule |
+| --- | --- |
+| Underlyings | NIFTY (NSE, segment NFO) and SENSEX (BSE, segment BFO) |
+| Strikes | ATM ± 30 listed strikes per expiry, CE and PE: 122 contracts per expiry |
+| Expiries | weekly\_nearest, weekly\_next, and the next monthly expiry not already included, de-duplicated by date |
+| Also recorded | index spot, near-month future, India VIX |
+| Total | about 737 instruments at most (366 per underlying plus extras); fewer in the last week of a month, when the weekly and monthly expiry fall on the same day |
+
+As of 20 December 2026, NIFTY weekly options expire on Tuesdays and SENSEX weekly options on Thursdays. Monthly contracts expire on the last Tuesday (NSE) or last Thursday (BSE) of the month, and an expiry on a trading holiday moves to the previous trading day ([PhonePe Invest, 30 Jun 2026](https://www.phonepeinvest.com/buzz/insights/weekly-expiry-days-in-indian-fo-markets/)). Expiry dates come from the instrument dump and the calendar, never from a weekday rule.
+
+**Subscription planner (hub):** before the open it builds the day’s list from the previous close, the chain and the expiry rules. During the day it adds each strike that enters ATM ± 30 as spot moves, and it drops nothing until the end of the day, so no series has a gap. Each addition is logged as (contract, entered\_at). It steps through the actual listed strikes, because spacing differs by underlying and expiry.
+
+**Broker limits:** Zerodha allows up to 3 WebSocket connections per API key with 3,000 instruments each, and subscriptions beyond the cap fail with an error ([Kite Connect forum, Dec 2025 and Jan 2026](https://kite.trade/forum/discussion/15708/websocket-limit-behavior-subscribing-3000-instruments-per-connection-will-ticks-be-dropped)). About 737 instruments fit on one connection. The standby broker receives the same set. Its cap, and whether it serves BFO data for SENSEX, are verified at build time and by the startup check in section 5.4.
+
+**Fields per update:** exchange timestamp, receive timestamp, canonical instrument ID, last price, best bid and ask with quantities, cumulative volume, open interest and feed source. Depth beyond the top of book is added only if a use exists. Each day also stores the chain snapshot, spot and futures at the same cadence as the options, and India VIX. Raw prices are stored, not Greeks, so IV and delta can be computed offline with any model later.
+
+**Storage and volume (estimates, to be measured in the first week)**
+
+| Layer | Rows per day | Size per day | Retention |
+| --- | --- | --- | --- |
+| Raw tick journal | a few million to about 16 million | hundreds of MB | deleted after compaction and validation |
+| Compacted ticks (Parquet) | same | tens to a couple of hundred MB | as long as disk allows |
+| 1-minute bars with OI and last bid/ask | about 275,000 | a few MB | permanent |
+| Chain snapshot and window log | a few thousand | negligible | permanent |
+
+Parquet partitions are date, underlying and expiry.
+
+**Quality checks**
+
+- At 09:15: compare expected, subscribed and ticking contract counts, and alert on any shortfall.
+- During the session: alert when near-ATM contracts have no ticks for N minutes. Silence on far-OTM strikes is normal.
+- After close: compare recorded 1m bars with the broker’s historical bars for a sample of contracts, check spot against put-call parity on liquid strikes, and check for duplicate or out-of-order timestamps.
+- For the first weeks, journal both feeds to compare feed quality, then keep the active feed only if volume is a burden.
+
+**Operations:** daily login and token refresh through the broker session manager (section 5.18), auto-start before the open, and disk-space and clock-sync monitoring. Check each broker’s terms before storing its market data.
+
+**Depends on:** feed layer, hub, instrument master, calendar, storage. **Used by:** backtests (as replay data) and reporting.
+
+### 5.18 Broker session manager
+
+**Purpose:** own login, authorisation and token lifetime for every broker, so that feed adapters, order adapters, instrument master loaders and the recorder all use one valid session per broker.
+
+**Responsibilities:**
+
+- Authenticate each configured broker at startup and once a day, using that broker’s flow behind one common interface.
+- Hold the access token in memory. Write it to disk only if the broker’s flow requires it, encrypted and readable only by the engine’s service account.
+- Refresh or re-authenticate before expiry and on any authentication error, then notify the adapters so they reconnect.
+- Publish session health (valid, expiring, expired, failed) and the expiry time on the event bus.
+- Keep separate credential sets per mode and role: read-only market data credentials for record and paper, trading credentials only in live.
+- Support a manual fallback when automated login cannot complete (for example a one-time code): raise an alert and wait in an operator-needed state.
+- Write an audit log of logins, refreshes and failures, with no secrets in it.
+
+**Interface:** session(broker) returns a Session (token, request headers, expiry); ensure\_valid(broker); health(broker); on\_session\_renewed(callback).
+
+**Rules:**
+
+- Live and record modes refuse to start unless every broker they use has a valid session.
+- If the primary feed’s session fails during the day, the failover manager treats that feed as unhealthy.
+- If the order broker’s session fails, the order manager stops sending orders to it, then routes by the fallback policy or alerts.
+- Credentials never appear in config files, logs, the journal, reports, or in backtest and paper builds that do not need them.
+
+**Depends on:** config (secrets source), clock, storage (audit log), alerts. **Used by:** feed adapters, broker adapters, instrument master loaders, recorder.
+
+**Implementation:** one session provider per broker behind a common base class. The clock schedules the daily login before the instrument master refresh. Secrets come from environment variables or a secrets manager. Each broker’s login flow, endpoints, token lifetime and second-factor handling are kept in a separate adapter notes document, because they change often.
+
+**Compliance cautions:** check each broker’s terms before automating login. Rules for retail algorithmic and API trading in India, such as static IP registration or strategy registration, have been changing, so verify the current broker and exchange requirements before going live. This spec does not assume them.
+
+## 6. Dependency map and lifecycle
+
+| Module | Depends on | Used by |
+| --- | --- | --- |
+| Config and root | none | all |
+| Clock, calendar | config | hub, features, strategies, risk, simulated broker, reports |
+| Instrument master | config, storage | feed, hub, resolver, adapters, importer |
+| Feed layer | instrument master, clock | hub |
+| Hub | feed, clock, calendar, master, storage | features, resolver, risk, portfolio, simulated broker, reports |
+| Feature engine | hub, feature library, calendar | strategies |
+| Strategies | features, hub (read), portfolio (read) | resolver |
+| Resolver | master, hub, calendar, clock | risk |
+| Risk | portfolio, hub, master, config | OMS |
+| OMS | risk, adapters, master, storage | portfolio, strategies |
+| Broker adapters | master, clock, hub (simulated) | OMS |
+| Portfolio | fills, hub, storage | risk, strategies, reports |
+| Storage | config | most modules |
+| Reporting | storage, portfolio, hub | operator |
+| Market data recorder | feed layer, hub, instrument master, calendar, storage | backtests (replay data), reporting |
+| Broker session manager | config (secrets), clock, storage, alerts | feed adapters, broker adapters, instrument master loaders, recorder |
+
+The hub does not depend on strategies, the OMS, risk or the portfolio. The feature library does not depend on the hub.
+
+**Startup order:** config, clock and calendar, storage, broker sessions (login and verify), instrument master refresh and load, hub (journal replay), feature engine (warmup), portfolio (restore from fills, reconcile in live), risk, resolver, OMS and adapters, feed connection, strategies last, once features are ready and a fresh price exists. **Shutdown order:** stop strategies, cancel or confirm open orders per policy, flush the journal, disconnect feeds, close broker sessions, write the end-of-day summary, compact data.
+
+## 7. End-to-end walkthrough (Supertrend on NIFTY)
+
+1. The feed delivers a NIFTY spot tick. The hub updates latest and the 1m and 5m bars.
+2. The 09:20 five-minute bar closes. The hub publishes a BarEvent.
+3. The feature engine updates ATR and Supertrend. The trend flips to up. A FeatureEvent is published with ready set.
+4. The Supertrend strategy emits OrderIntent BUY CE, ATM, weekly\_nearest, 2 lots.
+5. The resolver reads fresh spot, finds ATM 26000, picks the expiry, and produces a ResolvedOrder for the canonical CE contract with quantity from the lot size.
+6. Risk approves (size, margin, loss budget, quote sanity).
+7. The OMS selects the broker, checks the mapping, tags the order with the intent ID and calls the adapter, which translates to the broker’s symbol.
+8. The fill returns, the OMS updates the state machine, and the portfolio records the position.
+9. The strategy receives on\_fill. Later, the opposite flip produces an exit intent carrying the held instrument\_id, which skips resolution.
+10. Reports record the intent, resolved contract, fills, fees and slippage.
+
+## 8. Backtest design
+
+- ReplayFeed reads data in timestamp order and moves SimClock to each event time. The rest of the pipeline is unchanged.
+- The instrument master and chain are as of each simulated date, including contracts that no longer exist.
+- Warmup data before the start date is loaded and no trading occurs until features are ready.
+- Lookahead rules: features use closed bars only; fills occur after the signal bar.
+- Parameter studies use separate in-sample and out-of-sample periods. Each run records its config, data version and code version.
+- Results from modelled (not recorded) option prices are labelled approximate.
+
+## 9. Failure handling and safety
+
+| Failure | Detection | Response |
+| --- | --- | --- |
+| Primary feed drops | Connection state, heartbeat, canary staleness | Switch to standby, gap-fill, alert |
+| Spot price stale at resolution | Age check in resolver | Reject the intent |
+| Order timeout | No acknowledgement | Query the order book before any retry. Same tag. |
+| Broker reject | Status update | Map reason, alert, optionally route to the fallback broker |
+| Process crash | Supervisor | Restart, replay journal, restore portfolio, reconcile, then resume |
+| Position mismatch with broker | Scheduled reconciliation | Alert, block new orders for the affected instrument until resolved |
+| Daily loss limit | Risk | Kill switch |
+| Feature not ready | Readiness gate | Strategy receives no data |
+| Missing broker mapping | Startup check and pre-submit check | Refuse start or reject the order |
+| Strategy exception | Handler wrapper | Disable that strategy, alert, others continue |
+
+## 10. Repository layout
+
+```
+trading/
+  core/        events, bus, clock, calendar, config, engine (composition root)
+  instruments/ master, chain, loaders per broker
+  feeds/       base, zerodha, upstox, failover, replay
+  hub/         hub, bar_builder, journal, subscription_planner
+  features/    registry, engine, library/ (sma, ema, atr, supertrend, ...)
+  strategies/  base, supertrend/
+  execution/   resolver, risk, oms, router, brokers/ (base, zerodha, upstox, simulated), sessions/ (session manager, per-broker login)
+  portfolio/   positions, pnl, reconcile
+  storage/     parquet, sqlite, journal
+  reporting/   metrics, reports, alerts
+  tools/       import_history, run_backtest, compact_eod, run_recorder
+configs/       run configs, strategy configs, cost tables
+tests/         unit, integration, golden_replay
+```
+
+## 11. Testing strategy
+
+- Unit tests per module with fakes: fake feed, fake clock, fake broker.
+- Feature tests: incremental result equals vectorised result; known Supertrend values checked against a reference calculation.
+- Golden replay: a recorded day through the full pipeline gives identical bars, features, intents and fills on every run.
+- Failover chaos test: kill the primary mid-session in a replayed day and compare bars with the no-failure run.
+- Resolver tests: the same intent resolved on several historical dates gives the expected strikes, and a retry never changes the strike.
+- OMS tests: timeout then retry creates no duplicate order.
+- Parity test: the same strategy and data in backtest and paper gives matching signals.
+- Safety tests: paper and backtest builds cannot load live credentials.
+
+## 12. Implementation plan
+
+| Phase | Deliverable | Exit criteria |
+| --- | --- | --- |
+| 0 | Repo, events, bus, config, clock, calendar | Unit tests pass, SimClock drives a toy loop |
+| 1 | Instrument master with one broker loader and chain queries | Symbols round-trip, expired contracts kept |
+| 2 | Replay feed, hub, bar builder, journal, importer | Golden replay of a stored day reproduces bars |
+| 3 | Feature engine, library (SMA, EMA, ATR, Supertrend), warmup | Features match reference, readiness gate works |
+| 4 | Strategy framework and Supertrend strategy | Signals match an independent calculation |
+| 5 | Resolver, risk, OMS, simulated broker, portfolio, reports | End-to-end backtest with costs and a trade log |
+| 6 | One live feed adapter | Paper mode runs a full session and journals data |
+| 7 | One real broker adapter, reconciliation, kill switch | Live with 1 lot, reconciled daily |
+| 8 | Second broker feed and order adapter, failover | Chaos test passes, no engine changes needed |
+| 9 | Dashboard, alerts, strategy template | A second strategy is added without touching the engine |
+
+Phase 8 is the real validation of the design: if a second broker requires engine changes, the interfaces need rework.
+
+The recorder (section 5.17) can start as soon as phase 6 provides a live feed, and it should then run every session, because option data that was not recorded cannot be recovered later.
+
+## 13. Risks, assumptions and open questions
+
+- Historical option data, especially expired contracts, is the largest dependency. Source, cost and licensing are open.
+- Broker API limits, WebSocket caps and authentication flows change. Each adapter needs version notes and a contract test.
+- Exchange rules (lot sizes, expiry days, freeze quantities, charges) change. They are data, loaded from versioned tables and checked against current circulars.
+- Backtest fill realism governs trust in results. The simulated broker needs calibrating against paper and live slippage.
+- Open: which two brokers first, tick or 1m data as the backtest base, SQLite versus Postgres, deployment target (local machine or cloud VM), and whether option-specific features are needed in v1.
+- Assumption: a single process is sufficient for v1 load.
+
+## 14. Future extension points
+
+- Greeks and volatility analytics: a module between the hub and the strategies that consumes spot and option quotes and publishes a MarketContext event. It needs no change to the hub or feature engine beyond another feature source.
+- Strategy selector: subscribes to MarketContext and sets each strategy to enabled, disabled or reduce-only with a size multiplier. It never places orders.
+- Portfolio greeks limits in risk and a greeks manager for hedging and exits, sending intents through the normal path.
+- A Greeks provider that enables DeltaTarget through the GreeksProvider interface (section 5.9).
+- Multi-leg baskets with leg sequencing in the OMS.
+- Process-level scaling: strategies in worker processes subscribing to the hub over a local message queue.

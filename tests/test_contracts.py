@@ -1,0 +1,154 @@
+"""Contract tests: they pin the rules that every module relies on."""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+import pytest
+
+from trading.core import interfaces
+from trading.core.events import BarEvent, OrderIntent, TickEvent
+from trading.core.models import Session
+from trading.core.types import (
+    AtmOffset,
+    BrokerName,
+    InstrumentId,
+    InstrumentKind,
+    InstrumentSpec,
+    Need,
+    OptionType,
+    Side,
+    StrategyId,
+    Timeframe,
+    cash_id,
+    feature_key,
+    future_id,
+    option_id,
+)
+
+T0 = datetime(2026, 12, 21, 9, 20, tzinfo=UTC)
+
+
+def make_tick(**overrides: object) -> TickEvent:
+    base: dict[str, object] = dict(
+        ts=T0,
+        instrument_id=cash_id("NSE", "NIFTY50"),
+        price=Decimal("26012.5"),
+        volume_delta=0,
+        recv_ts=T0,
+        source=BrokerName("zerodha"),
+    )
+    base.update(overrides)
+    return TickEvent(**base)  # type: ignore[arg-type]
+
+
+def test_canonical_ids_are_built_from_structured_fields() -> None:
+    assert cash_id("NSE", "RELIANCE") == "NSE:RELIANCE"
+    assert future_id("NFO", "NIFTY", date(2026, 12, 29)) == "NFO:NIFTY:FUT:2026-12-29"
+    oid = option_id("NFO", "NIFTY", date(2026, 12, 29), Decimal("26000"), OptionType.CE)
+    assert oid == "NFO:NIFTY:OPT:2026-12-29:26000:CE"
+
+
+def test_strike_formatting_is_stable() -> None:
+    a = option_id("NFO", "NIFTY", date(2026, 12, 29), Decimal("26000.0"), OptionType.PE)
+    b = option_id("NFO", "NIFTY", date(2026, 12, 29), Decimal("26000"), OptionType.PE)
+    assert a == b
+    frac = option_id("NFO", "XYZ", date(2026, 12, 29), Decimal("102.50"), OptionType.CE)
+    assert frac.endswith(":102.5:CE")
+
+
+def test_feature_key_format() -> None:
+    key = feature_key(InstrumentId("NSE:NIFTY50"), Timeframe("5m"), "supertrend(10,3)")
+    assert key == "NSE:NIFTY50|5m|supertrend(10,3)"
+
+
+def test_events_are_immutable() -> None:
+    tick = make_tick()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        tick.price = Decimal(1)  # type: ignore[misc]
+
+
+def test_events_require_timezone_aware_timestamps() -> None:
+    with pytest.raises(ValueError):
+        make_tick(ts=datetime(2026, 12, 21, 9, 20))
+
+
+def test_bar_event_fields() -> None:
+    bar = BarEvent(
+        ts=T0,
+        instrument_id=cash_id("NSE", "NIFTY50"),
+        timeframe=Timeframe("5m"),
+        open=Decimal(1),
+        high=Decimal(2),
+        low=Decimal(1),
+        close=Decimal(2),
+        volume=10,
+        start_ts=T0,
+        end_ts=T0,
+    )
+    assert bar.is_backfill is False
+
+
+def _spec() -> InstrumentSpec:
+    return InstrumentSpec(
+        underlying="NIFTY",
+        kind=InstrumentKind.OPT,
+        opt_type=OptionType.CE,
+        expiry_rule="weekly_nearest",
+        strike_rule=AtmOffset(0),
+    )
+
+
+def test_intent_needs_exactly_one_target() -> None:
+    common: dict[str, object] = dict(
+        ts=T0, intent_id="i1", strategy_id=StrategyId("st"), side=Side.BUY, lots=1
+    )
+    ok_entry = OrderIntent(spec=_spec(), **common)  # type: ignore[arg-type]
+    ok_exit = OrderIntent(instrument_id=InstrumentId("NFO:NIFTY:OPT:2026-12-29:26000:CE"), **common)  # type: ignore[arg-type]
+    assert ok_entry.spec is not None and ok_exit.instrument_id is not None
+    with pytest.raises(ValueError):
+        OrderIntent(**common)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        OrderIntent(spec=_spec(), instrument_id=InstrumentId("x"), **common)  # type: ignore[arg-type]
+
+
+def test_option_spec_requires_all_rules() -> None:
+    with pytest.raises(ValueError):
+        InstrumentSpec(underlying="NIFTY", kind=InstrumentKind.OPT)
+
+
+def test_session_secrets_are_not_in_repr() -> None:
+    s = Session(
+        broker=BrokerName("zerodha"),
+        expires_at=T0,
+        access_token="super-secret-token",
+        headers={"Authorization": "token abc"},
+    )
+    assert "super-secret-token" not in repr(s)
+    assert "token abc" not in repr(s)
+
+
+def test_strategy_is_abstract_and_defaults_are_safe() -> None:
+    with pytest.raises(TypeError):
+        interfaces.Strategy()  # type: ignore[abstract]
+
+    class Noop(interfaces.Strategy):
+        id = StrategyId("noop")
+        needs = (Need(InstrumentId("NSE:NIFTY50"), Timeframe("5m")),)
+
+        def on_bar(self, bar, features, ctx):  # type: ignore[no-untyped-def]
+            return ()
+
+    s = Noop()
+    assert s.on_tick(make_tick(), None) == ()  # type: ignore[arg-type]
+
+
+def test_all_interfaces_import_and_are_declared() -> None:
+    for name in (
+        "Clock", "Calendar", "EventBus", "InstrumentMaster", "SessionManager", "FeedAdapter",
+        "Journal", "Feature", "Strategy", "ContractResolver", "RiskEngine", "Broker",
+        "QuoteSource", "MarketDataView", "GreeksProvider", "PortfolioView", "Context",
+    ):
+        assert hasattr(interfaces, name), name

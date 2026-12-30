@@ -1,0 +1,345 @@
+"""Module boundaries. Implementations live elsewhere; code against these signatures.
+
+Conventions:
+- ABC for things the engine implements or swaps per mode (Clock, FeedAdapter, Broker, ...).
+- Protocol for read-only views handed to strategies and the resolver.
+- Strategy callbacks are synchronous and must be fast. Feeds and brokers are async.
+- Nothing here calls datetime.now(). Time always comes from a Clock.
+Changing a signature in this file is a contract change: update the specification and flag it.
+"""
+
+from __future__ import annotations
+
+import logging
+from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from datetime import date, datetime
+from decimal import Decimal
+from typing import ClassVar, Protocol, TypeVar, runtime_checkable
+
+from trading.core.events import (
+    BarEvent,
+    Event,
+    FeatureValue,
+    FillEvent,
+    OrderIntent,
+    OrderUpdate,
+    ResolvedOrder,
+    TickEvent,
+)
+from trading.core.models import (
+    BrokerInstrument,
+    BrokerOrderAck,
+    FeedHealth,
+    Margin,
+    Position,
+    ResolutionResult,
+    RiskDecision,
+    Session,
+)
+from trading.core.types import (
+    BrokerName,
+    ExpiryRule,
+    InstrumentId,
+    Need,
+    OptionType,
+    SessionState,
+    StrategyId,
+    Timeframe,
+)
+
+E = TypeVar("E", bound=Event)
+
+
+# --- Time and calendar ------------------------------------------------------------------
+
+
+class Clock(ABC):
+    """RealClock in paper and live. SimClock in backtest, advanced only by replayed data."""
+
+    @abstractmethod
+    def now(self) -> datetime: ...
+
+    @abstractmethod
+    def call_at(self, ts: datetime, fn: Callable[[], None]) -> None: ...
+
+
+class Calendar(ABC):
+    """Per-exchange sessions, holidays and expiry rules. Rules are data, not code."""
+
+    @abstractmethod
+    def is_open(self, exchange: str, ts: datetime) -> bool: ...
+
+    @abstractmethod
+    def next_expiry(self, underlying: str, rule: ExpiryRule, ts: datetime) -> date: ...
+
+    @abstractmethod
+    def trading_days(self, exchange: str, start: date, end: date) -> Sequence[date]: ...
+
+
+class EventBus(ABC):
+    """In-process, ordered delivery. A failing handler must not stop the bus."""
+
+    @abstractmethod
+    def publish(self, event: Event) -> None: ...
+
+    @abstractmethod
+    def subscribe(self, event_type: type[E], handler: Callable[[E], None]) -> None: ...
+
+
+# --- Instruments and sessions -----------------------------------------------------------
+
+
+class InstrumentMaster(ABC):
+    """Canonical instruments, broker mappings and chain queries. As-of-date aware."""
+
+    @abstractmethod
+    def to_broker(self, instrument_id: InstrumentId, broker: BrokerName) -> BrokerInstrument: ...
+
+    @abstractmethod
+    def from_broker(self, broker: BrokerName, token_or_symbol: str) -> InstrumentId: ...
+
+    @abstractmethod
+    def lot_size(self, instrument_id: InstrumentId, on: date) -> int: ...
+
+    @abstractmethod
+    def expiries(self, underlying: str, on: date) -> Sequence[date]: ...
+
+    @abstractmethod
+    def strikes(self, underlying: str, expiry: date, on: date) -> Sequence[Decimal]:
+        """Listed strikes in ascending order. Step through this list; never assume a spacing."""
+
+    @abstractmethod
+    def contract(
+        self, underlying: str, expiry: date, strike: Decimal, opt_type: OptionType
+    ) -> InstrumentId | None: ...
+
+
+class SessionManager(ABC):
+    """Owns login and token lifetime for every broker (spec section 5.18)."""
+
+    @abstractmethod
+    def session(self, broker: BrokerName) -> Session:
+        """A valid session or raise. Never returns an expired one."""
+
+    @abstractmethod
+    def ensure_valid(self, broker: BrokerName) -> None: ...
+
+    @abstractmethod
+    def health(self, broker: BrokerName) -> SessionState: ...
+
+    @abstractmethod
+    def on_session_renewed(self, callback: Callable[[BrokerName], None]) -> None: ...
+
+
+# --- Market data ------------------------------------------------------------------------
+
+
+class FeedAdapter(ABC):
+    """One per broker feed, and ReplayFeed for backtest. Emits canonical-ID events only."""
+
+    name: BrokerName
+
+    @abstractmethod
+    async def connect(self) -> None: ...
+
+    @abstractmethod
+    async def subscribe(self, instruments: Sequence[InstrumentId]) -> None: ...
+
+    @abstractmethod
+    async def unsubscribe(self, instruments: Sequence[InstrumentId]) -> None: ...
+
+    @abstractmethod
+    def health(self) -> FeedHealth: ...
+
+    @abstractmethod
+    def events(self) -> AsyncIterator[TickEvent | BarEvent]: ...
+
+    @abstractmethod
+    async def close(self) -> None: ...
+
+
+@runtime_checkable
+class QuoteSource(Protocol):
+    """Implemented by the hub. Used by the resolver for PremiumTarget."""
+
+    def mid(self, instrument_id: InstrumentId) -> Decimal | None:
+        """Bid/ask midpoint, or None if there is no fresh quote. Never the last traded price."""
+        ...
+
+
+@runtime_checkable
+class MarketDataView(QuoteSource, Protocol):
+    """Read-only access to the hub for strategies, resolver, risk, portfolio and sim broker."""
+
+    def latest(self, instrument_id: InstrumentId) -> TickEvent | None: ...
+
+    def recent(self, instrument_id: InstrumentId, n: int) -> Sequence[TickEvent]: ...
+
+    def bars(
+        self, instrument_id: InstrumentId, timeframe: Timeframe, n: int
+    ) -> Sequence[BarEvent]:
+        """The last n CLOSED bars, oldest first."""
+        ...
+
+
+@runtime_checkable
+class GreeksProvider(Protocol):
+    """Implemented by a future Greeks module. Required only for DeltaTarget."""
+
+    def delta(self, instrument_id: InstrumentId) -> Decimal | None: ...
+
+
+class Journal(ABC):
+    """Append-only raw event log used for crash recovery and replay."""
+
+    @abstractmethod
+    def append(self, event: Event) -> None: ...
+
+    @abstractmethod
+    def flush(self) -> None: ...
+
+    @abstractmethod
+    def replay(self, day: date) -> Iterator[Event]: ...
+
+
+# --- Features ---------------------------------------------------------------------------
+
+
+class Feature(ABC):
+    """A pure indicator. No I/O, no hub access. Incremental update per closed bar.
+
+    Multi-output features return named outputs, for example Supertrend returns
+    {'value': ..., 'trend': 1, 'flipped': True}.
+    """
+
+    name: ClassVar[str]
+    requires: ClassVar[tuple[str, ...]] = ()  # other features this one is built on
+    resets_each_session: ClassVar[bool] = False  # True for VWAP-like features
+
+    @abstractmethod
+    def warmup(self) -> int:
+        """Closed bars needed before outputs are valid.
+
+        Recursive indicators need a multiple of their period.
+        """
+
+    @abstractmethod
+    def update(
+        self, bar: BarEvent, deps: Mapping[str, Mapping[str, FeatureValue]]
+    ) -> Mapping[str, FeatureValue]: ...
+
+    @property
+    @abstractmethod
+    def is_ready(self) -> bool: ...
+
+
+# --- Strategies -------------------------------------------------------------------------
+
+
+@runtime_checkable
+class PortfolioView(Protocol):
+    """Read-only portfolio access, scoped by strategy when strategy_id is given."""
+
+    def position(
+        self, instrument_id: InstrumentId, strategy_id: StrategyId | None = None
+    ) -> Position | None: ...
+
+    def positions(self, strategy_id: StrategyId | None = None) -> Sequence[Position]: ...
+
+    def day_pnl(self, strategy_id: StrategyId | None = None) -> Decimal: ...
+
+
+@runtime_checkable
+class Context(Protocol):
+    """What a strategy may touch. No broker, no file or network access."""
+
+    market: MarketDataView
+    portfolio: PortfolioView
+    params: Mapping[str, object]
+    log: logging.Logger
+
+    def now(self) -> datetime: ...
+
+
+class Strategy(ABC):
+    """Plug-in contract. Strategies declare needs and return intents; they never call a broker."""
+
+    id: StrategyId
+    needs: Sequence[Need]
+
+    def on_start(self, ctx: Context) -> None:
+        return None
+
+    @abstractmethod
+    def on_bar(
+        self,
+        bar: BarEvent,
+        features: Mapping[str, Mapping[str, FeatureValue]],
+        ctx: Context,
+    ) -> Sequence[OrderIntent]:
+        """Called when a closed bar arrives and all declared features are ready."""
+
+    def on_tick(self, tick: TickEvent, ctx: Context) -> Sequence[OrderIntent]:
+        return ()
+
+    def on_fill(self, fill: FillEvent, ctx: Context) -> None:
+        return None
+
+    def on_stop(self, ctx: Context) -> None:
+        return None
+
+
+# --- Execution --------------------------------------------------------------------------
+
+
+class ContractResolver(ABC):
+    """Intent to one canonical contract, once. Intents carrying an instrument_id bypass it."""
+
+    @abstractmethod
+    def resolve(self, intent: OrderIntent, now: datetime) -> ResolutionResult: ...
+
+
+class RiskEngine(ABC):
+    @abstractmethod
+    def check(self, order: ResolvedOrder) -> RiskDecision: ...
+
+    @abstractmethod
+    def trigger_kill_switch(self, reason: str, triggered_by: str) -> None: ...
+
+    @property
+    @abstractmethod
+    def killed(self) -> bool: ...
+
+
+class Broker(ABC):
+    """RealBroker adapters and SimulatedBroker share this. Adapters translate IDs last-moment."""
+
+    name: BrokerName
+
+    @abstractmethod
+    async def place_order(self, order: ResolvedOrder) -> BrokerOrderAck: ...
+
+    @abstractmethod
+    async def modify_order(
+        self,
+        broker_order_id: str,
+        *,
+        quantity: int | None = None,
+        limit_price: Decimal | None = None,
+    ) -> BrokerOrderAck: ...
+
+    @abstractmethod
+    async def cancel_order(self, broker_order_id: str) -> BrokerOrderAck: ...
+
+    @abstractmethod
+    async def get_orders(self) -> Sequence[OrderUpdate]: ...
+
+    @abstractmethod
+    async def get_positions(self) -> Sequence[Position]: ...
+
+    @abstractmethod
+    async def get_margin(self) -> Margin: ...
+
+    @abstractmethod
+    def updates(self) -> AsyncIterator[OrderUpdate | FillEvent]: ...
