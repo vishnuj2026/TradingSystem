@@ -2,6 +2,7 @@
 
 Both clocks order timers by due time, then by registration, and handle a failing callback the
 same way. A critical failure goes to `report`, normally InProcessEventBus.report_critical_failure.
+While `faulted()` is True, non-critical timers are dropped (decision 22).
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import heapq
 import logging
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
@@ -63,14 +65,30 @@ class _Timer(TimerHandle):
     def __lt__(self, other: _Timer) -> bool:
         return (self.due, self.order) < (other.due, other.order)
 
-    def run(self, report: FailureReporter) -> None:
+    def run(self, report: FailureReporter, faulted: Callable[[], bool]) -> None:
         if self.cancelled:
+            return
+        if not self.critical and faulted():
+            _log.critical(
+                "timer %s due %s dropped: the system is faulted",
+                TimerSource(self.fn).__qualname__,
+                self.due.isoformat(),
+            )
             return
         try:
             self.fn()
         except Exception as error:
             if self.critical:
-                report(TimerSource(self.fn), error, self.due)
+                try:
+                    report(TimerSource(self.fn), error, self.due)
+                except Exception:
+                    # The traceback includes the timer's own error as the context.
+                    _log.critical(
+                        "could not report the failure of critical timer %s due %s",
+                        TimerSource(self.fn).__qualname__,
+                        self.due.isoformat(),
+                        exc_info=True,
+                    )
             else:
                 _log.error(
                     "timer %s due %s failed",
@@ -89,9 +107,12 @@ def _exchange_time(ts: datetime) -> datetime:
 class SimClock(Clock):
     """Backtest time. It moves only through advance_to(), which the replay feed calls."""
 
-    def __init__(self, start: datetime, report: FailureReporter) -> None:
+    def __init__(
+        self, start: datetime, report: FailureReporter, faulted: Callable[[], bool]
+    ) -> None:
         self._now = _exchange_time(start)
         self._report = report
+        self._faulted = faulted
         self._timers: list[_Timer] = []  # a heap
         self._deferred: list[_Timer] = []  # registered during an advance and already due
         self._registered = 0
@@ -111,6 +132,12 @@ class SimClock(Clock):
             heapq.heappush(self._timers, timer)
         return timer
 
+    def next_due(self) -> datetime | None:
+        """When the next timer will fire, never before now(). For the replay driver."""
+        while self._timers and self._timers[0].cancelled:
+            heapq.heappop(self._timers)
+        return max(self._timers[0].due, self._now) if self._timers else None
+
     def advance_to(self, ts: datetime) -> None:
         """Fire every timer due by `ts`, in order, then set the time to `ts`."""
         target = _exchange_time(ts)
@@ -124,7 +151,7 @@ class SimClock(Clock):
                 timer = heapq.heappop(self._timers)
                 if not timer.cancelled:
                     self._now = max(self._now, timer.due)
-                    timer.run(self._report)
+                    timer.run(self._report, self._faulted)
             self._now = target
         finally:
             self._advancing = False
@@ -143,9 +170,15 @@ class RealClock(Clock):
 
     max_sleep = 1.0
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, report: FailureReporter) -> None:
+    def __init__(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        report: FailureReporter,
+        faulted: Callable[[], bool],
+    ) -> None:
         self._loop = loop
         self._report = report
+        self._faulted = faulted
         self._timers: list[_Timer] = []  # a heap
         self._registered = 0
         self._wake: asyncio.TimerHandle | None = None
@@ -175,12 +208,14 @@ class RealClock(Clock):
     def _fire(self) -> None:
         self._wake = None
         now = self.now()
-        due: list[_Timer] = []
+        due: deque[_Timer] = deque()
         # Collected first, so a callback that registers a past time waits for the next wake-up.
         while self._timers and self._timers[0].due <= now:
             due.append(heapq.heappop(self._timers))
         try:
-            for timer in due:
-                timer.run(self._report)
+            while due:
+                due.popleft().run(self._report, self._faulted)
         finally:
+            for timer in due:  # not run, because an earlier one raised
+                heapq.heappush(self._timers, timer)
             self._arm()

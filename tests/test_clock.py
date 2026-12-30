@@ -38,7 +38,8 @@ class Harness:
 
 def make_sim() -> tuple[SimClock, Harness]:
     harness = Harness()
-    return SimClock(T0, harness.bus.report_critical_failure), harness
+    clock = SimClock(T0, harness.bus.report_critical_failure, lambda: harness.bus.faulted)
+    return clock, harness
 
 
 def appender(trace: list[str], name: str) -> Callable[[], None]:
@@ -57,6 +58,10 @@ def test_clocks_require_the_failure_reporter() -> None:
         SimClock(T0)  # type: ignore[call-arg]
     with pytest.raises(TypeError):
         RealClock(None)  # type: ignore[call-arg, arg-type]
+    with pytest.raises(TypeError):
+        SimClock(T0, print)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        RealClock(None, print)  # type: ignore[call-arg, arg-type]
 
 
 def test_timers_fire_by_time_then_registration_order() -> None:
@@ -85,7 +90,9 @@ def test_now_is_the_due_time_during_a_callback() -> None:
 
 
 def test_times_are_in_the_exchange_timezone() -> None:
-    clock = SimClock(T0.astimezone(ZoneInfo("UTC")), Harness().bus.report_critical_failure)
+    harness = Harness()
+    start = T0.astimezone(ZoneInfo("UTC"))
+    clock = SimClock(start, harness.bus.report_critical_failure, lambda: False)
     assert clock.now() == T0
     assert clock.now().tzinfo == IST
 
@@ -153,7 +160,11 @@ def test_time_never_goes_backwards() -> None:
 
 def test_advance_to_cannot_be_called_from_a_callback() -> None:
     clock, harness = make_sim()
-    clock.call_at(at(10), lambda: clock.advance_to(at(20)), critical=True)
+
+    def advance_again() -> None:
+        clock.advance_to(at(20))
+
+    clock.call_at(at(10), advance_again, critical=True)
     clock.advance_to(at(10))
     assert isinstance(harness.faults[0].error, RuntimeError)
     assert clock.now() == at(10)
@@ -162,7 +173,7 @@ def test_advance_to_cannot_be_called_from_a_callback() -> None:
 def test_naive_datetimes_are_rejected() -> None:
     clock, harness = make_sim()
     with pytest.raises(ValueError):
-        SimClock(NAIVE, harness.bus.report_critical_failure)
+        SimClock(NAIVE, harness.bus.report_critical_failure, lambda: False)
     with pytest.raises(ValueError):
         clock.call_at(NAIVE, lambda: None)
     with pytest.raises(ValueError):
@@ -194,7 +205,7 @@ def test_failing_critical_timer_alerts_and_calls_the_fault_callback() -> None:
     clock, harness = make_sim()
     trace: list[str] = []
     clock.call_at(at(10), square_off, critical=True)
-    clock.call_at(at(20), appender(trace, "later"))
+    clock.call_at(at(20), appender(trace, "later"), critical=True)
     clock.advance_to(at(60))
     harness.bus.dispatch_pending()
 
@@ -246,6 +257,65 @@ def test_different_callbacks_raise_their_own_alerts_including_partials() -> None
     assert "fail" in harness.alerts[1].message
 
 
+def broken_reporter(source: object, error: BaseException, ts: datetime) -> None:
+    raise ValueError("reporter broke")
+
+
+def test_a_failing_reporter_is_logged_and_later_timers_fire(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = SimClock(T0, broken_reporter, lambda: False)
+    trace: list[str] = []
+    clock.call_at(at(10), square_off, critical=True)
+    clock.call_at(at(10), appender(trace, "same time"))
+    clock.call_at(at(20), appender(trace, "later"))
+    clock.advance_to(at(20))
+    assert trace == ["same time", "later"]
+    [record] = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert record.levelno == logging.CRITICAL and "square_off" in record.getMessage()
+    assert record.exc_info and isinstance(record.exc_info[1], ValueError)
+
+
+# --- Faulted (decision 22) --------------------------------------------------------------
+
+
+def test_non_critical_timers_are_dropped_while_faulted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock, harness = make_sim()
+    trace: list[str] = []
+    clock.call_at(at(10), square_off, critical=True)
+    clock.call_at(at(10), appender(trace, "strategy, same time"))
+    clock.call_at(at(20), appender(trace, "strategy, later"))
+    clock.call_at(at(20), appender(trace, "risk"), critical=True)
+    clock.advance_to(at(20))
+    assert trace == ["risk"]
+    dropped = [r for r in caplog.records if "dropped" in r.getMessage()]
+    assert [r.levelno for r in dropped] == [logging.CRITICAL, logging.CRITICAL]
+
+    harness.bus.reset_fault(harness.faults[0].source)
+    clock.call_at(at(30), appender(trace, "after reset"))
+    clock.advance_to(at(30))
+    assert trace == ["risk", "after reset"]  # a dropped timer does not come back
+
+
+# --- next_due ---------------------------------------------------------------------------
+
+
+def test_next_due_is_the_time_the_next_timer_will_fire() -> None:
+    clock, _ = make_sim()
+    assert clock.next_due() is None
+    first = clock.call_at(at(10), lambda: None)
+    clock.call_at(at(20), lambda: None)
+    assert clock.next_due() == at(10)
+    first.cancel()
+    assert clock.next_due() == at(20)
+    clock.advance_to(at(20))
+    assert clock.next_due() is None
+    clock.call_at(at(5), lambda: None)  # already past: it fires at the current time
+    assert clock.next_due() == at(20)
+
+
 # --- RealClock --------------------------------------------------------------------------
 
 
@@ -255,7 +325,9 @@ async def wait(done: asyncio.Event) -> None:
 
 def make_real() -> tuple[RealClock, Harness]:
     harness = Harness()
-    return RealClock(asyncio.get_running_loop(), harness.bus.report_critical_failure), harness
+    loop = asyncio.get_running_loop()
+    clock = RealClock(loop, harness.bus.report_critical_failure, lambda: harness.bus.faulted)
+    return clock, harness
 
 
 def soon(clock: Clock, milliseconds: int) -> datetime:
@@ -311,7 +383,8 @@ def test_real_clock_follows_wall_time_not_only_the_loop_delay() -> None:
 
     async def run() -> None:
         harness = Harness()
-        clock = JumpingClock(asyncio.get_running_loop(), harness.bus.report_critical_failure)
+        loop = asyncio.get_running_loop()
+        clock = JumpingClock(loop, harness.bus.report_critical_failure, lambda: False)
         done = asyncio.Event()
         clock.call_at(clock.now() + timedelta(hours=1), done.set)
         await asyncio.sleep(0.02)
@@ -328,11 +401,11 @@ def test_real_clock_failures_behave_like_sim_clock() -> None:
         done = asyncio.Event()
         due = soon(clock, 10)
         clock.call_at(due, square_off, critical=True)
-        clock.call_at(due, square_off)  # non-critical: logged only
-        clock.call_at(due, done.set)
+        clock.call_at(due, square_off, critical=True)  # same name: no second alert
+        clock.call_at(due, done.set, critical=True)
         await wait(done)
         harness.bus.dispatch_pending()
-        assert len(harness.faults) == 1
+        assert len(harness.faults) == 2
         assert [a.ts for a in harness.alerts] == [due]
 
     asyncio.run(run())
@@ -343,5 +416,67 @@ def test_real_clock_rejects_naive_datetimes() -> None:
         clock, _ = make_real()
         with pytest.raises(ValueError):
             clock.call_at(NAIVE, lambda: None)
+
+    asyncio.run(run())
+
+
+def test_real_clock_drops_non_critical_timers_while_faulted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def run() -> None:
+        clock, _ = make_real()
+        trace: list[str] = []
+        done = asyncio.Event()
+        due = soon(clock, 10)
+        clock.call_at(due, square_off, critical=True)
+        clock.call_at(due, appender(trace, "strategy"))
+        clock.call_at(due, appender(trace, "risk"), critical=True)
+        clock.call_at(due, done.set, critical=True)
+        await wait(done)
+        assert trace == ["risk"]
+
+    asyncio.run(run())
+    [record] = [r for r in caplog.records if "dropped" in r.getMessage()]
+    assert record.levelno == logging.CRITICAL
+
+
+def test_real_clock_a_failing_reporter_is_logged_and_later_timers_fire(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def run() -> None:
+        clock = RealClock(asyncio.get_running_loop(), broken_reporter, lambda: False)
+        done = asyncio.Event()
+        due = soon(clock, 10)
+        clock.call_at(due, square_off, critical=True)
+        clock.call_at(due, done.set)
+        await wait(done)
+
+    asyncio.run(run())
+    [record] = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert record.levelno == logging.CRITICAL and "square_off" in record.getMessage()
+
+
+def test_real_clock_keeps_unrun_timers_when_a_timer_raises() -> None:
+    class Abort(BaseException):
+        """Not an Exception, so the timer does not catch it."""
+
+    def abort() -> None:
+        raise Abort
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        errors: list[object] = []
+        loop.set_exception_handler(lambda _, context: errors.append(context.get("exception")))
+        clock, _ = make_real()
+        trace: list[str] = []
+        done = asyncio.Event()
+        due = soon(clock, 10)
+        clock.call_at(due, abort)
+        clock.call_at(due, appender(trace, "second"))
+        clock.call_at(due, appender(trace, "third"))
+        clock.call_at(due, done.set)
+        await wait(done)
+        assert trace == ["second", "third"]
+        assert [type(e) for e in errors] == [Abort]
 
     asyncio.run(run())
