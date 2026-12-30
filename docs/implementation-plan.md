@@ -44,7 +44,7 @@ Build effort totals about 21 to 29 weeks, or roughly 5 to 7 months for one devel
 | Track | Work | When |
 | --- | --- | --- |
 | Data | Choose the source for historical underlying data. Decide the option data plan. Start the recorder and let data accumulate. | Source decision before phase 2. Pull the live feed adapter (P6-1) and a minimal recorder (P6-3) forward as soon as phase 2 is done, so data collection starts while phases 3 to 5 are built. |
-| Operations and compliance | Get broker API keys, with read-only keys separate from trading keys if the broker issues them. Read each broker’s terms on automated login and data storage. Check current exchange and broker rules for algorithmic and API trading (for example IP registration or strategy registration). Choose hosting, a secrets manager and backups. | Start in phase 0. Finish before phase 7. |
+| Operations and compliance | Get broker API keys, with read-only keys separate from trading keys if the broker issues them. Read each broker’s terms on automated login. Data storage: the accepted risk and its rules are decision 51. Check current exchange and broker rules for algorithmic and API trading (for example IP registration or strategy registration). Choose hosting, a secrets manager and backups. | Start in phase 0. Finish before phase 7. |
 | Documentation | Adapter notes per broker, an operations runbook, and specification updates after each phase. | Continuous |
 
 Pulling the recorder forward differs from section 12 of the specification, which starts it after phase 6. If you accept this plan, update that section.
@@ -94,6 +94,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 
 - P2-1: tick and bar models, and the bar builder (1m from ticks, higher timeframes from 1m, aligned to market boundaries).
 - P2-2: hub with latest tick, bounded ring buffers, subscription registry and BarEvent publication.
+- Storage rule for P2-3, P2-4 and P2-6 (decision 51): every stored tick and candle carries its source, one source can be purged, and stored data is never committed or redistributed. `BarEvent.source` is optional in the contract, so storage refuses a bar without it. Design item for P2-4: a bar built from two sources.
 - P2-3: journal writer with asynchronous batches, and journal replay on restart.
 - P2-4: Parquet storage layout and the end-of-day compaction job.
 - P2-5: ReplayFeed driving SimClock.

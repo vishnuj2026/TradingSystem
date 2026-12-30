@@ -246,6 +246,7 @@ A strategy that uses DeltaTarget with no GreeksProvider configured is refused at
 - Every record carries mode and run\_id. Backtest, paper and live never share a namespace.
 - Exception, reference data only: instruments live in one shared database outside the run folders (config value storage.reference\_db), without mode or run\_id. Runs open it read-only; only the daily refresh writes it. A backtest records the snapshot id in its manifest.
 - Retention: compress or archive journals after compaction.
+- Market data from a broker or vendor: every stored tick and candle carries its source (for example zerodha), so that one source can be purged. Stored data stays private, is never committed to git and is never redistributed. Live feeds are reached only through FeedAdapter, so that another vendor can replace one without changing the profiles or the engine.
 
 ### 5.15 Reporting and monitoring
 
@@ -297,7 +298,7 @@ Parquet partitions are date, underlying and expiry.
 - After close: compare recorded 1m bars with the broker’s historical bars for a sample of contracts, check spot against put-call parity on liquid strikes, and check for duplicate or out-of-order timestamps.
 - For the first weeks, journal both feeds to compare feed quality, then keep the active feed only if volume is a burden.
 
-**Operations:** daily login and token refresh through the broker session manager (section 5.18), auto-start before the open, and disk-space and clock-sync monitoring. Check each broker’s terms before storing its market data.
+**Operations:** daily login and token refresh through the broker session manager (section 5.18), auto-start before the open, and disk-space and clock-sync monitoring. Storing Zerodha data carries a risk under its terms that the owner has accepted (decision 51); section 5.14 gives the rules for stored market data.
 
 **Depends on:** feed layer, hub, instrument master, calendar, storage. **Used by:** backtests (as replay data) and reporting.
 

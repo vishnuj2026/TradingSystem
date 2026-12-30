@@ -32,7 +32,8 @@ write code that relies on it.
 ## Read this first: two clauses in the terms
 
 These are quotations. What they allow for this project is the **owner's question to settle with
-Zerodha**; this file does not interpret them.
+Zerodha**; this file does not interpret them. The owner has accepted the risk and nothing waits for
+the answer (decision 51).
 
 1. Paper trading. "You are not permitted to use the APIs and/or live market data for virtual/mock
    trading apps, trading related games, to mislead or deceive others, for fraudulent or malicious

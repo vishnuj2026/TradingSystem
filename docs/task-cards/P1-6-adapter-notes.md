@@ -1,6 +1,6 @@
 # P1-6: Adapter notes for Zerodha (Kite Connect)
 
-Status: APPROVED to implement, 30 December 2026 (decision 50). First of the three.
+Status: DONE, notes approved by the owner, 30 December 2026 (decision 52).
 
 Goal: the broker behaviour that code relies on is written down, with its source and date, or marked
 "not verified".

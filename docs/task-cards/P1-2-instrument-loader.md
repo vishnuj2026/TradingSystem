@@ -11,7 +11,7 @@ Goal: the first broker's instrument dump becomes canonical instruments and broke
 |---|---|
 | P1-1, P1-3, P1-6 | Needed first. |
 | Redacted sample dump | **From the owner** (decision 37, runbook section 1). |
-| Zerodha's terms on storing the dump or an extract | Unverified (P1-6). Needed before it becomes a fixture. |
+| Fixtures | Made-up rows in the format of the owner's sample. The sample stays in data/, never committed (decision 51). |
 | Whether Zerodha serves BFO (SENSEX) | Unverified (P1-6). |
 | A new runtime dependency, such as an HTTP client | Needs approval (decision 8). |
 
@@ -36,7 +36,7 @@ Requirements:
 - The download takes its session from the `SessionManager` interface, if the broker requires one.
 - Nothing is logged per row.
 
-Acceptance tests (must pass, on the saved fixture):
+Acceptance tests (must pass, on the made-up fixture):
 - Known equity, index, future, CE and PE rows map to the expected canonical IDs.
 - SENSEX rows map to BFO, if served.
 - Malformed rows are rejected and counted.

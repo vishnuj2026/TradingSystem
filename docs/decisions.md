@@ -261,6 +261,25 @@ override the older text.
     are approved with changes and wait for the owner's go-ahead. P1-2, P1-4 and P1-7 are not
     approved.
 
+51. Zerodha data and terms (owner, 30 December 2026). The owner uses Zerodha live ticks for
+    paper and live, and stores Zerodha ticks and candles (record profile and history import), as
+    specification 5.17 says. **Accepted risk:** terms 2a, 4b and 2e (quoted in
+    adapter-notes/zerodha.md) may not allow this. If Zerodha objects, API access may be revoked,
+    which would also stop live ordering. The owner will ask Zerodha in writing. Nothing waits for
+    the answer: no card or task is gated on it.
+    Mitigations, to be built into the storage cards:
+    - Every stored tick and candle carries its source (`zerodha`), so that it can be purged.
+    - Stored data stays private, is never committed to git and is never redistributed. Test
+      fixtures are made-up rows, not extracts of Zerodha data.
+    - The market-data feed stays behind `FeedAdapter`, so that another vendor can replace it
+      without changing paper, live or the engine.
+    Automating the login is not covered by this decision and stays blocked (decision 46).
+52. Reviews (owner, 30 December 2026). The P1-6 notes, P1-8 and P1-1 are approved; P1-1 is
+    hardened in a follow-up commit. P1-3, then P1-9, may be implemented. The fixed lot size policy
+    is allowed in backtest only: record, paper and live refuse it. P1-5 is a card update only,
+    with the network interface and allow-list for review: a thin transport of our own, not the
+    kiteconnect library, in the market-data path.
+
 ## Open decisions
 
 - Second broker (deferred; blocks P1-7).
@@ -268,12 +287,13 @@ override the older text.
 - Whether the permanent recorded layer keeps ticks, 1-minute bars or both (suggested: both at first).
 - Live risk budget: maximum daily loss and lot cap.
 - Team size and weekly time available.
+- Zerodha's written answer on terms 2a, 4b and 2e (decision 51; blocks nothing).
 - Data-phase design (from decision 41): where a historical backtest gets its strike list, and what
   its manifest records as the snapshot id when it reads no snapshot.
 
 ## Compliance checks to do before going live
 
-- Read each broker's terms on automated login and on storing market data.
+- Read each broker's terms on automated login. Storing market data: see decision 51.
 - Check current exchange and broker requirements for API and algorithmic trading (for example static IP registration or strategy registration). Not verified in this project.
 
 ## Data audit checklist (for the existing 2021 to 2026 option data)

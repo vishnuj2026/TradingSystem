@@ -19,8 +19,8 @@ password or one-time code into a chat, an issue, a file in this repository or a 
    and SENSEX (BFO) derivatives if the file has them.
 4. Compare the lot sizes in the dump for NIFTY and SENSEX derivatives with 65 and 20, the fixed
    values for historical backtests (decision 43), and report any difference.
-5. Put it in `data/samples/zerodha/`. `/data/` is ignored by git. It does not become a test fixture
-   until Zerodha's terms on storing it have been checked.
+5. Put it in `data/samples/zerodha/`. `/data/` is ignored by git. It stays private and is never
+   committed; test fixtures are made-up rows in the same format (decision 51).
 
 ## 2. Environment variables
 
