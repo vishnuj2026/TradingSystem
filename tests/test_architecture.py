@@ -235,10 +235,15 @@ def time_violations(path: str, source: str) -> list[str]:
 MARKET_DATA_PATH = frozenset({"feeds", "hub", "instruments", "sessions"})
 NETWORK_MODULE = "sessions/transport.py"  # the only one there that may use the network
 NETWORK_IMPORTS = (
-    "socket", "ssl", "http", "urllib.request", "urllib3", "ftplib", "smtplib", "xmlrpc",
-    "requests", "httpx", "aiohttp", "websockets", "websocket",
+    "socket", "ssl", "http", "urllib.request", "urllib3", "requests",
+    "httpx", "aiohttp", "websockets", "websocket",
 )
 NETWORK_CALLS = frozenset({"open_connection", "create_connection"})
+# Other ways out of the process, refused in the whole path, the transport included.
+ESCAPE_IMPORTS = (
+    "subprocess", "os.system", "os.popen", "webbrowser", "ctypes", "ftplib", "smtplib", "xmlrpc",
+)
+ESCAPE_CALLS = frozenset({"create_subprocess_exec", "create_subprocess_shell"})
 # The calls in the Zerodha adapter notes that place, change or cancel something.
 ORDER_METHODS = frozenset(
     {
@@ -253,9 +258,10 @@ def market_data_violations(path: str, source: str) -> list[str]:
     if _package_of(path) not in MARKET_DATA_PATH:
         return []
     tree = ast.parse(source)
-    banned = ["kiteconnect"]
+    banned = ["kiteconnect", *ESCAPE_IMPORTS]
     if path != NETWORK_MODULE:
         banned += NETWORK_IMPORTS
+    names = dict(_imports(path, tree))
     violations = [
         f"{path}: imports {name}"
         for _, name in _imports(path, tree)
@@ -268,7 +274,10 @@ def market_data_violations(path: str, source: str) -> list[str]:
             used = node.id
         else:
             continue
-        if used in ORDER_METHODS or (used in NETWORK_CALLS and path != NETWORK_MODULE):
+        if _qualified(node, names) in ("os.system", "os.popen"):
+            violations.append(f"{path}:{node.lineno}: uses os.{used}")
+        network = used in NETWORK_CALLS and path != NETWORK_MODULE
+        if used in ORDER_METHODS or used in ESCAPE_CALLS or network:
             violations.append(f"{path}:{node.lineno}: uses {used}")
     return violations
 
@@ -467,6 +476,23 @@ def test_a_table_that_differs_from_the_allow_list_is_detected() -> None:
         "from websockets.asyncio.client import connect",
         "import asyncio\nasync def f():\n    await asyncio.open_connection('h', 1)",
         "async def f(loop):\n    await loop.create_connection(None, 'h', 1)",
+        "import subprocess",
+        "from subprocess import run",
+        "import asyncio\nasync def f():\n    await asyncio.create_subprocess_exec('curl')",
+        "import asyncio\nasync def f():\n    await asyncio.create_subprocess_shell('curl')",
+        "import os\nos.system('curl')",
+        "import os\nos.popen('curl')",
+        "import os as o\no.system('curl')",
+        "from os import system",
+        "from os import popen as run",
+        "import os\nsend = os.system",
+        "import webbrowser",
+        "import ctypes",
+        "from ctypes import windll",
+        "import ftplib",
+        "import smtplib",
+        "import xmlrpc.client",
+        "from xmlrpc import client",
     ],
 )
 @pytest.mark.parametrize(
@@ -482,6 +508,9 @@ def test_the_market_data_checker_lets_the_transport_use_the_network_only() -> No
     assert market_data_violations(path, "import http.client\nimport ssl\nimport websockets") == []
     assert market_data_violations(path, "import kiteconnect")
     assert market_data_violations(path, "def f(k):\n    k.place_order()")
+    for escape in ("import subprocess", "import ftplib", "import os\nos.system('x')"):
+        assert market_data_violations(path, escape)  # not even the transport
+    assert market_data_violations(path, "import os\nos.getpid()\nplatform.system()") == []
     assert market_data_violations("feeds/base.py", "from urllib.parse import urlencode") == []
     assert market_data_violations("execution/brokers/zerodha.py", "import requests") == []
 
