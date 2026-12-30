@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -26,12 +27,19 @@ from trading.app.fakes import (
     ToyStrategy,
     fake_ticks,
 )
-from trading.app.profiles import ProfileError, check_profile, storage_namespace
+from trading.app.profiles import (
+    ProfileError,
+    check_calendar_coverage,
+    check_profile,
+    storage_namespace,
+)
 from trading.core.bus import Fault, InProcessEventBus
+from trading.core.calendar import CalendarError, load_calendar
 from trading.core.clock import RealClock, SimClock
 from trading.core.config import RunConfig
 from trading.core.errors import SafeMessageError
 from trading.core.events import Event, KillSwitchTriggered, SystemAlert, TickEvent
+from trading.core.interfaces import Clock
 from trading.core.log_setup import make_run_id
 from trading.core.types import Mode, Severity
 
@@ -203,12 +211,16 @@ def build_engine(
     confirm_live: bool = False,
     notifier: Notifier | None = None,
     ticks: Sequence[TickEvent] | None = None,
+    wall_clock: Clock | None = None,
 ) -> Engine:
     """Check the profile, then build the engine for it. Raises ProfileError and builds nothing.
 
-    `notifier` and `ticks` default to the Phase 0 fakes.
+    `notifier` and `ticks` default to the Phase 0 fakes; `wall_clock`, which says what today is,
+    to the real clock.
     """
     check_profile(config, confirm_live=confirm_live)
+    if config.mode in (Mode.PAPER, Mode.LIVE):
+        _check_calendar(config, wall_clock)
     if config.mode is not Mode.BACKTEST:
         raise ProfileError(f"{config.mode} is not implemented yet")
     if config.feed.name != REPLAY_FEED or config.strategies:
@@ -224,11 +236,26 @@ def build_engine(
     )
 
 
-def _new_run_id(mode: Mode) -> str:
-    # A run id carries the real start time in every profile, so it cannot come from the SimClock.
+def _check_calendar(config: RunConfig, wall_clock: Clock | None) -> None:
+    try:
+        calendar = load_calendar(Path(config.calendar_dir))
+    except CalendarError as error:
+        raise ProfileError(f"{config.mode} cannot start: {error}") from None
+    with _real_clock() as real:
+        check_calendar_coverage(config.mode, calendar.provenance, wall_clock or real)
+
+
+@contextmanager
+def _real_clock() -> Iterator[Clock]:
+    """The system time, for what must not follow a simulated clock."""
     loop = asyncio.new_event_loop()
     try:
-        wall = RealClock(loop, lambda *_: None, lambda: False, lambda: None)
-        return make_run_id(mode, wall)
+        yield RealClock(loop, lambda *_: None, lambda: False, lambda: None)
     finally:
         loop.close()
+
+
+def _new_run_id(mode: Mode) -> str:
+    # A run id carries the real start time in every profile, so it cannot come from the SimClock.
+    with _real_clock() as wall:
+        return make_run_id(mode, wall)

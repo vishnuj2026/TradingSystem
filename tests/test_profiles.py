@@ -1,12 +1,20 @@
-"""Run-profile guard tests (task card P0-3)."""
+"""Run-profile guard tests (task cards P0-3 and P1-8)."""
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from trading.app.profiles import ProfileError, check_profile, storage_namespace
+from trading.app.profiles import (
+    ProfileError,
+    check_calendar_coverage,
+    check_profile,
+    storage_namespace,
+)
+from trading.core.calendar import load_calendar
+from trading.core.clock import EXCHANGE_TZ, SimClock
 from trading.core.config import RunConfig
 from trading.core.types import Mode
 
@@ -104,3 +112,76 @@ def test_a_run_id_cannot_leave_the_namespace(run_id: str) -> None:
 def test_live_needs_a_real_broker(fields: dict[str, object]) -> None:
     with pytest.raises(ProfileError, match="real broker"):
         check_profile(config("live", **fields), confirm_live=True)
+
+
+# --- Calendar coverage (P1-8) -----------------------------------------------------------
+
+# Both FAKE sessions files cover up to 31 December 2031: 60 days after 1 November.
+FAKE_CALENDARS = Path(__file__).resolve().parent / "fixtures" / "calendars"
+LAST_GOOD_DAY = datetime(2031, 11, 1, 9, 0, tzinfo=EXCHANGE_TZ)
+
+
+def clock_at(now: datetime) -> SimClock:
+    return SimClock(now, lambda *_: None, lambda: False, lambda: None)
+
+
+def sessions_file(directory: Path, exchange: str, start: date, end: date) -> None:
+    text = (
+        "kind: sessions\nversion: '1'\nfake: true\n"
+        f"exchange: {exchange}\ncovers: {{from: {start}, to: {end}}}\n"
+        "weekend: [saturday, sunday]\nregular: {open: '10:00', close: '16:00'}\nholidays: []\n"
+    )
+    (directory / f"FAKE_sessions_{exchange}.yaml").write_text(text, encoding="utf-8")
+
+
+def check_coverage(mode: Mode, directory: Path, now: datetime) -> None:
+    calendar = load_calendar(directory, allow_fake=True)
+    check_calendar_coverage(mode, calendar.provenance, clock_at(now))
+
+
+@pytest.mark.parametrize("mode", [Mode.PAPER, Mode.LIVE])
+def test_coverage_of_exactly_60_days_is_enough(mode: Mode) -> None:
+    check_coverage(mode, FAKE_CALENDARS, LAST_GOOD_DAY)
+
+
+@pytest.mark.parametrize("mode", [Mode.PAPER, Mode.LIVE])
+def test_coverage_of_59_days_is_refused_naming_file_and_date(mode: Mode) -> None:
+    with pytest.raises(ProfileError) as refused:
+        check_coverage(mode, FAKE_CALENDARS, LAST_GOOD_DAY + timedelta(days=1))
+    message = str(refused.value)
+    assert "FAKE_sessions_NSE.yaml" in message
+    assert "FAKE_sessions_BSE.yaml" in message
+    assert "2031-12-31" in message
+
+
+@pytest.mark.parametrize("mode", [Mode.BACKTEST, Mode.RECORD])
+def test_backtest_and_record_are_not_refused(mode: Mode) -> None:
+    check_coverage(mode, FAKE_CALENDARS, datetime(2040, 1, 1, tzinfo=EXCHANGE_TZ))
+
+
+def test_only_the_file_that_runs_out_is_named(tmp_path: Path) -> None:
+    sessions_file(tmp_path, "NSE", date(2031, 1, 1), date(2031, 12, 31))
+    sessions_file(tmp_path, "BSE", date(2031, 1, 1), date(2031, 11, 30))
+    with pytest.raises(ProfileError) as refused:
+        check_coverage(Mode.PAPER, tmp_path, LAST_GOOD_DAY)
+    message = str(refused.value)
+    assert "FAKE_sessions_BSE.yaml" in message
+    assert "2031-11-30" in message
+    assert "NSE" not in message
+
+
+def test_a_file_that_has_not_started_yet_is_refused(tmp_path: Path) -> None:
+    sessions_file(tmp_path, "NSE", date(2031, 11, 2), date(2032, 12, 31))
+    with pytest.raises(ProfileError, match="FAKE_sessions_NSE.yaml"):
+        check_coverage(Mode.PAPER, tmp_path, LAST_GOOD_DAY)
+
+
+def test_today_is_the_date_in_india() -> None:
+    # 20:00 UTC on 1 November is already 2 November in Asia/Kolkata.
+    with pytest.raises(ProfileError):
+        check_coverage(Mode.PAPER, FAKE_CALENDARS, datetime(2031, 11, 1, 20, 0, tzinfo=UTC))
+
+
+def test_no_sessions_file_is_refused() -> None:
+    with pytest.raises(ProfileError, match="no sessions file"):
+        check_calendar_coverage(Mode.PAPER, (), clock_at(LAST_GOOD_DAY))

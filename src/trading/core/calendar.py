@@ -160,6 +160,8 @@ class Provenance:
     prepared: date | None = None
     sources: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+    covers_from: date | None = None  # sessions files only
+    covers_to: date | None = None  # sessions files only; the last day the file answers for
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,6 +362,7 @@ def load_calendar(directory: Path, *, allow_fake: bool = False) -> FileCalendar:
                 raise CalendarError(f"{file.name}: a second rules file for {data.underlying}")
             expiries[data.underlying] = data
         subject = data.exchange if isinstance(data, _Sessions) else data.underlying
+        covers = data.covers if isinstance(data, _Sessions) else None
         provenance.append(
             Provenance(
                 file.name,
@@ -369,6 +372,8 @@ def load_calendar(directory: Path, *, allow_fake: bool = False) -> FileCalendar:
                 data.prepared,
                 data.sources,
                 data.notes,
+                covers.start if covers else None,
+                covers.end if covers else None,
             )
         )
     for rules in expiries.values():

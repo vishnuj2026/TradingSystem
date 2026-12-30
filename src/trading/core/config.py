@@ -58,6 +58,7 @@ class RunConfig(_Model):
     feed: FeedConfig
     broker: BrokerConfig | None = None  # the order broker
     storage: StorageConfig = StorageConfig()
+    calendar_dir: str = "config/calendars"
     strategies: tuple[StrategyConfig, ...] = ()
 
     @model_validator(mode="before")

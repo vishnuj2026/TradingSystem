@@ -395,6 +395,8 @@ def test_provenance_keys_are_accepted_and_reported(tmp_path: Path) -> None:
         prepared=date(2031, 1, 1),
         sources=("circular one", "circular two"),
         notes=("check again",),
+        covers_from=date(2031, 1, 1),
+        covers_to=date(2031, 12, 31),
     )
     assert by_file["rules.yaml"] == Provenance("rules.yaml", "FAKEIDX", "1")
 
@@ -518,3 +520,11 @@ def test_nifty_weekly_expiries_across_the_years(
 ) -> None:
     ts = datetime.combine(today, time(10), EXCHANGE_TZ)
     assert real.next_expiry("NIFTY", "weekly_nearest", ts) == expiry
+
+
+def test_provenance_says_what_each_sessions_file_covers(cal: FileCalendar) -> None:
+    covers = {item.file: (item.covers_from, item.covers_to) for item in cal.provenance}
+    whole_year = (d(1, 1), d(12, 31))
+    assert covers["FAKE_sessions_NSE.yaml"] == whole_year
+    assert covers["FAKE_sessions_BSE.yaml"] == whole_year
+    assert covers["FAKE_expiry_FAKEIDX.yaml"] == (None, None)

@@ -1,18 +1,25 @@
 """Run-profile guards (decision 15, spec sections 3.2 and 5.1).
 
-The engine calls check_profile() before it builds anything.
+The engine calls check_profile(), and for paper and live check_calendar_coverage(), before it
+builds anything.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from datetime import timedelta
 from pathlib import Path
 
+from trading.core.calendar import Provenance
+from trading.core.clock import EXCHANGE_TZ
 from trading.core.config import RunConfig
 from trading.core.errors import SafeMessageError
+from trading.core.interfaces import Clock
 from trading.core.types import Mode
 
 SIMULATED_BROKER = "simulated"
+CALENDAR_DAYS_AHEAD = 60  # decisions 36 and 45
 
 _PROFILE_NAMES = frozenset(mode.value for mode in Mode)
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -46,6 +53,33 @@ def check_profile(config: RunConfig, *, confirm_live: bool = False) -> None:
             raise ProfileError(f"{config.mode} only allows the '{SIMULATED_BROKER}' broker")
         if broker.trading_credentials is not None:
             raise ProfileError(f"{config.mode} must not refer to trading credentials")
+
+
+def check_calendar_coverage(mode: Mode, files: Sequence[Provenance], clock: Clock) -> None:
+    """Paper and live: every sessions file must cover today up to CALENDAR_DAYS_AHEAD days ahead.
+
+    Today is the date in Asia/Kolkata. Backtest and record are not checked.
+    """
+    if mode not in (Mode.PAPER, Mode.LIVE):
+        return
+    today = clock.now().astimezone(EXCHANGE_TZ).date()
+    needed = today + timedelta(days=CALENDAR_DAYS_AHEAD)
+    sessions = [
+        (f.file, f.covers_from, f.covers_to)
+        for f in files
+        if f.covers_from is not None and f.covers_to is not None
+    ]
+    if not sessions:
+        raise ProfileError(f"{mode}: there is no sessions file in the calendar")
+    short = [
+        f"{name} covers {start} to {end}"
+        for name, start, end in sessions
+        if start > today or end < needed
+    ]
+    if short:
+        raise ProfileError(
+            f"{mode} needs the calendar from {today} to {needed}: {'; '.join(short)}"
+        )
 
 
 def storage_namespace(config: RunConfig, run_id: str) -> Path:

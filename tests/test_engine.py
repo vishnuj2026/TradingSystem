@@ -20,6 +20,7 @@ from trading.app.engine import Engine, RunStatus, build_engine, log_file_path
 from trading.app.fakes import FAKE_START, FakeNotifier, fake_ticks
 from trading.app.profiles import ProfileError, storage_namespace
 from trading.core.bus import InProcessEventBus
+from trading.core.clock import EXCHANGE_TZ, SimClock
 from trading.core.config import RunConfig, load_config
 from trading.core.events import Event, KillSwitchTriggered, SystemAlert, TickEvent
 from trading.core.log_setup import configure_logging
@@ -39,6 +40,12 @@ def config(mode: str = "backtest", **changes: Any) -> RunConfig:
         data["broker"] = {"name": "zerodha"}
     data.update(changes)
     return RunConfig.model_validate(data)
+
+
+def wall_clock(year: int = 2026) -> SimClock:
+    """A fixed 'today', so the calendar coverage guard does not depend on the real date."""
+    now = datetime(year, 12, 30, tzinfo=EXCHANGE_TZ)
+    return SimClock(now, lambda *_: None, lambda: False, lambda: None)
 
 
 def at(seconds: float) -> datetime:
@@ -350,7 +357,24 @@ def test_other_profiles_refuse_to_start_and_build_nothing(
 
     monkeypatch.setattr(InProcessEventBus, "__init__", must_not_run)
     with pytest.raises(ProfileError, match=reason):
-        build_engine(config(mode), confirm_live=confirm)
+        build_engine(
+            config(mode, calendar_dir=str(ROOT / "config" / "calendars")),
+            confirm_live=confirm,
+            wall_clock=wall_clock(),
+        )
+
+
+@pytest.mark.parametrize("mode", ["paper", "live"])
+def test_paper_and_live_refuse_a_calendar_that_is_running_out(mode: str) -> None:
+    run = config(mode, calendar_dir=str(ROOT / "config" / "calendars"))
+    with pytest.raises(ProfileError, match="sessions-NSE.yaml"):
+        build_engine(run, confirm_live=True, wall_clock=wall_clock(2027))
+
+
+@pytest.mark.parametrize("mode", ["paper", "live"])
+def test_paper_and_live_refuse_an_unreadable_calendar(mode: str, tmp_path: Path) -> None:
+    with pytest.raises(ProfileError, match="no calendar files"):
+        build_engine(config(mode, calendar_dir=str(tmp_path)), confirm_live=True)
 
 
 @pytest.mark.parametrize(
