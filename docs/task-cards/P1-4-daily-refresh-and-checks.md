@@ -1,24 +1,19 @@
 # P1-4: Sanity checks, daily refresh and refusal to start
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Suggested order: 6 of 7.
+Status: DRAFT, 30 December 2026. Not approved. Do not implement. Order: 6 of 6 (decision 39).
 Needs: P1-2, P1-3, P1-5.
 
 Goal: the instrument master is refreshed daily, and the system does not start on a bad one.
 
 ## Blocked by
 
-| Open decision | Blocks this card? |
+| Item | State |
 |---|---|
-| First broker | **Yes.** The refresh downloads and checks its dump. |
-| Second broker | **Partly.** "Lot sizes agree across brokers" and "standby mappings exist" (spec 5.3) cannot be tested with one broker. Proposed: defer them to P1-7 and phase 8. |
-| Historical data source | No. |
-| Audit of the 2021 to 2026 option data | No. |
-
-Also needed before approval:
-- **Hosting and operating system**, to decide how the unattended daily run is scheduled (M1).
-- **Checked calendar data.** The expiry cross-check (decisions 11 and 30) uses it. The files cover
-  2021 to 2027, but 2026 and earlier, BSE and SENSEX are not checked (decision 31).
-- Whether the daily chain snapshot (spec 5.3) is built here or with the recorder (P6-3).
+| P1-2, P1-3, P1-5 | Needed first. |
+| Hosting and operating system | **Open.** Needed to schedule the unattended run (M1). |
+| Second broker checks (lot sizes agree, standby mappings) | Deferred with P1-7 and phase 8. |
+| Calendar data for the expiry cross-check | 2021 to 2027 exist; only 2027, NSE and NIFTY, is checked (decision 31). |
+| Daily chain snapshot (spec 5.3) | To decide: here or with the recorder (P6-3). |
 
 Read first: CLAUDE.md, docs/design-spec.md sections 5.3 and 6 (startup order),
 docs/decisions.md (11, 30, 31).
@@ -36,6 +31,8 @@ Requirements:
 - Expiry mismatch with the calendar: flag it; the master wins.
 - A failed refresh or check leaves the previous data intact, publishes `SystemAlert` and refuses
   to start. Using yesterday's master is not automatic.
+- This task is the only writer of the reference database (decision 35). A successful refresh saves
+  a new snapshot; a failed one saves none.
 - Time comes from the injected `Clock`.
 - Thresholds are config values, proposed by the card's implementer and agreed by the owner.
 

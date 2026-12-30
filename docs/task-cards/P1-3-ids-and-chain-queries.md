@@ -1,23 +1,24 @@
 # P1-3: Canonical IDs, chain queries, lot sizes and expired contracts
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Suggested order: 2 of 7.
+Status: DRAFT, 30 December 2026. Not approved. Do not implement. Order: 2 of 6 (decision 39).
 Needs: P1-1.
 
 Goal: the `InstrumentMaster` interface answers mapping, chain and lot-size questions as of a date.
 
 ## Blocked by
 
-| Open decision | Blocks this card? |
+| Item | State |
 |---|---|
-| First broker | No. The queries are broker-neutral. |
-| Second broker | No. |
-| Historical data source | No. |
-| Audit of the 2021 to 2026 option data | **Partly.** The card can be built on fixtures. Loading real expired contracts and old lot sizes needs the audit and a lot-size source (exchange circulars). |
+| P1-1 | Needed first. |
+| `from_broker` date and tick-size query | Approved in principle (decision 38). Review the proposal below. |
+| Audit A-1 and a lot-size source | **Partly.** The card can be built on fixtures. Loading real expired contracts and old lot sizes needs both. |
 
-Also needed before approval, two possible contract gaps:
-- `from_broker` has no date. If a broker reuses tokens after expiry (not verified), a token alone
-  is ambiguous.
-- Tick size is versioned (spec 5.3) but the interface has `lot_size(id, on)` and no tick size.
+## Contract changes, for review before code
+
+Proposed, on `InstrumentMaster` in core/interfaces.py:
+- `from_broker(broker: BrokerName, token_or_symbol: str, as_of: date) -> InstrumentId`
+  (adds `as_of`; a broker may reuse tokens after expiry, which is not verified).
+- `tick_size(instrument_id: InstrumentId, on: date) -> Decimal` (new, like `lot_size`).
 
 Read first: CLAUDE.md, docs/design-spec.md sections 4.3 and 5.3, src/trading/core/types.py (ID
 builders), src/trading/core/interfaces.py (InstrumentMaster), docs/decisions.md (11, 30).
@@ -26,7 +27,8 @@ Files to create or change (proposed):
 - src/trading/instruments/master.py, src/trading/instruments/chain.py
 - tests/test_instrument_master.py
 
-Do not change: contract files. For either gap above, stop and ask.
+Contract files: only the two changes above, after they are approved. Update the specification
+(5.3) and the tests with them.
 
 Requirements:
 - IDs are built with `cash_id`, `future_id` and `option_id`, which already exist.
@@ -42,7 +44,8 @@ Acceptance tests (must pass, on made-up data):
 - Token to canonical ID to token round-trips for an equity, the index, a future and options.
 - Strikes with uneven spacing come back in order.
 - `expiries` and `strikes` for a past date include contracts that have since expired.
-- `lot_size` differs correctly on each side of a change.
+- `lot_size` and `tick_size` differ correctly on each side of a change.
+- A token used by two contracts at different times maps by `as_of`.
 - Unknown token and unknown contract.
 
 Done when: pytest, ruff and mypy are clean.

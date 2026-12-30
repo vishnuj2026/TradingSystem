@@ -1,34 +1,28 @@
-# P1-5: Session manager and the first broker's session provider
+# P1-5: Session manager and the Zerodha session provider
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Suggested order: 5 of 7.
+Status: DRAFT, 30 December 2026. Not approved. Do not implement. Order: 5 of 6 (decision 39).
 Needs: P1-6.
 
 Goal: the first broker is logged in at startup and daily, and its token never leaks.
 
 ## Blocked by
 
-| Open decision | Blocks this card? |
+| Item | State |
 |---|---|
-| First broker | **Yes.** Login flow, token lifetime and second factor are the broker's. The base class alone could be built without it. |
-| Second broker | No. |
-| Historical data source | No. |
-| Audit of the 2021 to 2026 option data | No. |
-
-Also needed before approval:
-- Whether the broker issues separate **read-only credentials** (not verified). M1 asks for them.
-  Without them, separating by secret name is in name only (decision 28).
-- Whether the broker's terms allow automated login.
-- **Hosting and secrets store.** Environment variables exist today (decision 12).
-- Who verifies the real login. **Agents never use live credentials**, so the owner runs that part
-  of M1; the tests use a fake broker.
+| P1-6 | Needed first: login flow, token lifetime, second factor. |
+| Read-only credentials | Unverified. Without them the role separation is by name only (decision 28). |
+| Zerodha's terms on automated login | Unverified (P1-6). |
+| Hosting and secrets store | Open. Environment variables exist today (decision 12). |
+| Real login | Run by the owner (decision 37, docs/runbook-m1-login.md). Tests use a fake broker. |
 
 Read first: CLAUDE.md, docs/design-spec.md section 5.18, docs/decisions.md (9, 12, 21, 28, 29),
 the P1-6 adapter notes.
 
 Files to create or change (proposed):
-- src/trading/sessions/manager.py, src/trading/sessions/<broker>.py
+- src/trading/sessions/manager.py, src/trading/sessions/zerodha.py
 - src/trading/storage/ (audit log)
 - tests/test_sessions.py
+- docs/runbook-m1-login.md (the login steps, section 3)
 
 Do not change: contract files.
 

@@ -22,8 +22,8 @@ If a decision changes, edit this file and say why.
 
 ## Data decisions
 
-- The owner already holds 1-minute NIFTY option data for 2021 to 2026. Its format, columns, timestamp convention, units and coverage have NOT been audited yet. Audit first (see "Data audit checklist" below).
-- NIFTY spot and India VIX 1-minute history will be fetched from the broker's historical API and stored. For Zerodha, per public forum posts, minute data is limited to 60 days per request and 3 requests per second. Confirm the plan includes the historical API, and test a short range first. Keep raw responses, then normalise.
+- The owner already holds 1-minute NIFTY option data for 2021 to May 2026 (source: decision 34). Its format, columns, timestamp convention, units and coverage have NOT been audited yet. Audit first (see "Data audit checklist" below).
+- NIFTY spot and India VIX 1-minute history will be fetched from the broker's historical API and stored. For Zerodha, per public forum posts, minute data is limited to 60 days per request and 3 requests per second. These forum figures are unverified (decision 33). Confirm the plan includes the historical API, and test a short range first. Keep raw responses, then normalise.
 - Futures history for expired contracts may be unavailable. Use a synthetic future (ATM strike + CE - PE) from option data as the futures-like underlying.
 - Market data lives in Parquet partitioned by trade_date, underlying and (for options) expiry. Operational data (orders, fills, instruments) lives in SQLite at first.
 - Conventions: ts_start is the bar start in UTC nanoseconds. Prices and strikes are Decimal. Volume is in units, not lots. Raw tables are sparse, with no silent forward-fill.
@@ -180,12 +180,43 @@ interfaces.py, the specification and the tests. Until then these decisions overr
     Also from the P0-7 review: `kill()` tells the owner once, like a fault, and still logs. A
     failing notifier does not stop the kill.
 
-## Open decisions (needed before phase 1)
+## Phase 1 decisions (30 December 2026)
 
-- First broker and second broker.
-- Source and period of historical NIFTY spot data (broker history API planned).
+Where one of these changes an interface or differs from the specification, the task card that
+implements it also updates the code, the specification and the tests. Until then these decisions
+override the older text.
+
+33. First broker: Zerodha (Kite Connect), confirmed by the owner. Nothing about Kite is assumed.
+    Plan features, rate limits and historical-data inclusion are **unverified** until read from
+    Zerodha's own documentation (P1-6). Figures from forum posts or other sites count as
+    unverified. Second broker: deferred. P1-7 waits until one is chosen.
+34. Historical data.
+    (a) 1-minute NIFTY option data, January 2021 to May 2026: the owner holds it as a zip of about
+    980 MB, downloaded from a third-party public Google Drive folder. Its provenance and terms are
+    **unknown**. It is a research dataset until audit task A-1 passes. A-1 is the audit against the
+    data audit checklist below; it has no task card yet. The 2026 holdout is therefore January to
+    May.
+    (b) NIFTY spot and India VIX 1-minute history are to come from Zerodha's historical API. That
+    the plan includes it is unverified.
+35. Instrument list: one shared reference database outside the run folders. It is read-only for
+    runs and written only by the daily refresh task. Each backtest records the snapshot id in its
+    manifest. This is an exception to specification 5.14 (no shared namespace, mode and run_id on
+    every record) for this reference data only.
+36. Live-readiness, in addition to decision 32: paper and live refuse to start unless the calendar
+    covers at least the next 60 days. Not built yet. Human review required.
+37. The real login is run by the owner, following `docs/runbook-m1-login.md`. The owner supplies
+    redacted sample instrument dumps. Agents never use live credentials.
+38. Contract changes approved in principle, each to be listed in its task card and reviewed before
+    code: an as_of date on `from_broker`, a tick-size query (both P1-3) and a storage interface
+    (P1-1).
+39. Phase 1 card order: P1-1, P1-3, P1-6, P1-2, P1-5, P1-4.
+40. Still open: the items listed under "Open decisions" below.
+
+## Open decisions
+
+- Second broker (deferred; blocks P1-7).
 - Hosting for the recorder: local machine or a small always-on VM.
-- SQLite or Postgres (suggested: SQLite first).
+- SQLite or Postgres (suggested: SQLite first). Needed before P1-1 is approved.
 - Whether the permanent recorded layer keeps ticks, 1-minute bars or both (suggested: both at first).
 - Live risk budget: maximum daily loss and lot cap.
 - Team size and weekly time available.

@@ -6,6 +6,7 @@
 | implementation-plan.md | Phases 0 to 9, tasks (P0-1 ...), milestones, release gates, risks | To find a task's goal and milestone |
 | decisions.md | Decisions made outside the two documents above, plus open questions | Before touching data, storage, scope or broker work |
 | task-cards/ | One card per task: goal, files to touch, acceptance tests | Start every session from one card |
+| runbook-m1-login.md | What the owner does for the real M1 login: sample dumps, variable names, steps | Before P1-2 and P1-5 |
 | milestone-M0.md | Phase 0 acceptance items, their tests, and what CI has run | To check what Phase 0 covers |
 
 Source of truth: if documents disagree, the specification wins, then decisions.md, then the plan.

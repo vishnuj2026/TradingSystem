@@ -1,22 +1,16 @@
 # P1-7: Cross-broker instrument matching
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Suggested order: 7 of 7.
+Status: DRAFT, 30 December 2026. Not approved. Do not implement. **Deferred until a second broker is chosen** (decision 33).
 Needs: P1-2, P1-3.
 
 Goal: two brokers' entries for one instrument get one canonical ID.
 
 ## Blocked by
 
-| Open decision | Blocks this card? |
+| Item | State |
 |---|---|
-| First broker | **Yes.** |
-| Second broker | **Yes.** Needs its saved dump. |
-| Historical data source | No. |
-| Audit of the 2021 to 2026 option data | No. |
-
-Also needed before approval:
-- A saved dump from the second broker, supplied by the owner, checked for account data, and its
-  terms on storing it.
+| Second broker | **Deferred** (decision 33). |
+| Saved dump from the second broker, and its terms on storing it | From the owner, after the broker is chosen. |
 
 Read first: CLAUDE.md, docs/design-spec.md section 5.3, docs/decisions.md (11).
 

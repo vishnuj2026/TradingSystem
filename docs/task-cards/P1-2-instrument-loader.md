@@ -1,31 +1,25 @@
-# P1-2: Instrument dump loader for the first broker
+# P1-2: Instrument dump loader for Zerodha
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Suggested order: 4 of 7.
+Status: DRAFT, 30 December 2026. Not approved. Do not implement. Order: 4 of 6 (decision 39).
 Needs: P1-1, P1-3, P1-6.
 
 Goal: the first broker's instrument dump becomes canonical instruments and broker mappings.
 
 ## Blocked by
 
-| Open decision | Blocks this card? |
+| Item | State |
 |---|---|
-| First broker | **Yes.** The dump format, symbols and segments are the broker's. |
-| Second broker | No. |
-| Historical data source | No. |
-| Audit of the 2021 to 2026 option data | No. Mapping the old data's symbols is importer work (P2-6). |
-
-Also needed before approval:
-- A saved dump from the first broker, **supplied by the owner** (agents do not use live
-  credentials), checked for account data before it becomes a fixture.
-- Whether the broker serves BFO (SENSEX).
-- Whether the broker's terms allow storing the dump, or an extract of it, in the repository.
-- Any new runtime dependency (for example an HTTP client) needs approval (decision 8).
+| P1-1, P1-3, P1-6 | Needed first. |
+| Redacted sample dump | **From the owner** (decision 37, runbook section 1). |
+| Zerodha's terms on storing the dump or an extract | Unverified (P1-6). Needed before it becomes a fixture. |
+| Whether Zerodha serves BFO (SENSEX) | Unverified (P1-6). |
+| A new runtime dependency, such as an HTTP client | Needs approval (decision 8). |
 
 Read first: CLAUDE.md, docs/design-spec.md sections 4.3 and 5.3, the P1-6 adapter notes.
 
 Files to create or change (proposed):
-- src/trading/instruments/loaders/<broker>.py
-- tests/test_loader_<broker>.py, tests/fixtures/instruments/
+- src/trading/instruments/loaders/zerodha.py
+- tests/test_loader_zerodha.py, tests/fixtures/instruments/
 
 Do not change: contract files.
 
