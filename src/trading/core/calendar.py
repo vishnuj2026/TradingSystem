@@ -82,10 +82,18 @@ class _Covers(_Model):
     end: Day = Field(alias="to")
 
 
-class _Sessions(_Model):
-    kind: Literal["sessions"]
+class _File(_Model):
     version: Name
     fake: bool = False
+    # Provenance: optional, not used in any calculation, reported as FileCalendar.provenance.
+    status: Name | None = None
+    prepared: Day | None = None
+    sources: tuple[Name, ...] = ()
+    notes: tuple[Name, ...] = ()
+
+
+class _Sessions(_File):
+    kind: Literal["sessions"]
     exchange: Name
     covers: _Covers
     weekend: tuple[Weekday, ...]
@@ -118,10 +126,8 @@ class _Rule(_Model):
         return self
 
 
-class _Expiries(_Model):
+class _Expiries(_File):
     kind: Literal["expiry_rules"]
-    version: Name
-    fake: bool = False
     underlying: Name
     exchange: Name
     rules: tuple[_Rule, ...] = Field(min_length=1)
@@ -144,6 +150,19 @@ class _Expiries(_Model):
 
 
 @dataclass(frozen=True, slots=True)
+class Provenance:
+    """Where one loaded file came from, as the file itself says."""
+
+    file: str
+    subject: str  # the exchange or underlying
+    version: str
+    status: str | None = None
+    prepared: date | None = None
+    sources: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class _Exchange:
     data: _Sessions
     holidays: frozenset[date]
@@ -153,7 +172,13 @@ class _Exchange:
 class FileCalendar(Calendar):
     """Built by load_calendar."""
 
-    def __init__(self, sessions: Sequence[_Sessions], expiries: Sequence[_Expiries]) -> None:
+    def __init__(
+        self,
+        sessions: Sequence[_Sessions],
+        expiries: Sequence[_Expiries],
+        provenance: tuple[Provenance, ...],
+    ) -> None:
+        self.provenance = provenance
         self._exchanges = {
             s.exchange: _Exchange(
                 s, frozenset(s.holidays), {x.date: x for x in s.special_sessions}
@@ -316,6 +341,7 @@ def load_calendar(directory: Path, *, allow_fake: bool = False) -> FileCalendar:
         raise CalendarError(f"no calendar files in {directory}")
     sessions: dict[str, _Sessions] = {}
     expiries: dict[str, _Expiries] = {}
+    provenance: list[Provenance] = []
     for file in files:
         data = _load_file(file)
         named_fake = file.name.startswith("FAKE_")
@@ -333,10 +359,22 @@ def load_calendar(directory: Path, *, allow_fake: bool = False) -> FileCalendar:
             if data.underlying in expiries:
                 raise CalendarError(f"{file.name}: a second rules file for {data.underlying}")
             expiries[data.underlying] = data
+        subject = data.exchange if isinstance(data, _Sessions) else data.underlying
+        provenance.append(
+            Provenance(
+                file.name,
+                subject,
+                data.version,
+                data.status,
+                data.prepared,
+                data.sources,
+                data.notes,
+            )
+        )
     for rules in expiries.values():
         if rules.exchange not in sessions:
             raise CalendarError(f"{rules.underlying}: no sessions file for {rules.exchange}")
-    return FileCalendar(tuple(sessions.values()), tuple(expiries.values()))
+    return FileCalendar(tuple(sessions.values()), tuple(expiries.values()), tuple(provenance))
 
 
 def _load_file(file: Path) -> _Sessions | _Expiries:

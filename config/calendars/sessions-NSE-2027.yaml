@@ -1,0 +1,42 @@
+# DRAFT real data, NOT YET CHECKED BY THE OWNER.
+# Converted from draft/holidays-2027.yaml, dates and rules unchanged.
+kind: sessions
+version: "1"
+fake: false
+status: draft_awaiting_owner_check
+prepared: 2026-12-30
+sources:
+  - "NSE/CMTR/78111, Ref 173/2026, dated 22 Dec 2026 (read directly)"
+  - "NSE/FAOP/78112, Ref 179/2026, dated 22 Dec 2026 (read directly)"
+  - "https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf"
+  - "https://nsearchives.nseindia.in/content/circulars/FAOP78112.pdf"
+notes:
+  - "Covers equity and equity derivatives only. Currency derivatives have a separate, longer list."
+  - "The circulars say the schedule may be revised by a later circular. Re-check before each year-end."
+  - "Weekday count after removing these 10 days: 251 trading days (matches the reports)."
+  - "Regular hours 09:15-15:30 IST are NOT in the draft files and were not read from any circular. The owner chose them on 2026-12-30. Check them."
+  - "The Muhurat session on 2027-10-29 is left out until its timings are announced, so the calendar treats that day as closed."
+exchange: NSE
+covers: {from: 2027-01-01, to: 2027-12-31}
+weekend: [saturday, sunday]
+regular: {open: "09:15", close: "15:30"}  # owner choice, see notes
+holidays:
+  - 2027-01-26  # Republic Day
+  - 2027-03-06  # Mahashivratri (weekend)
+  - 2027-03-10  # Id-ul-Fitr
+  - 2027-03-22  # Holi
+  - 2027-03-26  # Good Friday
+  - 2027-04-14  # Dr. B.R. Ambedkar Jayanti
+  - 2027-04-15  # Ram Navami
+  - 2027-04-19  # Mahavir Jayanti
+  - 2027-05-01  # Maharashtra Day (weekend)
+  - 2027-05-17  # Bakri Id
+  - 2027-06-16  # Muharram
+  - 2027-08-15  # Independence Day (weekend)
+  - 2027-09-04  # Ganesh Chaturthi (weekend)
+  - 2027-10-02  # Mahatma Gandhi Jayanti (weekend)
+  - 2027-10-09  # Dussehra (weekend)
+  - 2027-10-29  # Diwali Laxmi Pujan
+  - 2027-10-30  # Diwali Balipratipada (weekend)
+  - 2027-11-14  # Prakash Gurpurb Sri Guru Nanak Dev (weekend)
+  - 2027-12-25  # Christmas (weekend)

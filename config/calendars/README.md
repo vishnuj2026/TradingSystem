@@ -1,13 +1,38 @@
 # Calendar data
 
-This folder holds the official holiday, session and expiry data. **It has none yet**, so the
-calendar cannot be used for real dates.
+This folder holds the official holiday, session and expiry data.
+
+**The 2027 files here are drafts that the owner has not checked**
+(`status: draft_awaiting_owner_check`). Do not rely on them for trading. They cover 2027 only, so
+any other date is an error.
+
+## To do
+
+- [ ] Owner: check every 2027 holiday and both expiry rules against the circulars, including the
+      BSE notice and the August 2025 expiry circulars, which have not been read directly.
+- [ ] Check the regular session hours (09:15-15:30). They are an owner choice of 30 December 2026,
+      not taken from a circular.
+- [ ] Add the Muhurat session of 29 October 2027 to both sessions files when its timings are
+      announced. Until then the calendar treats that day as closed.
+- [ ] Add the earlier expiry rules and holiday years needed for 2021 to 2026 (data audit, Phase 1).
 
 Never invent, guess or copy from memory a holiday, a session time or an expiry rule. Take each
 one from an official NSE or BSE circular and have a second person check it. Test data is FAKE,
 is kept in `tests/fixtures/calendars/`, and must never be copied here.
 
-Every `*.yaml` or `*.yml` file in the folder is loaded. Values in `<>` below are placeholders.
+Every `*.yaml` or `*.yml` file directly in the folder is loaded (subfolders are not). Values in
+`<>` below are placeholders.
+
+## Provenance keys (optional, either kind of file)
+
+```yaml
+status: draft_awaiting_owner_check   # remove or change only once the owner has checked the file
+prepared: <YYYY-MM-DD>
+sources: ["<circular or page>"]
+notes: ["<anything the reader must know>"]
+```
+
+They change no calculation. The loaded calendar reports them as `provenance`.
 
 ## Sessions: one file per exchange
 

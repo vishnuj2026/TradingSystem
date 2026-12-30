@@ -144,6 +144,11 @@ Dependencies point one way: strategy, then feature engine, then hub, then feed. 
 5. Summarise: what changed, which tests were added, any contract or spec impact, anything that
    needs human review, and anything you were unsure about.
 
+## Git
+
+- Never use `git add -A` or `git add .` in this repository. Add explicit file paths only.
+- Check `git status` before each commit.
+
 ## When to stop and ask
 
 - The specification and the task card disagree, or the task is ambiguous.

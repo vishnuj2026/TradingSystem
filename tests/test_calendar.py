@@ -1,13 +1,17 @@
-"""Trading calendar (task P0-5). Every date, time and weekday here is FAKE test data."""
+"""Trading calendar (task P0-5).
+
+Every date, time and weekday here is FAKE test data, except in the last section, which checks the
+committed 2027 draft files in config/calendars/.
+"""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
 
-from trading.core.calendar import CalendarError, FileCalendar, load_calendar
+from trading.core.calendar import CalendarError, FileCalendar, Provenance, load_calendar
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.errors import SafeMessageError
 from trading.core.interfaces import Calendar
@@ -368,3 +372,95 @@ def test_a_load_error_does_not_quote_the_file(tmp_path: Path) -> None:
         load_calendar(write(tmp_path, text))
     assert "hunter2" not in str(caught.value)
     assert caught.value.__context__ is None
+
+
+# --- Provenance -------------------------------------------------------------------------
+
+PROVENANCE = """\
+status: draft_awaiting_owner_check
+prepared: 2031-01-01
+sources: [circular one, circular two]
+notes: [check again]
+"""
+
+
+def test_provenance_keys_are_accepted_and_reported(tmp_path: Path) -> None:
+    calendar = load_calendar(write(tmp_path, SESSIONS + PROVENANCE, RULES))
+    by_file = {item.file: item for item in calendar.provenance}
+    assert by_file["sessions.yaml"] == Provenance(
+        file="sessions.yaml",
+        subject="NSE",
+        version="1",
+        status="draft_awaiting_owner_check",
+        prepared=date(2031, 1, 1),
+        sources=("circular one", "circular two"),
+        notes=("check again",),
+    )
+    assert by_file["rules.yaml"] == Provenance("rules.yaml", "FAKEIDX", "1")
+
+
+# --- The committed 2027 files: real draft data, not yet checked by the owner ------------
+
+CLOSED_WEEKDAYS_2027 = {
+    date(2027, 1, 26),
+    date(2027, 3, 10),
+    date(2027, 3, 22),
+    date(2027, 3, 26),
+    date(2027, 4, 14),
+    date(2027, 4, 15),
+    date(2027, 4, 19),
+    date(2027, 5, 17),
+    date(2027, 6, 16),
+    date(2027, 10, 29),
+}
+MONTHLY_2027 = {
+    "NIFTY": [
+        "2027-01-25", "2027-02-23", "2027-03-30", "2027-04-27", "2027-05-25", "2027-06-29",
+        "2027-07-27", "2027-08-31", "2027-09-28", "2027-10-26", "2027-11-30", "2027-12-28",
+    ],
+    "SENSEX": [
+        "2027-01-28", "2027-02-25", "2027-03-25", "2027-04-29", "2027-05-27", "2027-06-24",
+        "2027-07-29", "2027-08-26", "2027-09-30", "2027-10-28", "2027-11-25", "2027-12-30",
+    ],
+}
+
+
+@pytest.fixture(scope="module")
+def real() -> FileCalendar:
+    return load_calendar(ROOT / "config" / "calendars")
+
+
+def in_2027(month: int, day: int) -> datetime:
+    return datetime(2027, month, day, 10, tzinfo=EXCHANGE_TZ)
+
+
+@pytest.mark.parametrize("exchange", ["NSE", "BSE"])
+def test_2027_holidays_and_trading_day_count(real: FileCalendar, exchange: str) -> None:
+    days = real.trading_days(exchange, date(2027, 1, 1), date(2027, 12, 31))
+    year = (date(2027, 1, 1) + timedelta(days=i) for i in range(365))
+    assert {day for day in year if day.weekday() < 5 and day not in days} == CLOSED_WEEKDAYS_2027
+    assert len(CLOSED_WEEKDAYS_2027) == 10
+    assert len(days) == 251  # no weekend session, and Muhurat is left out until announced
+
+
+def test_2027_weekly_expiries_move_off_holidays(real: FileCalendar) -> None:
+    assert real.next_expiry("NIFTY", "weekly_nearest", in_2027(1, 20)) == date(2027, 1, 25)
+    assert real.next_expiry("SENSEX", "weekly_nearest", in_2027(4, 9)) == date(2027, 4, 13)
+
+
+@pytest.mark.parametrize("underlying", ["NIFTY", "SENSEX"])
+def test_2027_monthly_expiries(real: FileCalendar, underlying: str) -> None:
+    found: list[str] = []
+    ts = in_2027(1, 1)
+    for _ in range(12):
+        expiry = real.next_expiry(underlying, "monthly_nearest", ts)
+        found.append(expiry.isoformat())
+        ts = datetime.combine(expiry + timedelta(days=1), time(), EXCHANGE_TZ)
+    assert found == MONTHLY_2027[underlying]
+
+
+def test_2027_files_say_they_await_the_owners_check(real: FileCalendar) -> None:
+    assert sorted(item.subject for item in real.provenance) == ["BSE", "NIFTY", "NSE", "SENSEX"]
+    for item in real.provenance:
+        assert item.status == "draft_awaiting_owner_check"
+        assert item.sources
