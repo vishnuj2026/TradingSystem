@@ -23,7 +23,10 @@ Requirements:
   `faulted` state to the clock.
 - The replay driver (the fake tick source here) steps timer by timer: while `SimClock.next_due()`
   is not later than the next tick, it calls `advance_to(next_due())` and then `dispatch_pending()`.
-  A periodic timer must re-register for a strictly later time, or this loop never ends.
+  A periodic timer must re-register for a strictly later time. The driver enforces it: if
+  `next_due()` is not later than `due` after that step, it raises `RuntimeError` and does not loop.
+- The engine treats the clock's `reporter_failed` like a bus fault: after each `advance_to` it
+  checks it, and if set it logs, calls the notifier and stops. A backtest ends FAILED.
 - Handlers take event time from `event.ts`, never from `clock.now()`.
 - The profile guards in app/profiles.py (P0-3) run before anything is built.
 - `python -m trading --config <file>` runs the toy loop.
@@ -50,6 +53,10 @@ Acceptance tests (must pass):
 - A test lists every subscription the composition root makes with its `critical` value, and fails if
   one is added, removed, changed or left to the default.
 - The fault callback reaches the notifier without any bus dispatch.
+- A periodic timer that registers again for a time that is not strictly later makes the driver
+  raise instead of looping.
+- A critical timer whose failure reporter raises stops the engine: the notifier is called and the
+  run ends FAILED.
 - A critical fault in a backtest run ends it as FAILED, and `reset_fault` is never called.
 - Ticks pass from the fake source through the bus, and a timer fires at its simulated time.
 - The same input gives the same event sequence twice.

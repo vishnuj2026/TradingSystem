@@ -128,8 +128,15 @@ interfaces.py, the specification and the tests. Until then these decisions overr
 22. Timers in the faulted state (30 December 2026). Both clocks take a `faulted` callable, normally
    the bus's `faulted` property. While it returns True, non-critical timers are dropped with a
    CRITICAL log and critical timers still fire. A dropped timer is not run after a reset.
+   If the failure reporter raises for a critical timer, the clock sets `reporter_failed` and drops
+   non-critical timers from then on, whatever `faulted` says. The engine treats this as a bus fault
+   and stops.
 23. Flatten path. The code that turns a kill-switch flatten request into orders is critical. It uses
    the held instrument ids, never the entry resolver. Human review required.
+24. Periodic timers (30 December 2026). Infrastructure timers (bar close, session open and close,
+   square-off) are critical. Strategy timers are non-critical, are dropped while faulted and do not
+   re-register by themselves after a reset: the strategy re-arms them in its own resume step, after
+   warmup gating re-opens.
 
 ## Open decisions (needed before phase 1)
 

@@ -119,8 +119,8 @@ Pulling the recorder forward differs from section 12 of the specification, which
 
 **Tasks**
 
-- P4-1: Strategy base class, read-only Context, strategy loader and registry, parameter validation, and the exception isolation wrapper.
-- P4-2: Supertrend strategy per section 5.8, including time rules, expiry-day rule and exits by held instrument.
+- P4-1: Strategy base class, read-only Context, strategy loader and registry, parameter validation, and the exception isolation wrapper. Include the resume step: after a reset, and only after warmup gating re-opens, each strategy re-arms its own timers (decision 24; needs a contract change to Strategy).
+- P4-2: Supertrend strategy per section 5.8, including time rules, expiry-day rule and exits by held instrument. Re-arm any strategy timers in the resume step; the square-off timer is infrastructure and critical.
 - P4-3: signal-only run on underlying data, with no orders, comparing every signal to an independent calculation.
 
 **Milestone M4:** the signal list matches the independent calculation exactly, and a deliberately broken strategy is disabled without stopping the engine.
