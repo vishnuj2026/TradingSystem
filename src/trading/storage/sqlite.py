@@ -131,6 +131,21 @@ class SqliteInstrumentStore(InstrumentStore):
             found = db.execute("SELECT taken_at FROM snapshot ORDER BY seq DESC LIMIT 1").fetchone()
         return None if found is None else datetime.fromisoformat(found["taken_at"])
 
+    def snapshots(self) -> tuple[tuple[str, datetime], ...]:
+        """(snapshot_id, taken_at) of every snapshot, oldest first."""
+        with self._transaction(write=False) as db:
+            rows = db.execute("SELECT snapshot_id, taken_at FROM snapshot ORDER BY seq").fetchall()
+        return tuple((r["snapshot_id"], datetime.fromisoformat(r["taken_at"])) for r in rows)
+
+    def underlyings(self) -> tuple[str, ...]:
+        """Every underlying name any snapshot has, for `load`."""
+        with self._transaction(write=False) as db:
+            rows = db.execute(
+                "SELECT DISTINCT underlying FROM instrument WHERE underlying IS NOT NULL"
+                " ORDER BY underlying"
+            ).fetchall()
+        return tuple(r["underlying"] for r in rows)
+
     def save(self, records: Sequence[InstrumentRecord], taken_at: datetime) -> str:
         if taken_at.utcoffset() is None:
             raise StorageError("taken_at needs a timezone")
