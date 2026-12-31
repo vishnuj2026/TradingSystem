@@ -1,18 +1,17 @@
 """The owner's daily login command (card P1-10).
 
-    python -m trading.tools.login
-    python -m trading.tools.login --snapshot [--reference-db PATH]
+    python -m trading.tools.login [--keep-raw] [--reference-db PATH]
 
-Logs in to Zerodha, checks the session, downloads the four instrument dumps and logs out. Without
-a flag the dumps are saved as received under data/samples/zerodha/ (step A, the default until the
-owner approves the change). With --snapshot they are parsed and saved as one snapshot in the
-reference database instead (step B); the raw files are then written only if that is refused or
-fails, so that the problem can be looked at.
+Logs in to Zerodha, checks the session, downloads the four instrument dumps and logs out. The
+dumps are parsed and saved as one snapshot in the reference database (--reference-db names
+another one). The raw files are written under data/samples/zerodha/ only with --keep-raw, or
+when the snapshot is refused or fails, so that the problem can be looked at. A file that is
+already there is never overwritten.
 
 The access token is held in memory only. The redirect URL and the request token are typed at a
 hidden prompt: no argument or environment variable takes them. Printed: the login page line, the
-prompt, the state, the expiry, error type names and, with --snapshot, the snapshot id and number
-of instruments or what became of the raw files. Nothing else.
+prompt, the state, the expiry, error type names, the snapshot id and number of instruments, and
+what became of the raw files. Nothing else.
 """
 
 from __future__ import annotations
@@ -93,10 +92,6 @@ class BadRedirectInput(LoginRefused):
     pass
 
 
-class DumpAlreadySaved(LoginRefused):
-    pass
-
-
 class EmptyDownload(LoginRefused):
     pass
 
@@ -139,16 +134,23 @@ def parse_request_token(typed: str) -> str:
     return value
 
 
-def _reference_db(argv: Sequence[str]) -> Path | None:
-    """None for the default run (raw files), else where the snapshot goes."""
-    match list(argv):
-        case []:
-            return None
-        case ["--snapshot"]:
-            return Path(StorageConfig().reference_db)
-        case ["--snapshot", "--reference-db", path] if path and "://" not in path:
-            return Path(path)
-    raise ExtraArgument("the arguments are not --snapshot [--reference-db PATH]")
+def _options(argv: Sequence[str]) -> tuple[bool, Path]:
+    """Whether to keep the raw files, and where the snapshot goes."""
+    keep_raw = False
+    database: Path | None = None
+    rest = list(argv)
+    while rest:
+        match rest:
+            case ["--keep-raw", *after] if not keep_raw:
+                keep_raw = True
+            case ["--reference-db", path, *after] if (
+                database is None and path and "://" not in path and not path.startswith("-")
+            ):
+                database = Path(path)
+            case _:
+                raise ExtraArgument("the arguments are not [--keep-raw] [--reference-db PATH]")
+        rest = after
+    return keep_raw, database or Path(StorageConfig().reference_db)
 
 
 def _preflight(environ: Mapping[str, str], terminal: Terminal) -> None:
@@ -165,23 +167,17 @@ def _preflight(environ: Mapping[str, str], terminal: Terminal) -> None:
         raise NotATerminal("the input cannot be hidden")
 
 
-def _not_saved_yet(folder: Path, day: date) -> None:
-    for exchange in EXCHANGES:
-        if any(folder.glob(f"instruments-{exchange}-{day.isoformat()}.csv*")):
-            raise DumpAlreadySaved("today's dumps are already saved")
-
-
-def _keep_for_inspection(folder: Path, day: date, dumps: Mapping[str, bytes]) -> str:
-    """After a refused or failed refresh. Never overwrites; returns the line to show."""
+def _write_raw(folder: Path, day: date, dumps: Mapping[str, bytes]) -> tuple[str, bool]:
+    """Never overwrites. Returns the line to show, and False if the files could not be written."""
     try:
-        _not_saved_yet(folder, day)
+        for exchange in EXCHANGES:
+            if any(folder.glob(f"instruments-{exchange}-{day.isoformat()}.csv*")):
+                return "today's raw dumps are already there, nothing was written", True
         _save(folder, day, dumps)
-    except DumpAlreadySaved:
-        return "no snapshot: today's raw dumps are already there, nothing was written"
     except OSError as error:
         _log.error("the raw dumps could not be saved", exc_info=error)
-        return f"no snapshot: the raw dumps could not be saved ({type(error).__name__})"
-    return "no snapshot: raw dumps saved to data/samples/zerodha/"
+        return f"the raw dumps could not be saved ({type(error).__name__})", False
+    return "raw dumps saved to data/samples/zerodha/", True
 
 
 def _save(folder: Path, day: date, dumps: Mapping[str, bytes]) -> None:
@@ -210,7 +206,8 @@ async def run(
     root: Path,
     connect_http: HttpFactory = https_connection,
 ) -> int:
-    """0 only if the login, the check, all four downloads, the save and the logout worked."""
+    """0 only if the login, the check, all four downloads, the snapshot, the raw files if asked
+    for, and the logout worked."""
     run_id = make_run_id(Mode.RECORD, clock)
     try:
         configure_logging(
@@ -235,12 +232,9 @@ async def run(
     folder = root / "data" / "samples" / "zerodha"
     day = clock.now().astimezone(EXCHANGE_TZ).date()
     try:
-        database = _reference_db(argv)  # first: no argument is ever repeated
+        keep_raw, database = _options(argv)  # first: no argument is ever repeated
         _preflight(environ, terminal)
-        if database is None:
-            _not_saved_yet(folder, day)
-        else:
-            links = load_index_links(root / LINKS_FILE)
+        links = load_index_links(root / LINKS_FILE)
     except Exception as error:
         report(error)
         return 1
@@ -290,17 +284,19 @@ async def run(
             dumps[exchange] = await transport.instruments(exchange)
             if not dumps[exchange]:
                 raise EmptyDownload("a download was empty")
-        if database is None:
-            _save(folder, day, dumps)
-        else:
-            store = SqliteInstrumentStore(root / database)
-            try:
-                done = refresh.refresh(dumps, clock.now(), links, store)
-            except Exception:
-                terminal.show(_keep_for_inspection(folder, day, dumps))
-                raise
-            terminal.show(f"snapshot saved: {done.snapshot_id}, {done.records} instruments")
-        code = 0
+        store = SqliteInstrumentStore(root / database)
+        try:
+            done = refresh.refresh(dumps, clock.now(), links, store)
+        except Exception:
+            line, _ = _write_raw(folder, day, dumps)
+            terminal.show(f"no snapshot: {line}")
+            raise
+        terminal.show(f"snapshot saved: {done.snapshot_id}, {done.records} instruments")
+        written = True
+        if keep_raw:
+            line, written = _write_raw(folder, day, dumps)
+            terminal.show(line)
+        code = 0 if written else 1
     except (Exception, asyncio.CancelledError, KeyboardInterrupt) as error:
         report(error)
     finally:

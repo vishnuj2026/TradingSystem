@@ -45,6 +45,8 @@ Do not change: contract files.
 - One rejected row of NIFTY, BANKNIFTY or SENSEX (`CRITICAL_UNDERLYINGS`), derivative or index
   row, fails the load. It is one whose name or tradingsymbol field is one of those names or the
   linked index's tradingsymbol, whole; a tradingsymbol is still never parsed.
+- The load also fails if the linked index of NIFTY, BANKNIFTY or SENSEX (NIFTY 50, NIFTY BANK,
+  SENSEX) is not in the dump. Any other missing linked index, INDIA VIX included, is a warning.
 - An index record keeps lot_size 0 and tick_size 0, and `InstrumentMaster.lot_size` and
   `tick_size` raise `InstrumentError` for it.
 - An empty file, a missing or extra column, a missing final newline (cut short) or an unreadable

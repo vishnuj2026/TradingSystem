@@ -305,6 +305,9 @@ override the older text.
     them. lot_size and tick_size raise for an index. A refused or failed snapshot keeps the raw
     files. `--snapshot` becomes the default only after the owner's first real run; then raw files
     need `--keep-raw`. The command is run after 08:30 IST, once per day.
+    Follow-up (31 December 2026): that run worked (67,190 instruments saved, none rejected), so
+    the snapshot is the default and the `--snapshot` flag is removed. A dump without NIFTY 50,
+    NIFTY BANK or SENSEX fails the load; a missing INDIA VIX is a warning.
 
 ## Open decisions
 

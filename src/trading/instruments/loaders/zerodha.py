@@ -92,6 +92,7 @@ class ParseResult:
     counts: Mapping[tuple[str, str, InstrumentKind], int]  # by exchange, segment and kind
     missing_links: tuple[str, ...]  # "exchange tradingsymbol" of linked indices not in the dump
     critical_rejected: int  # rejected rows of CRITICAL_UNDERLYINGS
+    critical_missing: tuple[str, ...]  # the missing_links of CRITICAL_UNDERLYINGS
 
 
 def load_index_links(path: Path) -> tuple[IndexLink, ...]:
@@ -163,21 +164,26 @@ def parse_dumps(dumps: Mapping[str, bytes], day: date, links: Sequence[IndexLink
         records.append(record)
         counts[(record.exchange, segment, record.kind)] += 1
 
+    missing = set(linked) - seen_indices
+    critical_missing = (k for k in missing if linked[k].underlying in CRITICAL_UNDERLYINGS)
     return ParseResult(
         records=tuple(records),
         rows=rows,
         rejected=dict(rejected),
         counts=dict(counts),
-        missing_links=tuple(sorted(f"{e} {s}" for e, s in set(linked) - seen_indices)),
+        missing_links=tuple(sorted(f"{e} {s}" for e, s in missing)),
         critical_rejected=critical_rejected,
+        critical_missing=tuple(sorted(f"{e} {s}" for e, s in critical_missing)),
     )
 
 
 def require_usable(result: ParseResult, max_reject_fraction: Decimal = MAX_REJECT_FRACTION) -> None:
     """A rejected row would be recorded as gone, so too many fail the whole load, and so does
-    a single one of a critical underlying."""
+    a single one of a critical underlying. So does a critical index that is not in the dump."""
     if result.critical_rejected:
         raise LoadError("a row of a traded underlying was rejected")
+    if result.critical_missing:
+        raise LoadError("an index of a traded underlying is missing")
     if not result.records or sum(result.rejected.values()) > result.rows * max_reject_fraction:
         raise LoadError("too many rows of the dump were rejected")
 

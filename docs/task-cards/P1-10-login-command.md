@@ -1,8 +1,8 @@
 # P1-10: The owner's daily login command
 
-Status: approved with changes (owner, 30 December 2026; decision 54). Two steps. **Step A is
-implemented**: steps 1 to 6 and 8 below. **Step B** (step 7) is implemented behind `--snapshot`;
-without the flag the command still does step A, until the owner approves the change.
+Status: implemented (decisions 54 and 56). It was built in two steps: **Step A** saved the raw
+dumps, **Step B** saves a snapshot. Step B is the default since the owner's first real snapshot run
+(31 December 2026); the raw files of step A are written with `--keep-raw`.
 Needs: P1-5 (done), P1-1 (done), P1-3 (done); Step B needs P1-2.
 
 Goal: the owner runs one command each morning that logs in, checks the session, saves the day's
@@ -38,43 +38,46 @@ Do not change: contract files.
 4. Take the request token from it in memory.
 5. Log in (`BrokerSessions.login`), then run the profile check (`ensure_valid`).
 6. Download the instrument dump of NSE, BSE, NFO and BFO (`MarketDataTransport.instruments`).
-7. **Step B** (`--snapshot`). Parse all four (P1-2) and save one snapshot to the reference
-   database. Today's raw files do not stop the run. On success it prints the snapshot id and the
-   number of instruments, and writes no raw file. If the refresh is refused or fails, it writes
-   the raw files as step A does (same names, never overwriting) and says so.
+7. Parse all four (P1-2) and save one snapshot to the reference database, then print the snapshot
+   id and the number of instruments. Raw files are written only with `--keep-raw`, or when the
+   refresh is refused or fails: the same names as in step A, never overwriting, and the output says
+   what happened.
 8. Log out.
 
 ## Requirements
 
 - **No argument, option or environment variable takes the URL or the token.** The only arguments
-  are `--snapshot [--reference-db PATH]`; anything else is refused without being echoed.
+  are `[--keep-raw] [--reference-db PATH]`, in either order; anything else is refused without being
+  echoed.
 - The URL and the token are never printed, logged or put in an exception. A `GetPassWarning`
   (getpass about to echo) is an error, raised before anything is read.
 - Parsing: a value with `://` is a URL and must have exactly one non-empty `request_token` in its
   query. Otherwise it is taken as the token and may hold no space, `?`, `&`, `=` or `/`. Over
   4096 characters is refused. No token format is guessed.
 - Printed: the login page address, the prompt, and lines of state, expiry time (IST) and error
-  type (the class name only); with `--snapshot`, also the success line or what became of the raw
-  files. Nothing else; no traceback. Exit code 0 only if every step worked.
+  type (the class name only), the success line and what became of the raw files. Nothing else; no
+  traceback. Exit code 0 only if every step worked, the raw files included when `--keep-raw` asked
+  for them. Files already there are not a failure.
 - Log records go to a file under data/logs/ through `configure_logging`, not to the console.
 - The token is held in memory only and is not written to disk. Persisting a token for a
   long-running recorder is a later decision.
-- **Step A** saves each dump as received to
+- **Raw files:** each dump as received, in
   data/samples/zerodha/instruments-<exchange>-<date, IST>.csv (.csv.gz if the bytes are gzip).
-  git ignores /data/. An existing file for the day is never overwritten: the command refuses
-  before the prompt. All four are saved, or none. No parsing and no snapshot.
+  git ignores /data/. An existing file for the day is never overwritten; the run goes on and says
+  nothing was written. All four are written, or none.
 - Data role only (`CredentialRole.DATA`).
 - One login attempt: a request token works once, so the manager is built with `max_attempts=1`.
 - Once logged in, logout runs however the steps end, Ctrl+C included. A failed logout is shown by
   its error type; the session may then live until 6 AM.
-- **All or nothing:** if any of the four downloads (Step B: or parses) fails, nothing is saved.
-  `save` takes everything listed that day, so a partial set would record the rest as gone.
-- **Step B guards**, before saving: refuse if any of the four exchanges parses to zero rows, or if
+- **All or nothing:** if any of the four downloads fails, nothing is saved. If any dump cannot be
+  used, no snapshot is saved. `save` takes everything listed that day, so a partial set would record
+  the rest as gone.
+- **Guards**, before saving: refuse if any of the four exchanges parses to zero rows, or if
   the total count drops more than 20% against the latest snapshot. The 20% is a named constant.
 - Time comes from the injected `Clock` (`RealClock` in the command). The bus is dispatched on the
   loop thread.
 - Logins and logouts go to the audit log (data/sessions/audit.jsonl).
-- Step B: database path `--reference-db` (only after `--snapshot`), default
+- Database path `--reference-db`, default
   `StorageConfig.reference_db`, relative to the repository.
 - `tools` may import any module: tests/test_architecture.py already allows the imports this needs
   (checked 30 December 2026). The mode and system-time rules still apply to it.
@@ -84,21 +87,20 @@ Do not change: contract files.
 The terminal, the clock and the HTTPS connection are fakes. The real transport, session manager
 and Zerodha provider run.
 
-Step A (tests/test_login_tool.py):
-- The full run: the calls happen in the order above, four files are saved unchanged, exit 0.
+tests/test_login_tool.py:
+- The full run: the calls happen in the order above, one snapshot is saved, no raw file, exit 0.
+- `--keep-raw` saves four files unchanged; files already there are never overwritten.
 - A redirect URL and a bare token both work.
 - A URL with no token, two tokens or an empty one, and an over-long input, fail before any call.
-- A missing variable, a `TRADING_` variable, an extra argument, no terminal, today's files already
-  present or a `GetPassWarning` fails before the prompt (the last: before anything is read).
+- A missing variable, a `TRADING_` variable, an unknown argument, no terminal, no index link file
+  or a `GetPassWarning` fails before the prompt (the last: before anything is read).
 - A failed exchange shows the failure's type and saves nothing.
-- A failed profile check, download or write: nothing saved, logout still called, non-zero exit.
+- A failed profile check or download: nothing saved, logout still called, non-zero exit.
+- A refused or failed refresh leaves the earlier snapshot unchanged and keeps the raw files.
 - Ctrl+C during a download still logs out. A failed logout is reported.
 - The fake key, secret, request token, access token and redirect URL appear in no output, log
-  file, audit record, saved dump or file name. The key appears only in the login page line.
-
-Step B:
-- One snapshot is saved by a full run; a failed parse or save leaves the earlier one unchanged.
-- An exchange with zero rows, or a total more than 20% lower, is refused and nothing is saved.
+  file, audit record, database, saved dump or file name. The key appears only in the login page
+  line.
 
 Done when: pytest, ruff and mypy are clean. **Human review:** the whole tool (credentials, login).
 
@@ -112,8 +114,7 @@ it saves. They cannot show what the real broker puts in a dump.
 3. The API key may appear on screen, in the login page line only.
 4. The runbook recommends a local redirect address, marked as not verified.
 
-## Making --snapshot the default (not approved yet)
+## The snapshot as default (owner, 31 December 2026)
 
-The owner approves it after their first real `--snapshot` run. From then on the plain command
-saves a snapshot, and raw files are written only with `--keep-raw` (and after a refused or failed
-refresh).
+The owner's first real `--snapshot` run saved 67,190 instruments with none rejected, so the plain
+command now saves a snapshot and `--snapshot` is gone.

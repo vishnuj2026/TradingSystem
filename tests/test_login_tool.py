@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import gzip
 import io
 import json
 import logging
@@ -17,7 +18,7 @@ import sys
 import threading
 import warnings
 from collections.abc import Callable, Iterator, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -47,7 +48,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def dump(exchange: str) -> bytes:
-    return f"instrument_token,tradingsymbol,exchange\n1,MADEUP,{exchange}\n".encode()
+    """Made-up rows in Zerodha's format."""
+    return (ROOT / "tests" / "fixtures" / "instruments" / f"{exchange}.csv").read_bytes()
 
 
 class Reply:
@@ -182,10 +184,40 @@ class Run:
     def files(self) -> list[Path]:
         return [path for path in self.root.rglob("*") if path.is_file()]
 
+    @property
+    def database(self) -> Path:
+        return self.root / "data" / "reference" / "instruments.sqlite"
+
 
 @pytest.fixture
 def command(tmp_path: Path) -> Run:
+    links = tmp_path / "config" / "zerodha-index-links.yaml"
+    links.parent.mkdir()
+    links.write_bytes((ROOT / "config" / "zerodha-index-links.yaml").read_bytes())
     return Run(tmp_path)
+
+
+UNDERLYINGS = ("NIFTY", "BANKNIFTY", "SENSEX", "MADEUPCO")
+
+
+def snapshot(command: Run, path: str = "data/reference/instruments.sqlite") -> InstrumentSnapshot:
+    store = SqliteInstrumentStore(command.root / path, read_only=True)
+    return store.load(None, UNDERLYINGS)
+
+
+def listed(command: Run) -> int:
+    """Instruments in the latest snapshot. `snapshot` loads the named underlyings only."""
+    return SqliteInstrumentStore(command.database, read_only=True).listed_count()
+
+
+def again(command: Run, *, days: int = 1, hours: int = 0) -> None:
+    command.broker = Broker()
+    command.terminal = Terminal()
+    command.now += timedelta(days=days, hours=hours)
+
+
+RAW_SAVED = "raw dumps saved to data/samples/zerodha/"
+RAW_THERE = "today's raw dumps are already there, nothing was written"
 
 
 # --- The full run -----------------------------------------------------------------------
@@ -195,29 +227,43 @@ def test_the_full_run(command: Run) -> None:
     assert command() == 0
     assert command.broker.calls == ALL_CALLS
     assert command.broker.forms[0]["request_token"] == [REQUEST]
+    assert listed(command) == 13
+    assert command.saved == []  # no raw file unless asked for
+
+
+def test_the_printed_output(command: Run) -> None:
+    command()
+    saved = snapshot(command)
+    assert command.terminal.lines == [
+        f"login page: https://kite.zerodha.com/connect/login?v=3&api_key={KEY}",
+        "redirect URL or request token (hidden): ",
+        "state: VALID",
+        "expires: 2031-03-04 06:00 IST",
+        f"snapshot saved: {saved.snapshot_id}, 13 instruments",
+        "state: EXPIRED",
+    ]
+
+
+def test_keep_raw_also_saves_the_four_dumps(command: Run) -> None:
+    assert command("--keep-raw") == 0
     assert [p.name for p in command.saved] == sorted(
         f"instruments-{name}-2031-03-03.csv" for name in EXCHANGES
     )
     for name in EXCHANGES:
         path = command.root / "data" / "samples" / "zerodha" / f"instruments-{name}-2031-03-03.csv"
         assert path.read_bytes() == dump(name)
-
-
-def test_the_printed_output(command: Run) -> None:
-    command()
-    assert command.terminal.lines == [
-        f"login page: https://kite.zerodha.com/connect/login?v=3&api_key={KEY}",
-        "redirect URL or request token (hidden): ",
-        "state: VALID",
-        "expires: 2031-03-04 06:00 IST",
+    saved = snapshot(command)
+    assert command.terminal.lines[-3:] == [
+        f"snapshot saved: {saved.snapshot_id}, 13 instruments",
+        RAW_SAVED,
         "state: EXPIRED",
     ]
 
 
 def test_a_compressed_dump_is_saved_unchanged(command: Run) -> None:
-    body = b"\x1f\x8b\x08\x00 not really gzip"
+    body = gzip.compress(dump("NSE"))
     command.broker.replies["GET /instruments/NSE"] = (200, body)
-    assert command() == 0
+    assert command("--keep-raw") == 0
     path = command.root / "data" / "samples" / "zerodha" / "instruments-NSE-2031-03-03.csv.gz"
     assert path.read_bytes() == body
 
@@ -284,14 +330,17 @@ def test_refusals_before_the_prompt(
     assert command.broker.calls == []
 
 
-def test_todays_dumps_are_not_overwritten(command: Run) -> None:
-    assert command() == 0
+def test_todays_raw_files_are_never_overwritten(command: Run) -> None:
+    assert command("--keep-raw") == 0
     before = {path: path.read_bytes() for path in command.saved}
-    command.broker = Broker()
-    command.terminal = Terminal()
-    assert command() == 1
-    assert command.terminal.lines == ["error: DumpAlreadySaved"]
-    assert command.broker.calls == []
+    first = snapshot(command)
+    again(command, days=0, hours=1)
+    renamed = dump("NSE").replace(b"MADEUP INDEX", b"RENAMED INDEX")
+    command.broker.replies["GET /instruments/NSE"] = (200, renamed)
+    assert command("--keep-raw") == 0  # the snapshot is still taken
+    assert RAW_THERE in command.terminal.lines
+    assert RAW_SAVED not in command.terminal.lines
+    assert snapshot(command).snapshot_id != first.snapshot_id
     assert {path: path.read_bytes() for path in command.saved} == before
 
 
@@ -316,6 +365,7 @@ def test_a_failed_exchange_shows_its_type(command: Run) -> None:
         "error: LoginFailed (TransportError)",
     ]
     assert command.saved == []
+    assert not command.database.exists()
 
 
 def test_a_failed_profile_check_saves_nothing_and_logs_out(command: Run) -> None:
@@ -328,6 +378,7 @@ def test_a_failed_profile_check_saves_nothing_and_logs_out(command: Run) -> None
     ]
     assert "error: SessionError (TransportError)" in command.terminal.lines
     assert command.saved == []
+    assert not command.database.exists()
 
 
 @pytest.mark.parametrize("failing", EXCHANGES)
@@ -337,6 +388,7 @@ def test_one_failed_download_saves_nothing_and_logs_out(command: Run, failing: s
     assert command.broker.calls[-1] == "DELETE /session/token"
     assert "error: TransportError" in command.terminal.lines
     assert command.saved == []
+    assert not command.database.exists()
 
 
 def test_an_empty_download_is_not_saved(command: Run) -> None:
@@ -344,6 +396,7 @@ def test_an_empty_download_is_not_saved(command: Run) -> None:
     assert command() == 1
     assert "error: EmptyDownload" in command.terminal.lines
     assert command.saved == []
+    assert not command.database.exists()
 
 
 def test_a_response_over_the_limit_has_its_own_error(
@@ -366,8 +419,10 @@ def test_a_failed_write_leaves_no_partial_set(
         return real(path, mode, *args, **kwargs)  # type: ignore[call-overload]
 
     monkeypatch.setattr(Path, "open", full_disk)
-    assert command() == 1
+    assert command("--keep-raw") == 1  # the files were asked for
+    assert "the raw dumps could not be saved (OSError)" in command.terminal.lines
     assert command.saved == []
+    assert listed(command) == 13  # the snapshot is kept
     assert command.broker.calls[-1] == "DELETE /session/token"
 
 
@@ -393,6 +448,7 @@ def test_ctrl_c_during_a_download_still_logs_out(command: Run) -> None:
     assert command.broker.calls[-1] == "DELETE /session/token"
     assert "error: CancelledError" in command.terminal.lines
     assert command.saved == []
+    assert not command.database.exists()
 
 
 def test_ctrl_c_at_the_prompt_sends_nothing(
@@ -419,7 +475,7 @@ def test_a_failed_logout_is_reported(command: Run) -> None:
     command.broker.replies["DELETE /session/token"] = (500, b"{}")
     assert command() == 1
     assert "error: SessionError (TransportError)" in command.terminal.lines
-    assert len(command.saved) == 4  # the downloads were good and are kept
+    assert listed(command) == 13  # the downloads were good and are kept
 
 
 # --- Secrets ----------------------------------------------------------------------------
@@ -436,8 +492,9 @@ def test_no_secret_reaches_the_output_or_any_file(
     caplog.set_level(logging.DEBUG)
     if failing:
         command.broker.replies[failing] = OSError(f"{KEY} {SECRET} {REQUEST} {ACCESS} {REDIRECT}")
-    command()
-    written = {path: path.read_text(encoding="utf-8") for path in command.files()}
+    command("--keep-raw")
+    # The database is binary: latin-1 reads any byte and keeps ASCII values findable.
+    written = {path: path.read_text(encoding="latin-1") for path in command.files()}
     everywhere = [command.output, caplog.text, *written.values(), *(str(p) for p in written)]
     for text in everywhere:
         for value in (SECRET, REQUEST, ACCESS, REDIRECT):
@@ -448,7 +505,7 @@ def test_no_secret_reaches_the_output_or_any_file(
 
 
 def test_the_saved_dumps_never_contain_a_secret(command: Run) -> None:
-    assert command() == 0
+    assert command("--keep-raw") == 0
     assert len(command.saved) == 4
     for path in command.saved:
         body = path.read_bytes()
@@ -477,113 +534,60 @@ def test_main_runs_with_the_real_clock(
     assert captured.err == ""
 
 
-# --- Step B: one snapshot instead of the raw files --------------------------------------
-
-UNDERLYINGS = ("NIFTY", "BANKNIFTY", "SENSEX", "MADEUPCO")
-
-
-def serve_instruments(command: Run) -> None:
-    for name in EXCHANGES:
-        body = (ROOT / "tests" / "fixtures" / "instruments" / f"{name}.csv").read_bytes()
-        command.broker.replies[f"GET /instruments/{name}"] = (200, body)
-
-
-@pytest.fixture
-def refreshing(command: Run) -> Run:
-    links = command.root / "config" / "zerodha-index-links.yaml"
-    links.parent.mkdir()
-    links.write_bytes((ROOT / "config" / "zerodha-index-links.yaml").read_bytes())
-    serve_instruments(command)
-    return command
-
-
-def snapshot(command: Run, path: str = "data/reference/instruments.sqlite") -> InstrumentSnapshot:
-    store = SqliteInstrumentStore(command.root / path, read_only=True)
-    return store.load(None, UNDERLYINGS)
-
-
-def again(command: Run) -> None:
-    command.broker = Broker()
-    command.terminal = Terminal()
-    command.now = NOW.replace(day=NOW.day + 1)
-    serve_instruments(command)
-
-
-def test_a_snapshot_run_saves_one_snapshot_and_no_raw_file(refreshing: Run) -> None:
-    assert refreshing("--snapshot") == 0
-    assert refreshing.broker.calls == ALL_CALLS
-    assert refreshing.saved == []
-    assert len(snapshot(refreshing).records) > 0
-
-
-def test_a_snapshot_run_prints_a_success_line(refreshing: Run) -> None:
-    refreshing("--snapshot")
-    saved = snapshot(refreshing)
-    assert refreshing.terminal.lines == [
-        f"login page: https://kite.zerodha.com/connect/login?v=3&api_key={KEY}",
-        "redirect URL or request token (hidden): ",
-        "state: VALID",
-        "expires: 2031-03-04 06:00 IST",
-        f"snapshot saved: {saved.snapshot_id}, 13 instruments",
-        "state: EXPIRED",
-    ]
-
-
-def test_without_the_flag_no_database_is_made(refreshing: Run) -> None:
-    assert refreshing() == 0
-    assert len(refreshing.saved) == 4
-    assert not (refreshing.root / "data" / "reference").exists()
-
-
-def test_todays_raw_files_do_not_stop_a_snapshot(refreshing: Run) -> None:
-    assert refreshing() == 0
-    before = {path: path.read_bytes() for path in refreshing.saved}
-    refreshing.broker = Broker()
-    refreshing.terminal = Terminal()
-    serve_instruments(refreshing)
-    assert refreshing("--snapshot") == 0
-    assert {path: path.read_bytes() for path in refreshing.saved} == before
-
-
-def test_another_database_can_be_named(refreshing: Run) -> None:
-    assert refreshing("--snapshot", "--reference-db", "elsewhere/ref.sqlite") == 0
-    assert len(snapshot(refreshing, "elsewhere/ref.sqlite").records) > 0
-    assert not (refreshing.root / "data" / "reference").exists()
+# --- The snapshot -----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "argv",
     [
-        ("--reference-db", "ref.sqlite"),
-        ("--snapshot", "--reference-db"),
-        ("--snapshot", "--reference-db", REDIRECT),
-        ("--snapshot", "--reference-db", ""),
-        ("--snapshot", REQUEST),
-        ("--snapshot", "--snapshot"),
+        ("--reference-db", "elsewhere/ref.sqlite"),
+        ("--reference-db", "elsewhere/ref.sqlite", "--keep-raw"),
+        ("--keep-raw", "--reference-db", "elsewhere/ref.sqlite"),
+    ],
+)
+def test_another_database_can_be_named(command: Run, argv: tuple[str, ...]) -> None:
+    assert command(*argv) == 0
+    assert len(snapshot(command, "elsewhere/ref.sqlite").records) > 0
+    assert not command.database.exists()
+    assert len(command.saved) == (4 if "--keep-raw" in argv else 0)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("--snapshot",),  # the default now, and no longer a flag
+        ("--reference-db",),
+        ("--reference-db", REDIRECT),
+        ("--reference-db", ""),
+        ("--reference-db", "--keep-raw"),
+        ("--reference-db", "a.sqlite", "--reference-db", "b.sqlite"),
+        ("--keep-raw", "--keep-raw"),
+        ("--keep-raw", REQUEST),
+        ("--keep-raw=yes",),
     ],
 )
 def test_other_arguments_are_refused_before_the_prompt(
-    refreshing: Run, argv: tuple[str, ...]
+    command: Run, argv: tuple[str, ...]
 ) -> None:
-    assert refreshing(*argv) == 1
-    assert refreshing.terminal.lines == ["error: ExtraArgument"]
-    assert refreshing.broker.calls == []
+    assert command(*argv) == 1
+    assert command.terminal.lines == ["error: ExtraArgument"]
+    assert command.broker.calls == []
 
 
-def test_a_missing_link_file_is_refused_before_the_prompt(refreshing: Run) -> None:
-    (refreshing.root / "config" / "zerodha-index-links.yaml").unlink()
-    assert refreshing("--snapshot") == 1
-    assert refreshing.terminal.lines == ["error: LoadError"]
-    assert refreshing.broker.calls == []
+def test_a_missing_link_file_is_refused_before_the_prompt(command: Run) -> None:
+    (command.root / "config" / "zerodha-index-links.yaml").unlink()
+    assert command() == 1
+    assert command.terminal.lines == ["error: LoadError"]
+    assert command.broker.calls == []
 
 
-KEPT = "no snapshot: raw dumps saved to data/samples/zerodha/"
+KEPT = f"no snapshot: {RAW_SAVED}"
 
 
 def served(command: Run) -> dict[str, bytes]:
     bodies = {}
     for name in EXCHANGES:
-        reply = command.broker.replies[f"GET /instruments/{name}"]
+        reply = command.broker.replies.get(f"GET /instruments/{name}", (200, dump(name)))
         assert isinstance(reply, tuple)
         bodies[name] = reply[1]
     return bodies
@@ -605,75 +609,79 @@ def one_row(body: bytes) -> bytes:
     return b"".join(body.splitlines(keepends=True)[:2])
 
 
+def without_sensex(body: bytes) -> bytes:
+    return body.replace(b"202,2,SENSEX,SENSEX", b"202,2,OTHER,OTHER")
+
+
 @pytest.mark.parametrize(
     ("exchange", "change", "error"),
     [
         ("BFO", bad_columns, "LoadError"),
         ("BFO", no_usable_row, "EmptyExchange"),
         ("NFO", one_row, "CountDropped"),
+        ("BSE", without_sensex, "LoadError"),
     ],
 )
 def test_a_refused_refresh_keeps_the_raw_files_and_the_earlier_snapshot(
-    refreshing: Run, exchange: str, change: Callable[[bytes], bytes], error: str
+    command: Run, exchange: str, change: Callable[[bytes], bytes], error: str
 ) -> None:
-    assert refreshing("--snapshot") == 0
-    before = snapshot(refreshing)
-    again(refreshing)
-    call = f"GET /instruments/{exchange}"
-    refreshing.broker.replies[call] = (200, change(served(refreshing)[exchange]))
-    assert refreshing("--snapshot") == 1
-    assert refreshing.terminal.lines[-3:] == [KEPT, f"error: {error}", "state: EXPIRED"]
-    assert kept(refreshing) == served(refreshing)
-    assert refreshing.broker.calls[-1] == "DELETE /session/token"
-    assert snapshot(refreshing) == before
+    assert command() == 0
+    before = snapshot(command)
+    again(command)
+    body = change(dump(exchange))
+    assert body != dump(exchange)
+    command.broker.replies[f"GET /instruments/{exchange}"] = (200, body)
+    assert command() == 1
+    assert command.terminal.lines[-3:] == [KEPT, f"error: {error}", "state: EXPIRED"]
+    assert kept(command) == served(command)
+    assert command.broker.calls[-1] == "DELETE /session/token"
+    assert snapshot(command) == before
 
 
-def test_a_failed_download_in_snapshot_mode_saves_no_file(refreshing: Run) -> None:
-    refreshing.broker.replies["GET /instruments/BFO"] = (500, b"{}")
-    assert refreshing("--snapshot") == 1
-    assert "error: TransportError" in refreshing.terminal.lines
-    assert KEPT not in refreshing.terminal.lines
-    assert refreshing.saved == []
+def test_a_failed_download_saves_no_file_and_no_snapshot(command: Run) -> None:
+    command.broker.replies["GET /instruments/BFO"] = (500, b"{}")
+    assert command("--keep-raw") == 1
+    assert "error: TransportError" in command.terminal.lines
+    assert KEPT not in command.terminal.lines
+    assert command.saved == []
+    assert not command.database.exists()
 
 
-def test_a_failed_refresh_never_overwrites_the_raw_files(refreshing: Run) -> None:
-    assert refreshing() == 0
-    before = kept(refreshing)
-    refreshing.broker = Broker()
-    refreshing.terminal = Terminal()
-    serve_instruments(refreshing)
-    refreshing.broker.replies["GET /instruments/BFO"] = (200, b"not,the,columns\n")
-    assert refreshing("--snapshot") == 1
-    line = "no snapshot: today's raw dumps are already there, nothing was written"
-    assert line in refreshing.terminal.lines
-    assert "error: LoadError" in refreshing.terminal.lines
-    assert kept(refreshing) == before
+def test_a_failed_refresh_never_overwrites_the_raw_files(command: Run) -> None:
+    assert command("--keep-raw") == 0
+    before = kept(command)
+    again(command, days=0, hours=1)
+    command.broker.replies["GET /instruments/BFO"] = (200, b"not,the,columns\n")
+    assert command() == 1
+    assert f"no snapshot: {RAW_THERE}" in command.terminal.lines
+    assert "error: LoadError" in command.terminal.lines
+    assert kept(command) == before
 
 
-def test_raw_files_that_cannot_be_saved_do_not_hide_the_error(refreshing: Run) -> None:
-    (refreshing.root / "data").mkdir()
-    (refreshing.root / "data" / "samples").write_text("not a folder", encoding="utf-8")
-    refreshing.broker.replies["GET /instruments/BFO"] = (200, b"not,the,columns\n")
-    assert refreshing("--snapshot") == 1
-    lines = refreshing.terminal.lines
+def test_raw_files_that_cannot_be_saved_do_not_hide_the_error(command: Run) -> None:
+    (command.root / "data").mkdir()
+    (command.root / "data" / "samples").write_text("not a folder", encoding="utf-8")
+    command.broker.replies["GET /instruments/BFO"] = (200, b"not,the,columns\n")
+    assert command() == 1
+    lines = command.terminal.lines
     assert lines[-3].startswith("no snapshot: the raw dumps could not be saved (")
     assert lines[-2:] == ["error: LoadError", "state: EXPIRED"]
 
 
-def test_a_database_that_cannot_be_written_is_reported(refreshing: Run) -> None:
-    (refreshing.root / "data" / "reference" / "instruments.sqlite").mkdir(parents=True)
-    assert refreshing("--snapshot") == 1
-    assert "error: StorageError" in refreshing.terminal.lines
-    assert kept(refreshing) == served(refreshing)
-    assert refreshing.broker.calls[-1] == "DELETE /session/token"
+def test_a_database_that_cannot_be_written_is_reported(command: Run) -> None:
+    command.database.mkdir(parents=True)
+    assert command() == 1
+    assert "error: StorageError" in command.terminal.lines
+    assert kept(command) == served(command)
+    assert command.broker.calls[-1] == "DELETE /session/token"
 
 
 @pytest.mark.parametrize("refused", [False, True])
-def test_no_file_of_a_snapshot_run_holds_a_secret(refreshing: Run, refused: bool) -> None:
+def test_no_file_of_a_snapshot_run_holds_a_secret(command: Run, refused: bool) -> None:
     if refused:
-        refreshing.broker.replies["GET /instruments/BFO"] = (200, b"not,the,columns\n")
-    assert refreshing("--snapshot") == int(refused)
-    for path in refreshing.files():
+        command.broker.replies["GET /instruments/BFO"] = (200, b"not,the,columns\n")
+    assert command() == int(refused)
+    for path in command.files():
         body = path.read_bytes()
         for value in (SECRET, REQUEST, ACCESS, REDIRECT, KEY):
             assert value.encode() not in body

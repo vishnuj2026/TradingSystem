@@ -52,6 +52,10 @@ Done when: pytest, ruff and mypy are clean.
 
 ## As built
 
+- **No code may split a canonical id on whitespace.** Some ids contain spaces, for example
+  `NSE:NIFTY50 PR 2X LEV`; in the dump of 31 December 2026 these were mostly indices, and a few
+  equities. Some cash ids also contain a further colon, so the parts of an id must not be counted by
+  splitting on `:` either. Take fields from the `InstrumentRecord`.
 - `expiries` returns option expiries only (spec 5.3, chain queries), so every date it gives has
   strikes. There is no query for futures expiries; the card that needs one adds it.
 - `contract` takes no date. **The resolver must check that the contract it gets is listed on the

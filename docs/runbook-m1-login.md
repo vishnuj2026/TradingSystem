@@ -1,8 +1,8 @@
 # Runbook: M1 real login (run by the owner)
 
-Status: DRAFT, 31 December 2026. Step A of the login command (P1-10) has run once against the real
-broker. Step B (`--snapshot`) has run only against fakes and awaits your review. Decisions 37, 46,
-54 and 55.
+Status: DRAFT, 31 December 2026. The login command (P1-10) has run against the real broker, both
+saving raw files and saving a snapshot (your run: 67,190 instruments, none rejected). The snapshot
+is now the default. Decisions 37, 46, 54, 55 and 56.
 
 **Calendar deadline:** calendar files covering 2028 must be added before **2 November 2027**. After
 that, paper and live refuse to start (P1-8, not built yet).
@@ -10,9 +10,10 @@ that, paper and live refuse to start (P1-8, not built yet).
 Agents never use live credentials. You run this yourself, and you never paste a key, secret, token,
 password or one-time code into a chat, an issue, a file in this repository or a screenshot.
 
-## 1. Sample instrument dumps (needed by P1-2)
+## 1. Sample instrument dumps
 
-The command of section 3 saves them to `data/samples/zerodha/`, one file per exchange, as received.
+The command of section 3, run with `--keep-raw`, saves them to `data/samples/zerodha/`, one file
+per exchange, as received.
 `/data/` is ignored by git. They stay private and are never committed; test fixtures are made-up
 rows in the same format (decision 51).
 
@@ -73,35 +74,35 @@ In the window of section 2, from the repository folder:
 4. Paste it at the hidden prompt. Nothing appears while you paste; press Enter. Do not give it to
    anything else and do not type it as part of a command. It lasts only a few minutes and works
    once. Your browser history keeps the address.
-5. The command logs in, checks the session, downloads the four instrument dumps, saves them and
-   logs out.
+5. The command logs in, checks the session, downloads the four instrument dumps, saves one
+   snapshot and logs out.
 6. **Close the window.**
 
-**Snapshot instead of raw files (step B, not yet the default):**
+The snapshot goes to `data/reference/instruments.sqlite` (`--reference-db PATH` for another file).
+On success the command prints `snapshot saved:` with the snapshot id and the number of
+instruments, and writes no raw file.
 
-```
-.venv\Scripts\python.exe -m trading.tools.login --snapshot
-```
+**Raw files** are written to `data/samples/zerodha/` only:
 
-It parses the four dumps and saves one snapshot to `data/reference/instruments.sqlite`
-(`--reference-db PATH` for another file). On success it also prints `snapshot saved:` with the
-snapshot id and the number of instruments, and writes no raw file. If the snapshot is refused or
-fails, it keeps the four raw files in `data/samples/zerodha/` for looking at (never overwriting
-them) and prints a `no snapshot:` line that says what happened. Those files are private: do not
-commit or paste them.
+- with `--keep-raw`, after the snapshot is saved; or
+- when the snapshot is refused or fails, so that the problem can be looked at. The line then starts
+  with `no snapshot:`.
 
-It prints only the login page line, the prompt, the state, the expiry time and, on failure, the
-error type:
+A file that is already there is never overwritten, and the command says so (`today's raw dumps are
+already there, nothing was written`). Those files are private: do not commit or paste them. The
+former `--snapshot` flag no longer exists and is refused.
+
+It prints only the login page line, the prompt, the state, the expiry time, the snapshot and raw
+file lines and, on failure, the error type:
 
 | Error | Meaning |
 |---|---|
 | `MissingVariable`, `TradingVariableSet`, `NotATerminal`, `ExtraArgument` | fix the window or the command; nothing was sent |
-| `DumpAlreadySaved` | today's files are there already; nothing was sent |
 | `BadRedirectInput` | the pasted text holds no single request token; nothing was sent |
 | `LoginFailed (...)` | log in again with a new redirect |
 | `ResponseTooLarge` | a safety limit, not necessarily a fault: it is raised only after looking at the real size. Report it |
-| `TransportError`, `RateLimited` | the call failed; nothing was saved |
-| `LoadError` | a dump or the index link file cannot be used, over 0.1% of the rows or any row of NIFTY, BANKNIFTY or SENSEX was rejected; no snapshot |
+| `TransportError`, `RateLimited` | the call failed; a failed download saves nothing |
+| `LoadError` | a dump or the index link file cannot be used, over 0.1% of the rows or any row of NIFTY, BANKNIFTY or SENSEX was rejected, or NIFTY 50, NIFTY BANK or SENSEX is not in the dump; no snapshot |
 | `EmptyExchange` | one of the four exchanges gave no instrument; no snapshot |
 | `CountDropped` | over 20% fewer instruments than in the last snapshot; no snapshot |
 | `StorageError` | the reference database cannot be read or written; no snapshot |
@@ -112,6 +113,5 @@ lasts until 6 AM the next day.
 
 ## 4. What to report back
 
-The result (worked or failed), the session state shown, the expiry time, and the error type if it
-failed. After the first run, also the size of each of the four files. Never the token, and never a
-full request or response.
+The result (worked or failed), the session state shown, the expiry time, the `snapshot saved:`
+line, and the error type if it failed. Never the token, and never a full request or response.

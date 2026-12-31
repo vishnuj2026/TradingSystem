@@ -176,6 +176,36 @@ def test_a_linked_index_that_is_missing_is_named() -> None:
 
 
 @pytest.mark.parametrize(
+    ("file", "row", "name"),
+    [
+        ("NSE", b"102,2,NIFTY 50,NIFTY 50", "NSE NIFTY 50"),
+        ("NSE", b"103,3,NIFTY BANK,NIFTY BANK", "NSE NIFTY BANK"),
+        ("BSE", b"202,2,SENSEX,SENSEX", "BSE SENSEX"),
+    ],
+)
+def test_a_missing_index_of_a_traded_underlying_fails_the_load(
+    file: str, row: bytes, name: str
+) -> None:
+    files = dumps()
+    assert row in files[file]
+    files[file] = files[file].replace(row, row.split(b",")[0] + b",2,OTHER,OTHER")
+    result = parse(files)
+    assert (result.missing_links, result.critical_missing) == ((name,), (name,))
+    with pytest.raises(LoadError, match="index of a traded underlying is missing"):
+        require_usable(result, max_reject_fraction=Decimal(1))
+
+
+def test_a_missing_india_vix_is_only_a_warning() -> None:
+    files = dumps()
+    row = b"105,5,INDIA VIX,INDIA VIX"
+    assert row in files["NSE"]
+    files["NSE"] = files["NSE"].replace(row, b"105,5,OTHER,OTHER")
+    result = parse(files)
+    assert (result.missing_links, result.critical_missing) == (("NSE INDIA VIX",), ())
+    require_usable(result)
+
+
+@pytest.mark.parametrize(
     "body",
     [
         b"",
