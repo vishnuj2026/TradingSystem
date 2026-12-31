@@ -1,0 +1,3 @@
+instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,instrument_type,segment,exchange
+401,1,NOTPARSED5,SENSEX,0,2031-03-27,0,0.05,20,FUT,BFO-FUT,BFO
+402,2,NOTPARSED6,SENSEX,0,2031-03-04,85000,0.05,20,PE,BFO-OPT,BFO

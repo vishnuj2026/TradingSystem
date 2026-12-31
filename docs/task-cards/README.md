@@ -16,7 +16,7 @@ As of 30 December 2026 (decisions 33 to 52).
 | done | P1-9 lot size policy | done | none | none | none |
 | done | P1-5 session manager | done | P1-6 | none | real login (needs P1-10) |
 | next | P1-10 login command | step A done, in review; step B waits | P1-5 (B: P1-2) | B: P1-2 | review of step A; first real run |
-| later | P1-2 dump loader | draft | P1-1, P1-3, P1-6 | BFO; HTTP client | approval, redacted sample dump |
+| done | P1-2 dump loader | done, in review | P1-1, P1-3, P1-6 | none | review; reject threshold |
 | later | P1-4 daily refresh | draft | P1-2, P1-3, P1-5 | hosting and operating system | approval |
 | waiting | P1-7 cross-broker matching | draft | P1-2, P1-3 | second broker (deferred) | choose it, supply its dump |
 

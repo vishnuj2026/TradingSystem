@@ -1,52 +1,52 @@
 # P1-2: Instrument dump loader for Zerodha
 
-Status: DRAFT, 30 December 2026. Not approved. Do not implement. Order: 4 of 6 (decision 39).
-Needs: P1-1, P1-3, P1-6.
+Status: APPROVED with the facts below (owner, 31 December 2026; decision 55), and implemented.
+Needs: P1-1, P1-3, P1-6 (all done).
 
 Goal: the first broker's instrument dump becomes canonical instruments and broker mappings.
 
-## Blocked by
-
-| Item | State |
-|---|---|
-| P1-1, P1-3, P1-6 | Needed first. |
-| Redacted sample dump | **From the owner** (decision 37, runbook section 1). |
-| Fixtures | Made-up rows in the format of the owner's sample. The sample stays in data/, never committed (decision 51). |
-| Whether Zerodha serves BFO (SENSEX) | Unverified (P1-6). |
-| A new runtime dependency, such as an HTTP client | Needs approval (decision 8). |
-
 Read first: CLAUDE.md, docs/design-spec.md sections 4.3 and 5.3, the P1-6 adapter notes.
 
-Files to create or change (proposed):
-- src/trading/instruments/loaders/zerodha.py
-- tests/test_loader_zerodha.py, tests/fixtures/instruments/
+Files:
+- src/trading/instruments/loaders/__init__.py, src/trading/instruments/loaders/zerodha.py
+- config/zerodha-index-links.yaml
+- tests/test_loader_zerodha.py, tests/fixtures/instruments/ (made-up rows, decision 51)
 
 Do not change: contract files.
 
-Requirements:
-- Covers NFO and, if the broker serves it, BFO, plus the NIFTY 50 and SENSEX indexes and the
-  equities.
-- Current contracts in the dump only (decision 41).
-- Output is structured fields. Canonical IDs come from the P1-3 builder, never from parsing them
-  out of a broker symbol.
-- Strikes, tick sizes and prices are `Decimal`, parsed from text, never through `float`.
-- A row that cannot be understood is rejected and counted, never guessed. Too many rejects fail
-  the load (threshold to be agreed).
-- Parsing is separate from downloading, so that tests need no network.
-- The download goes through `MarketDataTransport.instruments()` (P1-5), which adds the session
-  and returns the bytes as sent. The loader never sees a token.
-- The loader decompresses if needed and **caps the decompressed size**; over the cap, the load
-  fails (owner, 30 December 2026). The transport caps only what it receives.
-- Nothing is logged per row.
-- **To decide before implementing** (owner, 30 December 2026): whether the store keeps the whole
-  dump or only the configured underlyings and indices. The choice is then fixed from day to day:
-  `save` marks everything not listed that day as gone, so changing the filter would mark the rest
-  as gone.
+## The dump, as the owner's first real download showed it (31 December 2026)
 
-Acceptance tests (must pass, on the made-up fixture):
-- Known equity, index, future, CE and PE rows map to the expected canonical IDs.
-- SENSEX rows map to BFO, if served.
-- Malformed rows are rejected and counted.
-- An empty or truncated dump fails the load.
+- Plain UTF-8 CSV, one file per exchange (NSE, BSE, NFO, BFO), with the columns
+  `instrument_token, exchange_token, tradingsymbol, name, last_price, expiry, strike, tick_size,
+  lot_size, instrument_type, segment, exchange`.
+- No ISIN (`isin` is None). `last_price` is ignored.
+- Segments: `NSE`, `BSE`, `INDICES`, `NFO-FUT`, `NFO-OPT`, `BFO-FUT`, `BFO-OPT`.
+- Indices have instrument_type `EQ`, segment `INDICES`, tick_size 0 and lot_size 0. So they are
+  classified by segment, and tick_size 0 (and lot_size 0) is allowed only for them.
+- Derivatives carry the underlying in `name` (NIFTY, BANKNIFTY, SENSEX). The index row is
+  `NIFTY 50`, so config/zerodha-index-links.yaml links index to underlying: data, not string rules.
+  An index that is not listed there keeps its tradingsymbol as canonical and underlying name.
+- `instrument_token` is unique across the four files and is the key. `exchange_token` is **not**
+  unique and is never used.
+- `strike` can have decimals. Futures have strike 0 (stored as None).
+
+## Requirements
+
+- The whole dump is kept, with no filter. `save` marks everything not listed that day as gone, so a
+  filter must not be introduced later without handling that.
+- `tradingsymbol` is never parsed: a derivative is built from name, expiry, strike and
+  instrument_type, with the P1-3 builders.
+- Strikes and tick sizes are `Decimal`, parsed from text, never through `float`.
+- A row that cannot be understood is rejected and counted by reason, never guessed. Rows that share
+  a token or give the same canonical ID are all rejected.
+- More than 0.1% rejected rows fail the load (`MAX_REJECT_FRACTION`; **proposed, for the owner**).
+- An empty file, a missing or extra column, a missing final newline (cut short) or an unreadable
+  file fails the load. Gzip is accepted; the size after decompression is capped at 64 MiB.
+- Parsing is separate from downloading. Nothing is logged per row.
+
+## Acceptance tests (made-up rows)
+
+- Equity, index, future, CE and PE rows map to the expected canonical IDs, SENSEX ones to BFO.
+- Malformed rows are rejected and counted. An empty or truncated dump fails the load.
 
 Done when: pytest, ruff and mypy are clean.

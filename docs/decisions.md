@@ -296,6 +296,10 @@ override the older text.
     parses to zero rows or the total count drops more than 20% against the latest snapshot. The API
     key may be shown in the login page line only. The owner runs the command in a separate
     PowerShell window, never in one where Claude Code runs.
+55. P1-2 approved with the facts of the first real dump (owner, 31 December 2026), recorded on the
+    card: `instrument_token` is the key, `exchange_token` is not unique and is never used,
+    `tradingsymbol` is never parsed, indices are classified by segment, a config file links an index
+    to the underlying name of its derivatives, and the whole dump is kept.
 
 ## Open decisions
 

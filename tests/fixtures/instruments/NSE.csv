@@ -1,0 +1,5 @@
+instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,instrument_type,segment,exchange
+101,1,MADEUPCO,"MADE UP COMPANY, LTD",0,,0,0.05,1,EQ,NSE,NSE
+102,2,NIFTY 50,NIFTY 50,0,,0,0,0,EQ,INDICES,NSE
+103,3,NIFTY BANK,NIFTY BANK,0,,0,0,0,EQ,INDICES,NSE
+104,4,MADEUP INDEX,MADEUP INDEX,0,,0,0,0,EQ,INDICES,NSE

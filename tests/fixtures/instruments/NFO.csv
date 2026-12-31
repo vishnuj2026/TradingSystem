@@ -1,0 +1,5 @@
+instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,instrument_type,segment,exchange
+301,1,NOTPARSED1,NIFTY,0,2031-03-27,0,0.1,65,FUT,NFO-FUT,NFO
+302,2,NOTPARSED2,NIFTY,0,2031-03-06,26000,0.05,65,CE,NFO-OPT,NFO
+303,3,NOTPARSED3,NIFTY,0,2031-03-06,26000,0.05,65,PE,NFO-OPT,NFO
+304,4,NOTPARSED4,MADEUPCO,0,2031-03-27,102.5,0.05,250,CE,NFO-OPT,NFO

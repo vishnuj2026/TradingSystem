@@ -1,0 +1,9 @@
+# Which index row of the Zerodha dump is which, and the name its derivatives use (card P1-2).
+# This is data: nothing is worked out from the strings. An index that is not listed here keeps its
+# tradingsymbol as both its canonical name and its underlying name.
+#
+# symbol: the canonical name (NSE:NIFTY50). underlying: the `name` column of its derivatives.
+indices:
+  - {exchange: NSE, tradingsymbol: NIFTY 50, symbol: NIFTY50, underlying: NIFTY}
+  - {exchange: NSE, tradingsymbol: NIFTY BANK, symbol: NIFTYBANK, underlying: BANKNIFTY}
+  - {exchange: BSE, tradingsymbol: SENSEX, symbol: SENSEX, underlying: SENSEX}
