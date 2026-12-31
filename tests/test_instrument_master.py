@@ -323,3 +323,18 @@ def test_errors_are_safe_to_log() -> None:
         master(CE).lot_size(InstrumentId("NSE:SECRETVALUE"), D1)
     assert isinstance(caught.value, SafeMessageError)
     assert "SECRETVALUE" not in str(caught.value)
+
+
+@pytest.mark.parametrize("query", ["lot_size", "tick_size"])
+def test_an_index_has_no_lot_or_tick(query: str) -> None:
+    index = record(
+        cash_id("NSE", "NIFTY50"),
+        "12",
+        kind=InstrumentKind.IDX,
+        exchange="NSE",
+        lot_size=0,
+        tick_size="0",
+    )
+    with pytest.raises(InstrumentError, match="index"):
+        getattr(master(index), query)(index.instrument_id, D1)
+    assert (index.lot_size, index.tick_size) == (0, Decimal(0))  # the record keeps them

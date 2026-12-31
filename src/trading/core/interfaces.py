@@ -143,8 +143,9 @@ class InstrumentError(SafeMessageError):
 class InstrumentMaster(ABC):
     """Canonical instruments, broker mappings and chain queries. As-of-date aware.
 
-    Methods that return a value raise InstrumentError when they cannot answer. from_broker and
-    contract return None when nothing matches, and raise if more than one instrument does.
+    Methods that return a value raise InstrumentError when they cannot answer. An index has no
+    lot or tick size, so lot_size and tick_size raise for one. from_broker and contract return
+    None when nothing matches, and raise if more than one instrument does.
     """
 
     @abstractmethod

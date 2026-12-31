@@ -53,6 +53,8 @@ treat the `DATA_` key as one that can place orders. Log in by hand; do not scrip
 
 ## 3. Daily login
 
+**Run it after 08:30 IST, when Zerodha publishes the day's dump, and once per day.**
+
 **Redirect address (set once, in your Kite Connect app).** A local address such as
 `http://127.0.0.1/` is recommended, so that no other site receives the request token. Not verified:
 whether Zerodha accepts a local address. With nothing listening there the browser shows an error
@@ -82,7 +84,11 @@ In the window of section 2, from the repository folder:
 ```
 
 It parses the four dumps and saves one snapshot to `data/reference/instruments.sqlite`
-(`--reference-db PATH` for another file), and writes no raw file. It prints the same lines.
+(`--reference-db PATH` for another file). On success it also prints `snapshot saved:` with the
+snapshot id and the number of instruments, and writes no raw file. If the snapshot is refused or
+fails, it keeps the four raw files in `data/samples/zerodha/` for looking at (never overwriting
+them) and prints a `no snapshot:` line that says what happened. Those files are private: do not
+commit or paste them.
 
 It prints only the login page line, the prompt, the state, the expiry time and, on failure, the
 error type:
@@ -95,7 +101,7 @@ error type:
 | `LoginFailed (...)` | log in again with a new redirect |
 | `ResponseTooLarge` | a safety limit, not necessarily a fault: it is raised only after looking at the real size. Report it |
 | `TransportError`, `RateLimited` | the call failed; nothing was saved |
-| `LoadError` | a dump or the index link file cannot be used, or over 0.1% of the rows were rejected; no snapshot |
+| `LoadError` | a dump or the index link file cannot be used, over 0.1% of the rows or any row of NIFTY, BANKNIFTY or SENSEX was rejected; no snapshot |
 | `EmptyExchange` | one of the four exchanges gave no instrument; no snapshot |
 | `CountDropped` | over 20% fewer instruments than in the last snapshot; no snapshot |
 | `StorageError` | the reference database cannot be read or written; no snapshot |

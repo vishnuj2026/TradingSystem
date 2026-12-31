@@ -39,7 +39,9 @@ Do not change: contract files.
 5. Log in (`BrokerSessions.login`), then run the profile check (`ensure_valid`).
 6. Download the instrument dump of NSE, BSE, NFO and BFO (`MarketDataTransport.instruments`).
 7. **Step B** (`--snapshot`). Parse all four (P1-2) and save one snapshot to the reference
-   database. No raw file is written, and today's raw files do not stop the run.
+   database. Today's raw files do not stop the run. On success it prints the snapshot id and the
+   number of instruments, and writes no raw file. If the refresh is refused or fails, it writes
+   the raw files as step A does (same names, never overwriting) and says so.
 8. Log out.
 
 ## Requirements
@@ -52,7 +54,8 @@ Do not change: contract files.
   query. Otherwise it is taken as the token and may hold no space, `?`, `&`, `=` or `/`. Over
   4096 characters is refused. No token format is guessed.
 - Printed: the login page address, the prompt, and lines of state, expiry time (IST) and error
-  type (the class name only). Nothing else; no traceback. Exit code 0 only if every step worked.
+  type (the class name only); with `--snapshot`, also the success line or what became of the raw
+  files. Nothing else; no traceback. Exit code 0 only if every step worked.
 - Log records go to a file under data/logs/ through `configure_logging`, not to the console.
 - The token is held in memory only and is not written to disk. Persisting a token for a
   long-running recorder is a later decision.
@@ -108,3 +111,9 @@ it saves. They cannot show what the real broker puts in a dump.
 2. This command is the daily refresh run by hand; Step B adds the guards above.
 3. The API key may appear on screen, in the login page line only.
 4. The runbook recommends a local redirect address, marked as not verified.
+
+## Making --snapshot the default (not approved yet)
+
+The owner approves it after their first real `--snapshot` run. From then on the plain command
+saves a snapshot, and raw files are written only with `--keep-raw` (and after a refused or failed
+refresh).

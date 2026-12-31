@@ -57,6 +57,7 @@ def test_known_rows_map_to_canonical_ids() -> None:
             "NSE:NIFTY50",
             "NSE:NIFTYBANK",
             "NSE:MADEUP INDEX",
+            "NSE:INDIAVIX",
             "BSE:MADEUPCO",
             "BSE:SENSEX",
             "NFO:NIFTY:FUT:2031-03-27",
@@ -67,7 +68,7 @@ def test_known_rows_map_to_canonical_ids() -> None:
             "BFO:SENSEX:OPT:2031-03-04:85000:PE",
         ]
     )
-    assert result.rows == 12
+    assert result.rows == 13
     assert result.rejected == {}
     assert result.missing_links == ()
 
@@ -86,6 +87,7 @@ def test_the_fields_of_each_kind() -> None:
     assert records["NSE:NIFTYBANK"].underlying == "BANKNIFTY"
     assert records["BSE:SENSEX"].underlying == "SENSEX"
     assert records["NSE:MADEUP INDEX"].underlying == "MADEUP INDEX"
+    assert records["NSE:INDIAVIX"].underlying == "INDIAVIX"
 
     future = records["NFO:NIFTY:FUT:2031-03-27"]
     assert (future.kind, future.strike, future.opt_type) == (InstrumentKind.FUT, None, None)
@@ -113,9 +115,9 @@ def test_a_repeated_exchange_token_is_fine() -> None:
 
 def test_counts_by_exchange_segment_and_kind() -> None:
     counts = parse().counts
-    assert counts[("NSE", "INDICES", InstrumentKind.IDX)] == 3
+    assert counts[("NSE", "INDICES", InstrumentKind.IDX)] == 4
     assert counts[("NFO", "NFO-OPT", InstrumentKind.OPT)] == 3
-    assert sum(counts.values()) == 12
+    assert sum(counts.values()) == 13
 
 
 def test_a_compressed_dump_is_read() -> None:
@@ -150,8 +152,8 @@ def test_a_compressed_dump_is_read() -> None:
 def test_a_bad_row_is_rejected_and_counted(file: str, row: str, reason: str) -> None:
     result = parse(dumps(**{file: row}))
     assert result.rejected == {reason: 1}
-    assert result.rows == 13
-    assert len(result.records) == 12
+    assert result.rows == 14
+    assert len(result.records) == 13
 
 
 def test_rows_that_share_a_token_are_all_rejected() -> None:
@@ -211,7 +213,7 @@ def test_the_size_after_decompression_is_capped(
 def test_too_many_rejects_fail_the_load() -> None:
     result = parse(dumps(NSE=EQUITY.replace("EQ,NSE,NSE", "EQ,MCX,NSE")))
     with pytest.raises(LoadError):
-        require_usable(result)  # 1 of 13 is over the limit
+        require_usable(result)  # 1 of 14 is over the limit
     require_usable(result, max_reject_fraction=Decimal("0.1"))
     require_usable(parse())
 
@@ -231,3 +233,73 @@ def test_a_bad_link_file_is_refused(text: str, tmp_path: Path) -> None:
     path.write_text(text, encoding="utf-8")
     with pytest.raises(LoadError):
         load_index_links(path)
+
+
+# --- Rows of the traded underlyings -----------------------------------------------------
+
+
+def test_the_traded_underlyings_are_named() -> None:
+    assert zerodha.CRITICAL_UNDERLYINGS == ("NIFTY", "BANKNIFTY", "SENSEX")
+
+
+def refused_however_few(result: ParseResult) -> None:
+    with pytest.raises(LoadError, match="traded underlying"):
+        require_usable(result, max_reject_fraction=Decimal(1))
+
+
+@pytest.mark.parametrize(
+    ("file", "row"),
+    [
+        ("NFO", OPTION.replace("0.05", "x")),
+        ("NFO", OPTION.replace("NIFTY", "BANKNIFTY").replace("0.05", "x")),
+        ("BFO", "903,9,X,SENSEX,0,bad,85000,0.05,20,CE,BFO-OPT,BFO"),
+        ("NFO", "902,9,X,NIFTY,0,2031-03-06"),  # too few fields
+        ("NFO", OPTION.replace("CE,NFO-OPT", "CE,OTHER")),
+        ("NSE", EQUITY.replace("OTHERCO", "NIFTY").replace("0.05", "x")),
+    ],
+)
+def test_a_rejected_row_of_a_traded_underlying_fails_the_load(file: str, row: str) -> None:
+    result = parse(dumps(**{file: row}))
+    assert result.critical_rejected == 1
+    refused_however_few(result)
+
+
+@pytest.mark.parametrize(
+    ("file", "start"),
+    [("NSE", b"102,2,NIFTY 50"), ("NSE", b"103,3,NIFTY BANK"), ("BSE", b"202,2,SENSEX")],
+)
+def test_a_rejected_index_row_of_a_traded_underlying_fails_the_load(
+    file: str, start: bytes
+) -> None:
+    files = dumps()
+    assert start in files[file]
+    files[file] = files[file].replace(start, b"abc" + start[3:])
+    result = parse(files)
+    assert result.critical_rejected == 1
+    refused_however_few(result)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        OPTION.replace("902,", "302,").replace("26100", "26200"),  # a NIFTY token again
+        OPTION.replace("26100", "26000"),  # a NIFTY contract again
+    ],
+)
+def test_colliding_rows_of_a_traded_underlying_fail_the_load(row: str) -> None:
+    result = parse(dumps(NFO=row))
+    assert result.critical_rejected == 2
+    refused_however_few(result)
+
+
+@pytest.mark.parametrize("name", ["OTHER", "NIFTYNXT50", "SENSEX50"])
+def test_a_rejected_row_of_another_underlying_only_counts(name: str) -> None:
+    result = parse(dumps(NFO=OPTION.replace("NIFTY", name).replace("0.05", "x")))
+    assert (result.rejected, result.critical_rejected) == ({"bad tick size": 1}, 0)
+    require_usable(result, max_reject_fraction=Decimal("0.1"))
+
+
+def test_a_derivative_without_an_index_link_is_not_an_error() -> None:
+    result = parse(dumps(NFO=OPTION.replace("NIFTY", "FINNIFTY")))
+    assert result.rejected == {}
+    assert "NFO:FINNIFTY:OPT:2031-03-06:26100:CE" in by_id(result)

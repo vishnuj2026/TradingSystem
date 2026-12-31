@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from trading.core.interfaces import InstrumentError, InstrumentMaster
 from trading.core.models import BrokerInstrument, InstrumentRecord, InstrumentSnapshot
-from trading.core.types import BrokerName, InstrumentId, OptionType
+from trading.core.types import BrokerName, InstrumentId, InstrumentKind, OptionType
 from trading.instruments.chain import ChainIndex, listed_on
 
 # (broker, token or symbol) to the record versions that carry it.
@@ -53,10 +53,10 @@ class SnapshotInstrumentMaster(InstrumentMaster):
         return None
 
     def lot_size(self, instrument_id: InstrumentId, on: date) -> int:
-        return self._version(instrument_id, on).lot_size
+        return self._tradable(instrument_id, on).lot_size
 
     def tick_size(self, instrument_id: InstrumentId, on: date) -> Decimal:
-        return self._version(instrument_id, on).tick_size
+        return self._tradable(instrument_id, on).tick_size
 
     def expiries(self, underlying: str, on: date) -> Sequence[date]:
         return self._chain.expiries(underlying, on)
@@ -68,6 +68,12 @@ class SnapshotInstrumentMaster(InstrumentMaster):
         self, underlying: str, expiry: date, strike: Decimal, opt_type: OptionType
     ) -> InstrumentId | None:
         return self._chain.contract(underlying, expiry, strike, opt_type)
+
+    def _tradable(self, instrument_id: InstrumentId, on: date) -> InstrumentRecord:
+        record = self._version(instrument_id, on)
+        if record.kind is InstrumentKind.IDX:
+            raise InstrumentError("an index has no lot or tick size")
+        return record
 
     def _version(self, instrument_id: InstrumentId, on: date) -> InstrumentRecord:
         for record in self._versions.get(instrument_id, ()):

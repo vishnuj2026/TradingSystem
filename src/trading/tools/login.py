@@ -6,11 +6,13 @@
 Logs in to Zerodha, checks the session, downloads the four instrument dumps and logs out. Without
 a flag the dumps are saved as received under data/samples/zerodha/ (step A, the default until the
 owner approves the change). With --snapshot they are parsed and saved as one snapshot in the
-reference database instead, and no raw file is written (step B).
+reference database instead (step B); the raw files are then written only if that is refused or
+fails, so that the problem can be looked at.
 
 The access token is held in memory only. The redirect URL and the request token are typed at a
 hidden prompt: no argument or environment variable takes them. Printed: the login page line, the
-prompt, the state, the expiry and error type names. Nothing else.
+prompt, the state, the expiry, error type names and, with --snapshot, the snapshot id and number
+of instruments or what became of the raw files. Nothing else.
 """
 
 from __future__ import annotations
@@ -169,6 +171,19 @@ def _not_saved_yet(folder: Path, day: date) -> None:
             raise DumpAlreadySaved("today's dumps are already saved")
 
 
+def _keep_for_inspection(folder: Path, day: date, dumps: Mapping[str, bytes]) -> str:
+    """After a refused or failed refresh. Never overwrites; returns the line to show."""
+    try:
+        _not_saved_yet(folder, day)
+        _save(folder, day, dumps)
+    except DumpAlreadySaved:
+        return "no snapshot: today's raw dumps are already there, nothing was written"
+    except OSError as error:
+        _log.error("the raw dumps could not be saved", exc_info=error)
+        return f"no snapshot: the raw dumps could not be saved ({type(error).__name__})"
+    return "no snapshot: raw dumps saved to data/samples/zerodha/"
+
+
 def _save(folder: Path, day: date, dumps: Mapping[str, bytes]) -> None:
     """All four or none. Never overwrites."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -279,7 +294,12 @@ async def run(
             _save(folder, day, dumps)
         else:
             store = SqliteInstrumentStore(root / database)
-            refresh.refresh(dumps, clock.now(), links, store)
+            try:
+                done = refresh.refresh(dumps, clock.now(), links, store)
+            except Exception:
+                terminal.show(_keep_for_inspection(folder, day, dumps))
+                raise
+            terminal.show(f"snapshot saved: {done.snapshot_id}, {done.records} instruments")
         code = 0
     except (Exception, asyncio.CancelledError, KeyboardInterrupt) as error:
         report(error)

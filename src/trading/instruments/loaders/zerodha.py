@@ -53,6 +53,8 @@ COLUMNS = (
 )
 MAX_DUMP_BYTES = 64 * 1024 * 1024  # of one file, after decompression
 MAX_REJECT_FRACTION = Decimal("0.001")  # more rejected rows than this and the dump is not used
+# Not one row of these may be rejected: their derivatives and their index rows.
+CRITICAL_UNDERLYINGS = ("NIFTY", "BANKNIFTY", "SENSEX")
 
 # segment to (the exchanges it may belong to, the instrument types it may hold)
 _SEGMENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -89,6 +91,7 @@ class ParseResult:
     rejected: Mapping[str, int]  # reason to number of rows
     counts: Mapping[tuple[str, str, InstrumentKind], int]  # by exchange, segment and kind
     missing_links: tuple[str, ...]  # "exchange tradingsymbol" of linked indices not in the dump
+    critical_rejected: int  # rejected rows of CRITICAL_UNDERLYINGS
 
 
 def load_index_links(path: Path) -> tuple[IndexLink, ...]:
@@ -114,6 +117,11 @@ def parse_dumps(dumps: Mapping[str, bytes], day: date, links: Sequence[IndexLink
         raise LoadError("the dump needs one file for each of the four exchanges")
     linked = {(link.exchange, link.tradingsymbol): link for link in links}
     rejected: Counter[str] = Counter()
+    # What a name or tradingsymbol field holds in a row of a critical underlying. Matched
+    # whole: nothing is parsed out of a tradingsymbol.
+    critical = set(CRITICAL_UNDERLYINGS)
+    critical.update(k.tradingsymbol for k in links if k.underlying in CRITICAL_UNDERLYINGS)
+    critical_rejected = 0
     parsed: list[tuple[InstrumentRecord, str]] = []  # with the segment
     tokens: Counter[str] = Counter()
     seen_indices: set[tuple[str, str]] = set()
@@ -128,6 +136,8 @@ def parse_dumps(dumps: Mapping[str, bytes], day: date, links: Sequence[IndexLink
                 record = _record(row, exchange, day, linked)
             except _Rejected as reason:
                 rejected[str(reason)] += 1
+                # All fields: a row with the wrong number of them has no reliable columns.
+                critical_rejected += not critical.isdisjoint(fields)
                 continue
             tokens[row["instrument_token"]] += 1
             if row["segment"] == "INDICES":
@@ -139,6 +149,7 @@ def parse_dumps(dumps: Mapping[str, bytes], day: date, links: Sequence[IndexLink
     for record, segment in parsed:
         if tokens[record.brokers[0].broker_token] > 1:
             rejected["duplicate token"] += 1
+            critical_rejected += record.underlying in critical
         else:
             kept.append((record, segment))
     ids: Counter[InstrumentId] = Counter(record.instrument_id for record, _ in kept)
@@ -147,6 +158,7 @@ def parse_dumps(dumps: Mapping[str, bytes], day: date, links: Sequence[IndexLink
     for record, segment in kept:
         if ids[record.instrument_id] > 1:
             rejected["duplicate instrument id"] += 1
+            critical_rejected += record.underlying in critical
             continue
         records.append(record)
         counts[(record.exchange, segment, record.kind)] += 1
@@ -157,11 +169,15 @@ def parse_dumps(dumps: Mapping[str, bytes], day: date, links: Sequence[IndexLink
         rejected=dict(rejected),
         counts=dict(counts),
         missing_links=tuple(sorted(f"{e} {s}" for e, s in set(linked) - seen_indices)),
+        critical_rejected=critical_rejected,
     )
 
 
 def require_usable(result: ParseResult, max_reject_fraction: Decimal = MAX_REJECT_FRACTION) -> None:
-    """A rejected row would be recorded as gone, so too many fail the whole load."""
+    """A rejected row would be recorded as gone, so too many fail the whole load, and so does
+    a single one of a critical underlying."""
+    if result.critical_rejected:
+        raise LoadError("a row of a traded underlying was rejected")
     if not result.records or sum(result.rejected.values()) > result.rows * max_reject_fraction:
         raise LoadError("too many rows of the dump were rejected")
 

@@ -300,6 +300,11 @@ override the older text.
     card: `instrument_token` is the key, `exchange_token` is not unique and is never used,
     `tradingsymbol` is never parsed, indices are classified by segment, a config file links an index
     to the underlying name of its derivatives, and the whole dump is kept.
+56. Review of P1-2 and P1-10 step B (owner, 31 December 2026). One rejected row of NIFTY,
+    BANKNIFTY or SENSEX fails the load. INDIA VIX is linked; other indices when a strategy needs
+    them. lot_size and tick_size raise for an index. A refused or failed snapshot keeps the raw
+    files. `--snapshot` becomes the default only after the owner's first real run; then raw files
+    need `--keep-raw`. The command is run after 08:30 IST, once per day.
 
 ## Open decisions
 

@@ -516,13 +516,15 @@ def test_a_snapshot_run_saves_one_snapshot_and_no_raw_file(refreshing: Run) -> N
     assert len(snapshot(refreshing).records) > 0
 
 
-def test_a_snapshot_run_prints_the_same_lines(refreshing: Run) -> None:
+def test_a_snapshot_run_prints_a_success_line(refreshing: Run) -> None:
     refreshing("--snapshot")
+    saved = snapshot(refreshing)
     assert refreshing.terminal.lines == [
         f"login page: https://kite.zerodha.com/connect/login?v=3&api_key={KEY}",
         "redirect URL or request token (hidden): ",
         "state: VALID",
         "expires: 2031-03-04 06:00 IST",
+        f"snapshot saved: {saved.snapshot_id}, 13 instruments",
         "state: EXPIRED",
     ]
 
@@ -575,40 +577,102 @@ def test_a_missing_link_file_is_refused_before_the_prompt(refreshing: Run) -> No
     assert refreshing.broker.calls == []
 
 
+KEPT = "no snapshot: raw dumps saved to data/samples/zerodha/"
+
+
+def served(command: Run) -> dict[str, bytes]:
+    bodies = {}
+    for name in EXCHANGES:
+        reply = command.broker.replies[f"GET /instruments/{name}"]
+        assert isinstance(reply, tuple)
+        bodies[name] = reply[1]
+    return bodies
+
+
+def kept(command: Run) -> dict[str, bytes]:
+    return {path.name.split("-")[1]: path.read_bytes() for path in command.saved}
+
+
+def bad_columns(body: bytes) -> bytes:
+    return b"not,the,columns\n"
+
+
+def no_usable_row(body: bytes) -> bytes:
+    return body.replace(b",BFO\r\n", b",X\r\n").replace(b",BFO\n", b",X\n")
+
+
+def one_row(body: bytes) -> bytes:
+    return b"".join(body.splitlines(keepends=True)[:2])
+
+
 @pytest.mark.parametrize(
-    ("reply", "error"),
+    ("exchange", "change", "error"),
     [
-        ((500, b"{}"), "TransportError"),
-        ((200, b"not,the,columns\n"), "LoadError"),
-        (None, "EmptyExchange"),
+        ("BFO", bad_columns, "LoadError"),
+        ("BFO", no_usable_row, "EmptyExchange"),
+        ("NFO", one_row, "CountDropped"),
     ],
 )
-def test_a_refused_refresh_keeps_the_earlier_snapshot_and_logs_out(
-    refreshing: Run, reply: tuple[int, bytes] | None, error: str
+def test_a_refused_refresh_keeps_the_raw_files_and_the_earlier_snapshot(
+    refreshing: Run, exchange: str, change: Callable[[bytes], bytes], error: str
 ) -> None:
     assert refreshing("--snapshot") == 0
     before = snapshot(refreshing)
     again(refreshing)
-    if reply is None:
-        body = refreshing.broker.replies["GET /instruments/BFO"]
-        assert isinstance(body, tuple)
-        reply = (200, body[1].replace(b",BFO\r\n", b",X\r\n").replace(b",BFO\n", b",X\n"))
-    refreshing.broker.replies["GET /instruments/BFO"] = reply
+    call = f"GET /instruments/{exchange}"
+    refreshing.broker.replies[call] = (200, change(served(refreshing)[exchange]))
     assert refreshing("--snapshot") == 1
-    assert f"error: {error}" in refreshing.terminal.lines
+    assert refreshing.terminal.lines[-3:] == [KEPT, f"error: {error}", "state: EXPIRED"]
+    assert kept(refreshing) == served(refreshing)
     assert refreshing.broker.calls[-1] == "DELETE /session/token"
     assert snapshot(refreshing) == before
+
+
+def test_a_failed_download_in_snapshot_mode_saves_no_file(refreshing: Run) -> None:
+    refreshing.broker.replies["GET /instruments/BFO"] = (500, b"{}")
+    assert refreshing("--snapshot") == 1
+    assert "error: TransportError" in refreshing.terminal.lines
+    assert KEPT not in refreshing.terminal.lines
+    assert refreshing.saved == []
+
+
+def test_a_failed_refresh_never_overwrites_the_raw_files(refreshing: Run) -> None:
+    assert refreshing() == 0
+    before = kept(refreshing)
+    refreshing.broker = Broker()
+    refreshing.terminal = Terminal()
+    serve_instruments(refreshing)
+    refreshing.broker.replies["GET /instruments/BFO"] = (200, b"not,the,columns\n")
+    assert refreshing("--snapshot") == 1
+    line = "no snapshot: today's raw dumps are already there, nothing was written"
+    assert line in refreshing.terminal.lines
+    assert "error: LoadError" in refreshing.terminal.lines
+    assert kept(refreshing) == before
+
+
+def test_raw_files_that_cannot_be_saved_do_not_hide_the_error(refreshing: Run) -> None:
+    (refreshing.root / "data").mkdir()
+    (refreshing.root / "data" / "samples").write_text("not a folder", encoding="utf-8")
+    refreshing.broker.replies["GET /instruments/BFO"] = (200, b"not,the,columns\n")
+    assert refreshing("--snapshot") == 1
+    lines = refreshing.terminal.lines
+    assert lines[-3].startswith("no snapshot: the raw dumps could not be saved (")
+    assert lines[-2:] == ["error: LoadError", "state: EXPIRED"]
 
 
 def test_a_database_that_cannot_be_written_is_reported(refreshing: Run) -> None:
     (refreshing.root / "data" / "reference" / "instruments.sqlite").mkdir(parents=True)
     assert refreshing("--snapshot") == 1
     assert "error: StorageError" in refreshing.terminal.lines
+    assert kept(refreshing) == served(refreshing)
     assert refreshing.broker.calls[-1] == "DELETE /session/token"
 
 
-def test_the_database_holds_no_secret(refreshing: Run) -> None:
-    assert refreshing("--snapshot") == 0
+@pytest.mark.parametrize("refused", [False, True])
+def test_no_file_of_a_snapshot_run_holds_a_secret(refreshing: Run, refused: bool) -> None:
+    if refused:
+        refreshing.broker.replies["GET /instruments/BFO"] = (200, b"not,the,columns\n")
+    assert refreshing("--snapshot") == int(refused)
     for path in refreshing.files():
         body = path.read_bytes()
         for value in (SECRET, REQUEST, ACCESS, REDIRECT, KEY):

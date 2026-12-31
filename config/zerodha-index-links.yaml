@@ -7,3 +7,7 @@ indices:
   - {exchange: NSE, tradingsymbol: NIFTY 50, symbol: NIFTY50, underlying: NIFTY}
   - {exchange: NSE, tradingsymbol: NIFTY BANK, symbol: NIFTYBANK, underlying: BANKNIFTY}
   - {exchange: BSE, tradingsymbol: SENSEX, symbol: SENSEX, underlying: SENSEX}
+  - exchange: NSE
+    tradingsymbol: INDIA VIX
+    symbol: INDIAVIX
+    underlying: INDIAVIX

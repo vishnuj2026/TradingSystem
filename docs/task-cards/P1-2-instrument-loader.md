@@ -26,6 +26,8 @@ Do not change: contract files.
 - Derivatives carry the underlying in `name` (NIFTY, BANKNIFTY, SENSEX). The index row is
   `NIFTY 50`, so config/zerodha-index-links.yaml links index to underlying: data, not string rules.
   An index that is not listed there keeps its tradingsymbol as canonical and underlying name.
+  Linked now: NIFTY 50, NIFTY BANK, SENSEX and INDIA VIX (INDIAVIX). Others are added when a
+  strategy needs them. A derivative with no index link is **not** an error.
 - `instrument_token` is unique across the four files and is the key. `exchange_token` is **not**
   unique and is never used.
 - `strike` can have decimals. Futures have strike 0 (stored as None).
@@ -39,7 +41,12 @@ Do not change: contract files.
 - Strikes and tick sizes are `Decimal`, parsed from text, never through `float`.
 - A row that cannot be understood is rejected and counted by reason, never guessed. Rows that share
   a token or give the same canonical ID are all rejected.
-- More than 0.1% rejected rows fail the load (`MAX_REJECT_FRACTION`; **proposed, for the owner**).
+- More than 0.1% rejected rows fail the load (`MAX_REJECT_FRACTION`).
+- One rejected row of NIFTY, BANKNIFTY or SENSEX (`CRITICAL_UNDERLYINGS`), derivative or index
+  row, fails the load. It is one whose name or tradingsymbol field is one of those names or the
+  linked index's tradingsymbol, whole; a tradingsymbol is still never parsed.
+- An index record keeps lot_size 0 and tick_size 0, and `InstrumentMaster.lot_size` and
+  `tick_size` raise `InstrumentError` for it.
 - An empty file, a missing or extra column, a missing final newline (cut short) or an unreadable
   file fails the load. Gzip is accepted; the size after decompression is capped at 64 MiB.
 - Parsing is separate from downloading. Nothing is logged per row.
