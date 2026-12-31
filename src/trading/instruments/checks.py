@@ -132,7 +132,11 @@ def skipped_line(previous: datetime, days: Sequence[date]) -> str:
     if not days:
         return start + "none"
     more = f" and {len(days) - SHOWN} more" if len(days) > SHOWN else ""
-    return f"{start}{len(days)} ({', '.join(str(d) for d in days[:SHOWN])}{more})"
+    line = f"{start}{len(days)} ({', '.join(str(d) for d in days[:SHOWN])}{more})"
+    spans = VERIFIED_SESSIONS.values()
+    if any(not any(_within(span, d) for span in spans) for d in days):
+        line += " (calendar not verified for these days)"
+    return line
 
 
 def _within(span: tuple[date, date] | None, day: date) -> bool:

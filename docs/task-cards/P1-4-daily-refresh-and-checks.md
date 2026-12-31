@@ -40,6 +40,13 @@ Known limits:
   the calendar files. Extend it when more is checked.
 - Alerts only reach the log file: there is no notifier yet.
 
+## Backlog
+
+- When the owner verifies the 2021 to 2026 calendar data, move the verified date ranges from
+  instruments/checks.py into the calendar files' provenance.
+- Muhurat and weekend special sessions are missing from the calendar, so such days are treated as
+  non-trading: no freshness check, and they are never listed as skipped.
+
 ## Not now: scheduling and hosting
 
 - A scheduled job cannot log in: automating the Zerodha login is blocked (decisions 46, 49, 51).

@@ -182,7 +182,8 @@ def test_days_the_calendar_does_not_cover_are_an_error(calendar: FileCalendar) -
         checks.skipped_days(calendar, datetime(2030, 12, 20, tzinfo=EXCHANGE_TZ), at(1, 3))
 
 
-def test_the_skipped_day_line() -> None:
+def test_the_skipped_day_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(checks, "VERIFIED_SESSIONS", {"NSE": YEAR})
     since = "skipped trading days since the last snapshot (2031-03-03): "
     assert checks.skipped_line(at(3, 3), ()) == since + "none"
     assert checks.skipped_line(at(3, 3), (day(3, 6), day(3, 7))) == (
@@ -192,3 +193,21 @@ def test_the_skipped_day_line() -> None:
     line = checks.skipped_line(at(3, 3), many)
     assert line.startswith(since + "8 (2031-04-01, ")
     assert line.endswith("2031-04-05 and 3 more)")
+
+
+@pytest.mark.parametrize(
+    ("days", "noted"),
+    [
+        ((), False),
+        ((day(3, 6), day(3, 7)), False),
+        ((day(3, 7), day(3, 10)), True),  # one day outside is enough
+        (tuple(day(3, n) for n in (3, 6, 7, 10, 11, 12)), True),
+        ((*(day(3, n) for n in (3, 4, 5, 6, 7)), day(3, 10)), True),  # also one not named
+    ],
+)
+def test_skipped_days_outside_the_verified_range_are_noted(
+    monkeypatch: pytest.MonkeyPatch, days: tuple[date, ...], noted: bool
+) -> None:
+    monkeypatch.setattr(checks, "VERIFIED_SESSIONS", {"NSE": (day(3, 1), day(3, 7))})
+    line = checks.skipped_line(at(3, 2), days)
+    assert line.endswith(" (calendar not verified for these days)") == noted

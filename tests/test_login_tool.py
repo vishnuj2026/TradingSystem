@@ -755,7 +755,14 @@ def test_without_a_calendar_the_snapshot_is_saved_and_the_check_is_reported_as_n
 
 @pytest.mark.parametrize(
     ("days", "found"),
-    [(1, "none"), (7, "4 (2031-03-04, 2031-03-05, 2031-03-06, 2031-03-07)")],
+    [
+        (1, "none"),
+        (
+            7,
+            "4 (2031-03-04, 2031-03-05, 2031-03-06, 2031-03-07)"
+            " (calendar not verified for these days)",
+        ),
+    ],
 )
 def test_skipped_trading_days_are_reported(command: Run, days: int, found: str) -> None:
     assert command() == 0
