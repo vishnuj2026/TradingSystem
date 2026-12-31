@@ -5,7 +5,10 @@ saving raw files and saving a snapshot (your run: 67,190 instruments, none rejec
 is now the default. Decisions 37, 46, 54, 55 and 56.
 
 **Calendar deadline:** calendar files covering 2028 must be added before **2 November 2027**. After
-that, paper and live refuse to start (P1-8, not built yet).
+that, paper and live refuse to start: the calendar no longer covers 60 days ahead (P1-8, built).
+
+**Stale list:** on a trading day, paper, record and live refuse to start unless the latest snapshot
+was taken that day at or after 08:30 IST (P1-4, decision 57). None of the three can start yet.
 
 Agents never use live credentials. You run this yourself, and you never paste a key, secret, token,
 password or one-time code into a chat, an issue, a file in this repository or a screenshot.
@@ -82,6 +85,25 @@ The snapshot goes to `data/reference/instruments.sqlite` (`--reference-db PATH` 
 On success the command prints `snapshot saved:` with the snapshot id and the number of
 instruments, and writes no raw file.
 
+Then it reports on the saved list. These lines change nothing: the snapshot is kept and the
+master's dates are used.
+
+- `expiry check:` and `not checked:` count the expiries that are off the calendar rule or not on a
+  trading day, and say how many could not be checked. Flagged ones are named on further lines.
+  Tell me about any. Only the 2027 NSE and NIFTY calendar data is verified.
+- `skipped trading days since the last snapshot` names the days that have no list of their own.
+- `not done` or `not checked (...)` means the check itself could not run, for the reason in
+  brackets.
+
+A warning or a failed run also raises an alert. **For now an alert only reaches the log file**
+(`data/logs/`): read the command's output.
+
+To see what changed since the last day with a snapshot (no credentials, any window):
+
+```
+.venv\Scripts\python.exe -m trading.tools.instrument_changes
+```
+
 **Raw files** are written to `data/samples/zerodha/` only:
 
 - with `--keep-raw`, after the snapshot is saved; or
@@ -92,8 +114,8 @@ A file that is already there is never overwritten, and the command says so (`tod
 already there, nothing was written`). Those files are private: do not commit or paste them. The
 former `--snapshot` flag no longer exists and is refused.
 
-It prints only the login page line, the prompt, the state, the expiry time, the snapshot and raw
-file lines and, on failure, the error type:
+Besides the lines above it prints only the login page line, the prompt, the state, the expiry time
+and, on failure, the error type:
 
 | Error | Meaning |
 |---|---|
@@ -114,4 +136,4 @@ lasts until 6 AM the next day.
 ## 4. What to report back
 
 The result (worked or failed), the session state shown, the expiry time, the `snapshot saved:`
-line, and the error type if it failed. Never the token, and never a full request or response.
+line, the report lines after it, and the error type if it failed. Never the token, and never a full request or response.

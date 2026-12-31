@@ -17,7 +17,7 @@ As of 30 December 2026 (decisions 33 to 52).
 | done | P1-5 session manager | done | P1-6 | none | real login (needs P1-10) |
 | done | P1-10 login command | done, in review (snapshot is the default) | P1-5, P1-2 | none | review |
 | done | P1-2 dump loader | done, in review | P1-1, P1-3, P1-6 | none | review; reject threshold |
-| later | P1-4 checks, scheduling, refusal to start | draft | P1-2, P1-3, P1-5, P1-10 (built) | scheduling: login automation, hosting | approval, three decisions |
+| M1 | P1-4 checks, refusal to start; scheduling later | built except scheduling; review | P1-2, P1-3, P1-5, P1-10 (built) | scheduling: login automation, hosting, token persistence | none for what is built |
 | waiting | P1-7 cross-broker matching | draft | P1-2, P1-3 | second broker (deferred) | choose it, supply its dump |
 
 Not a Phase 1 blocker: A-1, the data audit (pre-backtest task).
