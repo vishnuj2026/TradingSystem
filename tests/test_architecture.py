@@ -282,6 +282,95 @@ def market_data_violations(path: str, source: str) -> list[str]:
     return violations
 
 
+# Canonical ids are built by the functions in core/types.py and are never taken apart: some
+# hold spaces or a further colon. Fields come from the InstrumentRecord.
+ID_SEPARATORS = (":", "|")  # what the builders and feature_key join with
+SPLITTERS = frozenset({"split", "rsplit", "partition", "rpartition", "find", "rfind", "index",
+                       "rindex"})
+PARSERS = SPLITTERS | {"startswith", "endswith", "removeprefix", "removesuffix", "strip",
+                       "lstrip", "rstrip", "replace", "splitlines"}
+REGEX_CALLS = frozenset({"match", "fullmatch", "search", "findall", "finditer", "split", "sub",
+                         "subn"})
+# These take the pattern first. re.compile is left out: the log redaction patterns hold ':'.
+PATTERN_FIRST = frozenset({"re.split", "re.match", "re.search", "re.fullmatch", "re.findall",
+                           "re.finditer"})
+ID_NAME = re.compile(r"(^|_)(instrument_id|instrument|canonical_id|underlying_id|feature_key)$",
+                     re.IGNORECASE)
+ID_BUILDERS = frozenset({"cash_id", "future_id", "option_id", "feature_key", "InstrumentId"})
+
+
+def _annotated_ids(tree: ast.AST) -> set[str]:
+    """Names declared as InstrumentId, whatever they are called."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg):
+            name, annotation = node.arg, node.annotation
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            name, annotation = node.target.id, node.annotation
+        else:
+            continue
+        if isinstance(annotation, ast.Name) and annotation.id == "InstrumentId":
+            found.add(name)
+    return found
+
+
+def _is_id(node: ast.expr, annotated: set[str]) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in annotated or bool(ID_NAME.search(node.id))
+    if isinstance(node, ast.Attribute):
+        return bool(ID_NAME.search(node.attr))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if node.func.id == "str":
+            return any(_is_id(arg, annotated) for arg in node.args)
+        return node.func.id in ID_BUILDERS
+    return False
+
+
+def _has_separator(node: ast.expr) -> bool:
+    return (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and any(separator in node.value for separator in ID_SEPARATORS)
+    )
+
+
+def _pattern_takes_ids_apart(pattern: ast.expr) -> bool:
+    """A literal pattern that matches ':' or a literal '|'. A non-capturing group and a clock
+    time such as 09:15 are not that."""
+    if not (isinstance(pattern, ast.Constant) and isinstance(pattern.value, str)):
+        return False
+    text = pattern.value.replace("(?:", "(").replace(r"\d:\d", "")
+    return ":" in text or r"\|" in text
+
+
+def id_parsing_violations(path: str, source: str) -> list[str]:
+    """Splitting on ':' or '|' anywhere; any parsing of a value that is named, declared or built
+    as an id. A renamed, unannotated id split on something else is not seen: review catches that."""
+    tree = ast.parse(source)
+    names = dict(_imports(path, tree))
+    annotated = _annotated_ids(tree)
+    violations = []
+    for node in ast.walk(tree):
+        found = False
+        if isinstance(node, ast.Subscript):
+            found = isinstance(node.slice, ast.Slice) and _is_id(node.value, annotated)
+        elif isinstance(node, ast.Call):
+            arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+            qualified = _qualified(node.func, names) or ""
+            method = node.func.attr if isinstance(node.func, ast.Attribute) else None
+            if qualified.startswith("re.") or method in REGEX_CALLS:
+                found = any(_is_id(a, annotated) for a in arguments) or (
+                    qualified in PATTERN_FIRST and _pattern_takes_ids_apart(arguments[0])
+                )
+            if method in PARSERS and isinstance(node.func, ast.Attribute):
+                found = found or _is_id(node.func.value, annotated)
+            if method in SPLITTERS:
+                found = found or any(_has_separator(a) for a in arguments)
+        if found:
+            violations.append(f"{path}:{node.lineno}: splits or parses an id")
+    return violations
+
+
 def _sources() -> Iterator[tuple[str, str]]:
     for file in sorted(SRC.rglob("*.py")):
         yield file.relative_to(SRC).as_posix(), file.read_text(encoding="utf-8")
@@ -522,3 +611,63 @@ def test_the_market_data_checker_lets_the_transport_use_the_network_only() -> No
 
 def test_the_market_data_path_cannot_place_orders() -> None:
     assert [v for path, source in _sources() for v in market_data_violations(path, source)] == []
+
+
+# --- Canonical ids are never split or parsed (P1-3, "As built") ---------------------------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'def f(x):\n    return x.split(":")',
+        'def f(x):\n    return x.rsplit(":", 1)',
+        'def f(x):\n    return x.partition(":")[0]',
+        'def f(x):\n    return x.rpartition(sep=":")',
+        'def f(x):\n    return x.split("|")',  # feature keys
+        'def f(x):\n    return x[: x.index(":")]',
+        'def f(x):\n    return x[x.find(":OPT:") :]',
+        "def f(instrument_id):\n    return instrument_id.split()",
+        'def f(record):\n    return record.instrument_id.split("-")',
+        "def f(instrument_id):\n    return str(instrument_id).split()",
+        "def f(instrument_id):\n    return instrument_id[:3]",
+        'def f(instrument_id):\n    return instrument_id.startswith("NSE")',
+        'def f(instrument_id):\n    return instrument_id.removeprefix("NSE")',
+        "def f(key: InstrumentId):\n    return key.split()",
+        "key: InstrumentId = g()\nkey.split()",
+        'def f(e, s):\n    return cash_id(e, s).split("/")',
+        'import re\ndef f(instrument_id):\n    return re.match(r"(\\w+)", instrument_id)',
+        'import re\ndef f(r):\n    return re.sub("x", "", r.instrument_id)',
+        "from re import search as find_in\ndef f(instrument_id):\n    find_in(P, instrument_id)",
+        "def f(instrument_id):\n    return PATTERN.fullmatch(instrument_id)",
+        'import re\ndef f(x):\n    return re.split(":", x)',
+        'import re\ndef f(x):\n    return re.match(r"(NSE|NFO):(.+)", x)',
+    ],
+)
+@pytest.mark.parametrize("path", ["hub/hub.py", "core/types.py", "tools/login.py"])
+def test_splitting_or_parsing_an_id_fails(path: str, source: str) -> None:
+    assert id_parsing_violations(path, source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'parts = re.split(r"[\\\\/]", root.lower())',
+        'keys = {pair.split("=", 1)[0] for pair in query.split("&")}',
+        'text = f"{exchange}:{symbol}"',
+        'key = f"{instrument}|{timeframe}|{feature}"',
+        'import re\nre.compile(r"(?:bearer|basic)\\s+\\S+")',
+        'import re\nre.fullmatch(r"\\d\\d:\\d\\d", value)',
+        "def f(record):\n    return record.underlying.split()",
+        'import re\nre.search(r"(?:a|b)+", value)',
+        "def f(instrument_id):\n    return names[instrument_id]",
+        "def f(instrument_ids):\n    return instrument_ids[:10]",
+        'def f(name):\n    return name.startswith("DATA_")',
+        "def f(instrument_id):\n    return master.lot_size(instrument_id, day)",
+    ],
+)
+def test_other_string_handling_passes(source: str) -> None:
+    assert id_parsing_violations("hub/hub.py", source) == []
+
+
+def test_no_code_splits_or_parses_an_id() -> None:
+    assert [v for path, source in _sources() for v in id_parsing_violations(path, source)] == []
