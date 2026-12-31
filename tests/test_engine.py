@@ -10,6 +10,7 @@ import sys
 import threading
 from collections.abc import Iterator, Sequence
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,9 @@ from trading.core.clock import EXCHANGE_TZ, SimClock
 from trading.core.config import RunConfig, load_config
 from trading.core.events import Event, KillSwitchTriggered, SystemAlert, TickEvent
 from trading.core.log_setup import configure_logging
-from trading.core.types import Mode, Severity
+from trading.core.models import InstrumentRecord
+from trading.core.types import InstrumentKind, Mode, Severity, cash_id
+from trading.storage.sqlite import SqliteInstrumentStore
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "config" / "example-backtest.yaml"
@@ -42,9 +45,35 @@ def config(mode: str = "backtest", **changes: Any) -> RunConfig:
     return RunConfig.model_validate(data)
 
 
+CALENDARS = str(ROOT / "config" / "calendars")
+TODAY = datetime(2026, 12, 30, 9, 30, tzinfo=EXCHANGE_TZ)
+
+
+def saved_snapshot(folder: Path, taken_at: datetime) -> str:
+    """A reference database with one made-up index."""
+    path = folder / "reference.sqlite"
+    record = InstrumentRecord(
+        instrument_id=cash_id("NSE", "MADEUP"),
+        kind=InstrumentKind.IDX,
+        exchange="NSE",
+        underlying="MADEUP",
+        expiry=None,
+        strike=None,
+        opt_type=None,
+        isin=None,
+        lot_size=1,
+        tick_size=Decimal("0.05"),
+        valid_from=taken_at.astimezone(EXCHANGE_TZ).date(),
+        valid_to=None,
+        brokers=(),
+    )
+    SqliteInstrumentStore(path).save([record], taken_at)
+    return str(path)
+
+
 def wall_clock(year: int = 2026) -> SimClock:
-    """A fixed 'today', so the calendar coverage guard does not depend on the real date."""
-    now = datetime(year, 12, 30, tzinfo=EXCHANGE_TZ)
+    """A fixed 'today', so the calendar guards do not depend on the real date."""
+    now = TODAY.replace(year=year)
     return SimClock(now, lambda *_: None, lambda: False, lambda: None)
 
 
@@ -350,18 +379,36 @@ def test_an_engine_starts_only_once_and_not_after_a_kill() -> None:
     ],
 )
 def test_other_profiles_refuse_to_start_and_build_nothing(
-    mode: str, confirm: bool, reason: str, monkeypatch: pytest.MonkeyPatch
+    mode: str, confirm: bool, reason: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    database = saved_snapshot(tmp_path, TODAY.replace(hour=8, minute=45))
+
     def must_not_run(*args: object, **kwargs: object) -> None:
         raise AssertionError("something was built")
 
     monkeypatch.setattr(InProcessEventBus, "__init__", must_not_run)
     with pytest.raises(ProfileError, match=reason):
         build_engine(
-            config(mode, calendar_dir=str(ROOT / "config" / "calendars")),
+            config(mode, calendar_dir=CALENDARS, storage={"reference_db": database}),
             confirm_live=confirm,
             wall_clock=wall_clock(),
         )
+
+
+@pytest.mark.parametrize("mode", ["paper", "record", "live"])
+def test_a_stale_snapshot_is_refused_at_startup(mode: str, tmp_path: Path) -> None:
+    database = saved_snapshot(tmp_path, TODAY - timedelta(days=1))
+    run = config(mode, calendar_dir=CALENDARS, storage={"reference_db": database})
+    with pytest.raises(ProfileError, match="2026-12-29"):
+        build_engine(run, confirm_live=True, wall_clock=wall_clock())
+
+
+def test_an_unreadable_reference_database_is_refused(tmp_path: Path) -> None:
+    database = tmp_path / "reference.sqlite"
+    database.write_bytes(b"not a database " * 100)
+    run = config("record", calendar_dir=CALENDARS, storage={"reference_db": str(database)})
+    with pytest.raises(ProfileError, match="cannot read"):
+        build_engine(run, wall_clock=wall_clock())
 
 
 @pytest.mark.parametrize("mode", ["paper", "live"])

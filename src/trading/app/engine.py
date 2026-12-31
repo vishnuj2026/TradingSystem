@@ -31,6 +31,7 @@ from trading.app.profiles import (
     ProfileError,
     check_calendar_coverage,
     check_profile,
+    check_snapshot_freshness,
     storage_namespace,
 )
 from trading.core.bus import Fault, InProcessEventBus
@@ -42,6 +43,7 @@ from trading.core.events import Event, KillSwitchTriggered, SystemAlert, TickEve
 from trading.core.interfaces import Clock
 from trading.core.log_setup import make_run_id
 from trading.core.types import Mode, Severity
+from trading.storage.sqlite import SqliteInstrumentStore, StorageError
 
 MAX_TIMERS_WITHOUT_PROGRESS = 1000
 _HEARTBEAT = timedelta(seconds=5)
@@ -219,9 +221,8 @@ def build_engine(
     to the real clock.
     """
     check_profile(config, confirm_live=confirm_live)
-    if config.mode in (Mode.PAPER, Mode.LIVE):
-        _check_calendar(config, wall_clock)
     if config.mode is not Mode.BACKTEST:
+        _check_reference_data(config, wall_clock)
         raise ProfileError(f"{config.mode} is not implemented yet")
     if config.feed.name != REPLAY_FEED or config.strategies:
         raise ProfileError(
@@ -236,13 +237,20 @@ def build_engine(
     )
 
 
-def _check_calendar(config: RunConfig, wall_clock: Clock | None) -> None:
+def _check_reference_data(config: RunConfig, wall_clock: Clock | None) -> None:
+    """The calendar and the instrument snapshot a run would stand on."""
     try:
         calendar = load_calendar(Path(config.calendar_dir))
     except CalendarError as error:
         raise ProfileError(f"{config.mode} cannot start: {error}") from None
+    store = SqliteInstrumentStore(Path(config.storage.reference_db), read_only=True)
     with _real_clock() as real:
-        check_calendar_coverage(config.mode, calendar.provenance, wall_clock or real)
+        clock = wall_clock or real
+        check_calendar_coverage(config.mode, calendar.provenance, clock)
+        try:
+            check_snapshot_freshness(config.mode, calendar, store.latest_taken_at, clock)
+        except StorageError as error:
+            raise ProfileError(f"{config.mode} cannot start: {error}") from None
 
 
 @contextmanager

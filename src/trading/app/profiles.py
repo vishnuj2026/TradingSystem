@@ -1,17 +1,17 @@
 """Run-profile guards (decision 15, spec sections 3.2 and 5.1).
 
-The engine calls check_profile(), and for paper and live check_calendar_coverage(), before it
-builds anything.
+The engine calls check_profile(), for paper and live check_calendar_coverage(), and for every
+profile but backtest check_snapshot_freshness(), before it builds anything.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from datetime import timedelta
+from collections.abc import Callable, Sequence
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from trading.core.calendar import Provenance
+from trading.core.calendar import CalendarError, FileCalendar, Provenance
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.config import RunConfig
 from trading.core.errors import SafeMessageError
@@ -20,6 +20,9 @@ from trading.core.types import Mode
 
 SIMULATED_BROKER = "simulated"
 CALENDAR_DAYS_AHEAD = 60  # decisions 36 and 45
+# IST. When the day's instrument list can be had (decision 57). UNVERIFIED: Zerodha's page says to
+# fetch it "ideally at around 08:30 AM" (adapter-notes/zerodha.md).
+SNAPSHOT_NOT_BEFORE = time(8, 30)
 
 _PROFILE_NAMES = frozenset(mode.value for mode in Mode)
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -87,6 +90,40 @@ def check_calendar_coverage(mode: Mode, files: Sequence[Provenance], clock: Cloc
         raise ProfileError(
             f"{mode} needs the calendar from {today} to {needed}: {'; '.join(short)}"
         )
+
+
+def check_snapshot_freshness(
+    mode: Mode,
+    calendar: FileCalendar,
+    latest_taken_at: Callable[[], datetime | None],
+    clock: Clock,
+) -> None:
+    """Paper, record and live: on a trading day the latest instrument snapshot must have been
+    taken today (IST), at or after SNAPSHOT_NOT_BEFORE.
+
+    A trading day is one with a session on any exchange of the calendar. Nothing is checked, or
+    read, on another day. A day the calendar does not cover is refused. Backtest is not checked.
+    """
+    if mode is Mode.BACKTEST:
+        return
+    today = clock.now().astimezone(EXCHANGE_TZ).date()
+    exchanges = [f.subject for f in calendar.provenance if f.covers_from is not None]
+    if not exchanges:
+        raise ProfileError(f"{mode}: there is no sessions file in the calendar")
+    try:
+        sessions = [calendar.session(exchange, today) for exchange in exchanges]
+    except CalendarError as error:
+        raise ProfileError(f"{mode} cannot tell if {today} is a trading day: {error}") from None
+    if not any(sessions):
+        return
+    needed = f"{mode} needs an instrument snapshot taken on {today} at or after"
+    needed = f"{needed} {SNAPSHOT_NOT_BEFORE:%H:%M} IST; run the login command"
+    taken = latest_taken_at()
+    if taken is None:
+        raise ProfileError(f"{needed}. There is no instrument snapshot")
+    local = taken.astimezone(EXCHANGE_TZ)
+    if local.date() != today or local.time() < SNAPSHOT_NOT_BEFORE:
+        raise ProfileError(f"{needed}. The latest was taken on {local:%Y-%m-%d %H:%M} IST")
 
 
 def storage_namespace(config: RunConfig, run_id: str) -> Path:

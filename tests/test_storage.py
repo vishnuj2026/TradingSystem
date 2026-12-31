@@ -631,3 +631,30 @@ def test_the_listed_count_leaves_out_what_is_gone(store: SqliteInstrumentStore) 
     assert store.listed_count() == 2
     store.save([index(D2)], morning(D2))
     assert store.listed_count() == 1
+
+
+def test_the_latest_taken_at_is_the_last_saves(tmp_path: Path) -> None:
+    path = tmp_path / "reference.sqlite"
+    writer = SqliteInstrumentStore(path)
+    writer.save([option(D1)], morning(D1))
+    writer.save([option(D2)], morning(D2, 9))
+    for store in (writer, SqliteInstrumentStore(path, read_only=True)):
+        found = store.latest_taken_at()
+        assert found == morning(D2, 9)
+        assert found is not None and found.utcoffset() is not None
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_with_no_database_there_is_no_latest_and_none_is_created(
+    tmp_path: Path, read_only: bool
+) -> None:
+    path = tmp_path / "reference.sqlite"
+    assert SqliteInstrumentStore(path, read_only=read_only).latest_taken_at() is None
+    assert not path.exists()
+
+
+def test_the_latest_of_a_file_that_is_not_a_database_is_an_error(tmp_path: Path) -> None:
+    path = tmp_path / "reference.sqlite"
+    path.write_bytes(b"not a database " * 100)
+    with pytest.raises(StorageError):
+        SqliteInstrumentStore(path, read_only=True).latest_taken_at()

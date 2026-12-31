@@ -122,6 +122,15 @@ class SqliteInstrumentStore(InstrumentStore):
             ).fetchone()
         return int(found[0])
 
+    def latest_taken_at(self) -> datetime | None:
+        """When the latest snapshot was taken; None if there is no database or no snapshot.
+        Creates and writes nothing."""
+        if not self._path.exists():
+            return None
+        with self._transaction(write=False) as db:
+            found = db.execute("SELECT taken_at FROM snapshot ORDER BY seq DESC LIMIT 1").fetchone()
+        return None if found is None else datetime.fromisoformat(found["taken_at"])
+
     def save(self, records: Sequence[InstrumentRecord], taken_at: datetime) -> str:
         if taken_at.utcoffset() is None:
             raise StorageError("taken_at needs a timezone")

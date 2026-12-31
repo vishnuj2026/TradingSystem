@@ -308,6 +308,13 @@ override the older text.
     Follow-up (31 December 2026): that run worked (67,190 instruments saved, none rejected), so
     the snapshot is the default and the `--snapshot` flag is removed. A dump without NIFTY 50,
     NIFTY BANK or SENSEX fails the load; a missing INDIA VIX is a warning.
+57. P1-4 approved (owner, 31 December 2026), without scheduling. Paper, record and live refuse
+    to start when today is a trading day per the calendar and the latest snapshot was not taken
+    today (IST) at or after 08:30 IST. The 08:30 is a named constant, unverified (Zerodha's page
+    says "around 08:30"). No check on a non-trading day; backtest is never refused; the error names
+    the snapshot date. The 20% and 0.1% limits stay constants; revisit after a week of real runs.
+    The versioned store is enough for the daily chain: the recorder archives prices, not chains.
+    Not now: scheduling (login automation, hosting and token persistence are open).
 
 ## Open decisions
 

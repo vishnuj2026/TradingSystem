@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
 
 from trading.app.profiles import (
+    SNAPSHOT_NOT_BEFORE,
     ProfileError,
     check_calendar_coverage,
     check_profile,
+    check_snapshot_freshness,
     storage_namespace,
 )
 from trading.core.calendar import load_calendar
@@ -231,3 +233,90 @@ def test_record_and_paper_take_data_but_refuse_trading_credentials(mode: str) ->
     check_profile(config(mode, feed=DATA_FEED))
     with pytest.raises(ProfileError):
         check_profile(config(mode, feed=DATA_FEED, broker=REAL))
+
+
+# --- A fresh instrument snapshot (P1-4) -------------------------------------------------
+
+
+def ist(month: int, day: int, hour: int = 9, minute: int = 0) -> datetime:
+    return datetime(2031, month, day, hour, minute, tzinfo=EXCHANGE_TZ)
+
+
+def freshness(mode: Mode, latest: datetime | None, now: datetime) -> None:
+    calendar = load_calendar(FAKE_CALENDARS, allow_fake=True)
+    check_snapshot_freshness(mode, calendar, lambda: latest, clock_at(now))
+
+
+RUNNING_PROFILES = [Mode.PAPER, Mode.RECORD, Mode.LIVE]
+
+
+def test_the_earliest_time_is_half_past_eight() -> None:
+    assert time(8, 30) == SNAPSHOT_NOT_BEFORE
+
+
+@pytest.mark.parametrize("mode", RUNNING_PROFILES)
+@pytest.mark.parametrize(
+    "latest",
+    [ist(3, 3, 8, 30), ist(3, 3, 12, 0), ist(3, 3, 8, 30).astimezone(UTC)],
+)
+def test_a_snapshot_of_this_morning_is_accepted(mode: Mode, latest: datetime) -> None:
+    freshness(mode, latest, ist(3, 3, 12, 30))
+
+
+@pytest.mark.parametrize("mode", RUNNING_PROFILES)
+@pytest.mark.parametrize(
+    ("latest", "named"),
+    [
+        (ist(3, 3, 8, 29), "2031-03-03 08:29 IST"),  # today, too early
+        (ist(3, 2, 12, 0), "2031-03-02 12:00 IST"),  # yesterday
+        (ist(3, 4, 9, 0), "2031-03-04 09:00 IST"),  # a later day is not today
+    ],
+)
+def test_any_other_snapshot_is_refused_naming_its_date(
+    mode: Mode, latest: datetime, named: str
+) -> None:
+    with pytest.raises(ProfileError, match=named):
+        freshness(mode, latest, ist(3, 3, 9, 30))
+
+
+@pytest.mark.parametrize("mode", RUNNING_PROFILES)
+def test_no_snapshot_is_refused_on_a_trading_day(mode: Mode) -> None:
+    with pytest.raises(ProfileError, match="no instrument snapshot"):
+        freshness(mode, None, ist(3, 3))
+
+
+@pytest.mark.parametrize("now", [ist(3, 8), ist(3, 9)])  # Saturday and Sunday
+def test_nothing_is_checked_on_a_non_trading_day(now: datetime) -> None:
+    calendar = load_calendar(FAKE_CALENDARS, allow_fake=True)
+
+    def must_not_be_read() -> datetime | None:
+        raise AssertionError("the database was read")
+
+    check_snapshot_freshness(Mode.LIVE, calendar, must_not_be_read, clock_at(now))
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        ist(1, 14),  # holiday at NSE, open at BSE
+        ist(2, 16),  # an NSE special session on a Sunday
+    ],
+)
+def test_a_day_with_a_session_on_any_exchange_is_a_trading_day(now: datetime) -> None:
+    with pytest.raises(ProfileError, match="no instrument snapshot"):
+        freshness(Mode.PAPER, None, now)
+
+
+def test_the_day_is_the_date_in_india() -> None:
+    # Friday 20:00 UTC is already Saturday in India.
+    freshness(Mode.PAPER, None, datetime(2031, 3, 7, 20, 0, tzinfo=UTC))
+
+
+def test_a_backtest_is_never_refused() -> None:
+    freshness(Mode.BACKTEST, None, ist(3, 3))
+    freshness(Mode.BACKTEST, None, datetime(2040, 1, 2, tzinfo=EXCHANGE_TZ))
+
+
+def test_a_date_the_calendar_does_not_cover_is_refused() -> None:
+    with pytest.raises(ProfileError, match="covered range"):
+        freshness(Mode.RECORD, None, datetime(2032, 3, 3, tzinfo=EXCHANGE_TZ))
