@@ -1,7 +1,8 @@
 # P1-10: The owner's daily login command
 
 Status: approved with changes (owner, 30 December 2026; decision 54). Two steps. **Step A is
-implemented**: steps 1 to 6 and 8 below. **Step B** (step 7) is not started and waits for P1-2.
+implemented**: steps 1 to 6 and 8 below. **Step B** (step 7) is implemented behind `--snapshot`;
+without the flag the command still does step A, until the owner approves the change.
 Needs: P1-5 (done), P1-1 (done), P1-3 (done); Step B needs P1-2.
 
 Goal: the owner runs one command each morning that logs in, checks the session, saves the day's
@@ -18,7 +19,9 @@ Files, Step A:
 - tests/test_login_tool.py, tests/test_sessions.py, tests/test_architecture.py (one case)
 - docs/runbook-m1-login.md
 
-Files, Step B, in addition: src/trading/instruments/refresh.py (parse and save, shared with P1-4).
+Files, Step B, in addition: src/trading/instruments/refresh.py (parse and save, shared with P1-4),
+src/trading/storage/sqlite.py (`listed_count`, which the drop guard needs; not on the
+`InstrumentStore` contract), tests/test_refresh.py, tests/test_storage.py.
 
 Do not change: contract files.
 
@@ -35,13 +38,14 @@ Do not change: contract files.
 4. Take the request token from it in memory.
 5. Log in (`BrokerSessions.login`), then run the profile check (`ensure_valid`).
 6. Download the instrument dump of NSE, BSE, NFO and BFO (`MarketDataTransport.instruments`).
-7. **Step B.** Parse all four (P1-2) and save one snapshot to the reference database.
+7. **Step B** (`--snapshot`). Parse all four (P1-2) and save one snapshot to the reference
+   database. No raw file is written, and today's raw files do not stop the run.
 8. Log out.
 
 ## Requirements
 
-- **No argument, option or environment variable takes the URL or the token.** Any extra argument
-  is refused without being echoed.
+- **No argument, option or environment variable takes the URL or the token.** The only arguments
+  are `--snapshot [--reference-db PATH]`; anything else is refused without being echoed.
 - The URL and the token are never printed, logged or put in an exception. A `GetPassWarning`
   (getpass about to echo) is an error, raised before anything is read.
 - Parsing: a value with `://` is a URL and must have exactly one non-empty `request_token` in its
@@ -67,8 +71,8 @@ Do not change: contract files.
 - Time comes from the injected `Clock` (`RealClock` in the command). The bus is dispatched on the
   loop thread.
 - Logins and logouts go to the audit log (data/sessions/audit.jsonl).
-- Step B: database path `--reference-db`, default `StorageConfig.reference_db`. Step A takes no
-  argument at all.
+- Step B: database path `--reference-db` (only after `--snapshot`), default
+  `StorageConfig.reference_db`, relative to the repository.
 - `tools` may import any module: tests/test_architecture.py already allows the imports this needs
   (checked 30 December 2026). The mode and system-time rules still apply to it.
 

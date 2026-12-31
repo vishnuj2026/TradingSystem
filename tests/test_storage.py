@@ -610,3 +610,24 @@ def test_an_instrument_cannot_have_two_open_versions(
             )
     finally:
         connection.close()
+
+
+# --- The listed count, for the refresh guards -------------------------------------------
+
+
+def test_no_database_has_no_listed_count_and_none_is_made(path: Path) -> None:
+    assert SqliteInstrumentStore(path).listed_count() is None
+    assert not path.exists()
+
+
+def test_a_database_without_a_snapshot_has_no_listed_count(path: Path) -> None:
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"")
+    assert SqliteInstrumentStore(path).listed_count() is None
+
+
+def test_the_listed_count_leaves_out_what_is_gone(store: SqliteInstrumentStore) -> None:
+    store.save([option(D1), index(D1)], morning(D1))
+    assert store.listed_count() == 2
+    store.save([index(D2)], morning(D2))
+    assert store.listed_count() == 1

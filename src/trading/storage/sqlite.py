@@ -109,6 +109,19 @@ class SqliteInstrumentStore(InstrumentStore):
             records=tuple(record for _, record in rows),
         )
 
+    def listed_count(self) -> int | None:
+        """Instruments listed in the latest snapshot, for the refresh guards; None if there is
+        no snapshot. Not for read-only stores."""
+        if not self._path.exists():
+            return None
+        with self._transaction(write=True) as db:  # an empty file left behind gets the schema
+            if db.execute("SELECT 1 FROM snapshot LIMIT 1").fetchone() is None:
+                return None
+            found = db.execute(
+                "SELECT COUNT(*) FROM instrument WHERE replaced_seq IS NULL AND valid_to IS NULL"
+            ).fetchone()
+        return int(found[0])
+
     def save(self, records: Sequence[InstrumentRecord], taken_at: datetime) -> str:
         if taken_at.utcoffset() is None:
             raise StorageError("taken_at needs a timezone")

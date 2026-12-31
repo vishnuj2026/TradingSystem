@@ -1,7 +1,8 @@
 # Runbook: M1 real login (run by the owner)
 
-Status: DRAFT, 30 December 2026. The login command exists (P1-10, step A) and has run only against
-fakes. It awaits your review. Decisions 37, 46 and 54.
+Status: DRAFT, 31 December 2026. Step A of the login command (P1-10) has run once against the real
+broker. Step B (`--snapshot`) has run only against fakes and awaits your review. Decisions 37, 46,
+54 and 55.
 
 **Calendar deadline:** calendar files covering 2028 must be added before **2 November 2027**. After
 that, paper and live refuse to start (P1-8, not built yet).
@@ -74,6 +75,15 @@ In the window of section 2, from the repository folder:
    logs out.
 6. **Close the window.**
 
+**Snapshot instead of raw files (step B, not yet the default):**
+
+```
+.venv\Scripts\python.exe -m trading.tools.login --snapshot
+```
+
+It parses the four dumps and saves one snapshot to `data/reference/instruments.sqlite`
+(`--reference-db PATH` for another file), and writes no raw file. It prints the same lines.
+
 It prints only the login page line, the prompt, the state, the expiry time and, on failure, the
 error type:
 
@@ -85,6 +95,10 @@ error type:
 | `LoginFailed (...)` | log in again with a new redirect |
 | `ResponseTooLarge` | a safety limit, not necessarily a fault: it is raised only after looking at the real size. Report it |
 | `TransportError`, `RateLimited` | the call failed; nothing was saved |
+| `LoadError` | a dump or the index link file cannot be used, or over 0.1% of the rows were rejected; no snapshot |
+| `EmptyExchange` | one of the four exchanges gave no instrument; no snapshot |
+| `CountDropped` | over 20% fewer instruments than in the last snapshot; no snapshot |
+| `StorageError` | the reference database cannot be read or written; no snapshot |
 
 If it reports that logout failed, or you closed the window before it finished, end the session with
 "logout from all devices" in Kite web (what the documentation calls a master logout); otherwise it

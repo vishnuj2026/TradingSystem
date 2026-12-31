@@ -1,4 +1,4 @@
-"""The owner's daily login command, P1-10 step A. A fake broker stands in for the network.
+"""The owner's daily login command, P1-10. A fake broker stands in for the network.
 
 The real transport, session manager and Zerodha provider run; only the HTTPS connection, the
 terminal and the clock are fakes. No test touches the network.
@@ -24,6 +24,8 @@ from urllib.parse import parse_qs
 import pytest
 
 from trading.core.clock import EXCHANGE_TZ, SimClock
+from trading.core.models import InstrumentSnapshot
+from trading.storage.sqlite import SqliteInstrumentStore
 from trading.tools import login
 
 NOW = datetime(2031, 3, 3, 8, 0, tzinfo=EXCHANGE_TZ)
@@ -152,10 +154,11 @@ class Run:
         self.terminal = Terminal()
         self.environ: Mapping[str, str] = ENVIRON
         self.code = -1
+        self.now = NOW
 
     def __call__(self, *argv: str) -> int:
         async def go() -> int:
-            clock = SimClock(NOW, lambda *_: None, lambda: False, lambda: None)
+            clock = SimClock(self.now, lambda *_: None, lambda: False, lambda: None)
             return await login.run(
                 argv,
                 environ=self.environ,
@@ -472,3 +475,141 @@ def test_main_runs_with_the_real_clock(
     captured = capsys.readouterr()
     assert captured.out == "error: ExtraArgument\n"
     assert captured.err == ""
+
+
+# --- Step B: one snapshot instead of the raw files --------------------------------------
+
+UNDERLYINGS = ("NIFTY", "BANKNIFTY", "SENSEX", "MADEUPCO")
+
+
+def serve_instruments(command: Run) -> None:
+    for name in EXCHANGES:
+        body = (ROOT / "tests" / "fixtures" / "instruments" / f"{name}.csv").read_bytes()
+        command.broker.replies[f"GET /instruments/{name}"] = (200, body)
+
+
+@pytest.fixture
+def refreshing(command: Run) -> Run:
+    links = command.root / "config" / "zerodha-index-links.yaml"
+    links.parent.mkdir()
+    links.write_bytes((ROOT / "config" / "zerodha-index-links.yaml").read_bytes())
+    serve_instruments(command)
+    return command
+
+
+def snapshot(command: Run, path: str = "data/reference/instruments.sqlite") -> InstrumentSnapshot:
+    store = SqliteInstrumentStore(command.root / path, read_only=True)
+    return store.load(None, UNDERLYINGS)
+
+
+def again(command: Run) -> None:
+    command.broker = Broker()
+    command.terminal = Terminal()
+    command.now = NOW.replace(day=NOW.day + 1)
+    serve_instruments(command)
+
+
+def test_a_snapshot_run_saves_one_snapshot_and_no_raw_file(refreshing: Run) -> None:
+    assert refreshing("--snapshot") == 0
+    assert refreshing.broker.calls == ALL_CALLS
+    assert refreshing.saved == []
+    assert len(snapshot(refreshing).records) > 0
+
+
+def test_a_snapshot_run_prints_the_same_lines(refreshing: Run) -> None:
+    refreshing("--snapshot")
+    assert refreshing.terminal.lines == [
+        f"login page: https://kite.zerodha.com/connect/login?v=3&api_key={KEY}",
+        "redirect URL or request token (hidden): ",
+        "state: VALID",
+        "expires: 2031-03-04 06:00 IST",
+        "state: EXPIRED",
+    ]
+
+
+def test_without_the_flag_no_database_is_made(refreshing: Run) -> None:
+    assert refreshing() == 0
+    assert len(refreshing.saved) == 4
+    assert not (refreshing.root / "data" / "reference").exists()
+
+
+def test_todays_raw_files_do_not_stop_a_snapshot(refreshing: Run) -> None:
+    assert refreshing() == 0
+    before = {path: path.read_bytes() for path in refreshing.saved}
+    refreshing.broker = Broker()
+    refreshing.terminal = Terminal()
+    serve_instruments(refreshing)
+    assert refreshing("--snapshot") == 0
+    assert {path: path.read_bytes() for path in refreshing.saved} == before
+
+
+def test_another_database_can_be_named(refreshing: Run) -> None:
+    assert refreshing("--snapshot", "--reference-db", "elsewhere/ref.sqlite") == 0
+    assert len(snapshot(refreshing, "elsewhere/ref.sqlite").records) > 0
+    assert not (refreshing.root / "data" / "reference").exists()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("--reference-db", "ref.sqlite"),
+        ("--snapshot", "--reference-db"),
+        ("--snapshot", "--reference-db", REDIRECT),
+        ("--snapshot", "--reference-db", ""),
+        ("--snapshot", REQUEST),
+        ("--snapshot", "--snapshot"),
+    ],
+)
+def test_other_arguments_are_refused_before_the_prompt(
+    refreshing: Run, argv: tuple[str, ...]
+) -> None:
+    assert refreshing(*argv) == 1
+    assert refreshing.terminal.lines == ["error: ExtraArgument"]
+    assert refreshing.broker.calls == []
+
+
+def test_a_missing_link_file_is_refused_before_the_prompt(refreshing: Run) -> None:
+    (refreshing.root / "config" / "zerodha-index-links.yaml").unlink()
+    assert refreshing("--snapshot") == 1
+    assert refreshing.terminal.lines == ["error: LoadError"]
+    assert refreshing.broker.calls == []
+
+
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        ((500, b"{}"), "TransportError"),
+        ((200, b"not,the,columns\n"), "LoadError"),
+        (None, "EmptyExchange"),
+    ],
+)
+def test_a_refused_refresh_keeps_the_earlier_snapshot_and_logs_out(
+    refreshing: Run, reply: tuple[int, bytes] | None, error: str
+) -> None:
+    assert refreshing("--snapshot") == 0
+    before = snapshot(refreshing)
+    again(refreshing)
+    if reply is None:
+        body = refreshing.broker.replies["GET /instruments/BFO"]
+        assert isinstance(body, tuple)
+        reply = (200, body[1].replace(b",BFO\r\n", b",X\r\n").replace(b",BFO\n", b",X\n"))
+    refreshing.broker.replies["GET /instruments/BFO"] = reply
+    assert refreshing("--snapshot") == 1
+    assert f"error: {error}" in refreshing.terminal.lines
+    assert refreshing.broker.calls[-1] == "DELETE /session/token"
+    assert snapshot(refreshing) == before
+
+
+def test_a_database_that_cannot_be_written_is_reported(refreshing: Run) -> None:
+    (refreshing.root / "data" / "reference" / "instruments.sqlite").mkdir(parents=True)
+    assert refreshing("--snapshot") == 1
+    assert "error: StorageError" in refreshing.terminal.lines
+    assert refreshing.broker.calls[-1] == "DELETE /session/token"
+
+
+def test_the_database_holds_no_secret(refreshing: Run) -> None:
+    assert refreshing("--snapshot") == 0
+    for path in refreshing.files():
+        body = path.read_bytes()
+        for value in (SECRET, REQUEST, ACCESS, REDIRECT, KEY):
+            assert value.encode() not in body

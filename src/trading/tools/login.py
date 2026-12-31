@@ -1,9 +1,12 @@
-"""The owner's daily login command (card P1-10, step A).
+"""The owner's daily login command (card P1-10).
 
     python -m trading.tools.login
+    python -m trading.tools.login --snapshot [--reference-db PATH]
 
-Logs in to Zerodha, checks the session, saves the four instrument dumps as received under
-data/samples/zerodha/ and logs out. Parsing and the instrument snapshot are step B.
+Logs in to Zerodha, checks the session, downloads the four instrument dumps and logs out. Without
+a flag the dumps are saved as received under data/samples/zerodha/ (step A, the default until the
+owner approves the change). With --snapshot they are parsed and saved as one snapshot in the
+reference database instead, and no raw file is written (step B).
 
 The access token is held in memory only. The redirect URL and the request token are typed at a
 hidden prompt: no argument or environment variable takes them. Printed: the login page line, the
@@ -28,12 +31,15 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from trading.core.bus import InProcessEventBus
 from trading.core.clock import EXCHANGE_TZ, RealClock
+from trading.core.config import StorageConfig
 from trading.core.env_secrets import EnvSecretsProvider
 from trading.core.errors import SafeMessageError
 from trading.core.events import SystemAlert
 from trading.core.interfaces import Clock, SecretNotFound
 from trading.core.log_setup import configure_logging, make_run_id
 from trading.core.types import Mode, SessionState
+from trading.instruments import refresh
+from trading.instruments.loaders.zerodha import EXCHANGES, load_index_links
 from trading.sessions.manager import (
     BrokerSessions,
     CredentialRole,
@@ -50,9 +56,10 @@ from trading.sessions.transport import (
 )
 from trading.sessions.zerodha import BROKER, ZerodhaLogin
 from trading.storage.audit import AuditLog
+from trading.storage.sqlite import SqliteInstrumentStore
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-EXCHANGES = ("NSE", "BSE", "NFO", "BFO")
+LINKS_FILE = Path("config") / "zerodha-index-links.yaml"
 LOGIN_PAGE = "https://kite.zerodha.com/connect/login"
 PROMPT = "redirect URL or request token (hidden): "
 MAX_INPUT = 4096
@@ -130,12 +137,20 @@ def parse_request_token(typed: str) -> str:
     return value
 
 
-def _preflight(
-    argv: Sequence[str], environ: Mapping[str, str], terminal: Terminal, folder: Path, day: date
-) -> None:
-    """Everything that can be refused before the prompt. No argument is ever repeated."""
-    if argv:
-        raise ExtraArgument("the command takes no arguments")
+def _reference_db(argv: Sequence[str]) -> Path | None:
+    """None for the default run (raw files), else where the snapshot goes."""
+    match list(argv):
+        case []:
+            return None
+        case ["--snapshot"]:
+            return Path(StorageConfig().reference_db)
+        case ["--snapshot", "--reference-db", path] if path and "://" not in path:
+            return Path(path)
+    raise ExtraArgument("the arguments are not --snapshot [--reference-db PATH]")
+
+
+def _preflight(environ: Mapping[str, str], terminal: Terminal) -> None:
+    """Everything that can be refused before the prompt."""
     if any(name.upper().startswith("TRADING_") for name in environ):
         raise TradingVariableSet("a TRADING_ variable is set")
     secrets = EnvSecretsProvider(environ)
@@ -146,6 +161,9 @@ def _preflight(
             raise MissingVariable("a DATA_ variable is not set") from None
     if not terminal.interactive():
         raise NotATerminal("the input cannot be hidden")
+
+
+def _not_saved_yet(folder: Path, day: date) -> None:
     for exchange in EXCHANGES:
         if any(folder.glob(f"instruments-{exchange}-{day.isoformat()}.csv*")):
             raise DumpAlreadySaved("today's dumps are already saved")
@@ -202,7 +220,12 @@ async def run(
     folder = root / "data" / "samples" / "zerodha"
     day = clock.now().astimezone(EXCHANGE_TZ).date()
     try:
-        _preflight(argv, environ, terminal, folder, day)
+        database = _reference_db(argv)  # first: no argument is ever repeated
+        _preflight(environ, terminal)
+        if database is None:
+            _not_saved_yet(folder, day)
+        else:
+            links = load_index_links(root / LINKS_FILE)
     except Exception as error:
         report(error)
         return 1
@@ -252,7 +275,11 @@ async def run(
             dumps[exchange] = await transport.instruments(exchange)
             if not dumps[exchange]:
                 raise EmptyDownload("a download was empty")
-        _save(folder, day, dumps)
+        if database is None:
+            _save(folder, day, dumps)
+        else:
+            store = SqliteInstrumentStore(root / database)
+            refresh.refresh(dumps, clock.now(), links, store)
         code = 0
     except (Exception, asyncio.CancelledError, KeyboardInterrupt) as error:
         report(error)
