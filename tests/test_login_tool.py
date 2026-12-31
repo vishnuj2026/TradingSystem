@@ -246,7 +246,9 @@ CHECKED = [
     "(the master's dates are kept)",
     "not checked: 0 outside the calendar; 3 with no expiry rule (trading day only); "
     "5 compared with calendar data the owner has not verified",
+    "skipped trading days: not checked (no earlier snapshot)",
 ]
+SINCE = "skipped trading days since the last snapshot (2031-03-03): "
 
 
 def logged(command: Run) -> str:
@@ -290,7 +292,7 @@ def test_keep_raw_also_saves_the_four_dumps(command: Run) -> None:
         path = command.root / "data" / "samples" / "zerodha" / f"instruments-{name}-2031-03-03.csv"
         assert path.read_bytes() == dump(name)
     saved = snapshot(command)
-    assert command.terminal.lines[-5:] == [
+    assert command.terminal.lines[-6:] == [
         f"snapshot saved: {saved.snapshot_id}, 13 instruments",
         RAW_SAVED,
         *CHECKED,
@@ -746,3 +748,67 @@ def test_without_a_calendar_the_snapshot_is_saved_and_the_check_is_reported_as_n
     assert "expiry check: not done (CalendarError)" in command.terminal.lines
     assert listed(command) == 13
     assert "alert: expiry check not done: CalendarError" in logged(command)
+
+
+# --- Skipped days and alerts (P1-4) -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("days", "found"),
+    [(1, "none"), (7, "4 (2031-03-04, 2031-03-05, 2031-03-06, 2031-03-07)")],
+)
+def test_skipped_trading_days_are_reported(command: Run, days: int, found: str) -> None:
+    assert command() == 0
+    again(command, days=days)
+    assert command() == 0
+    assert SINCE + found in command.terminal.lines
+    assert ("alert: skipped trading days: 4" in logged(command)) == (days == 7)
+
+
+def test_skipped_days_without_a_calendar_are_reported_as_not_checked(command: Run) -> None:
+    assert command() == 0
+    again(command)
+    for path in (command.root / "config" / "calendars").glob("*"):
+        path.unlink()
+    assert command() == 0
+    assert "skipped trading days: not checked (CalendarError)" in command.terminal.lines
+
+
+def test_a_good_run_raises_no_alert(command: Run) -> None:
+    assert command() == 0
+    assert "alert:" not in logged(command)
+
+
+@pytest.mark.parametrize(
+    ("call", "reply", "error"),
+    [
+        ("POST /session/token", (500, b"{}"), "LoginFailed"),
+        ("GET /instruments/NFO", (500, b"{}"), "TransportError"),
+        ("GET /instruments/BFO", (200, b""), "EmptyDownload"),
+        ("GET /instruments/BFO", (200, b"not,the,columns\n"), "LoadError"),
+    ],
+)
+def test_a_failed_or_refused_refresh_raises_an_alert(
+    command: Run, call: str, reply: tuple[int, bytes], error: str
+) -> None:
+    command.broker.replies[call] = reply
+    assert command() == 1
+    assert f"alert: no instrument snapshot: {error}" in logged(command)
+
+
+@pytest.mark.parametrize(
+    ("argv", "typed", "error"),
+    [((), "", "BadRedirectInput"), (("--nonsense",), REDIRECT, "ExtraArgument")],
+)
+def test_a_run_refused_before_any_call_raises_an_alert(
+    command: Run, argv: tuple[str, ...], typed: str, error: str
+) -> None:
+    command.terminal = Terminal(typed)
+    assert command(*argv) == 1
+    assert f"alert: no instrument snapshot: {error}" in logged(command)
+
+
+def test_a_failed_logout_after_a_saved_snapshot_is_not_a_missing_snapshot(command: Run) -> None:
+    command.broker.replies["DELETE /session/token"] = (500, b"{}")
+    assert command() == 1
+    assert "no instrument snapshot" not in logged(command)

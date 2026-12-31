@@ -5,7 +5,9 @@
 Logs in to Zerodha, checks the session, downloads the four instrument dumps and logs out. The
 dumps are parsed and saved as one snapshot in the reference database (--reference-db names
 another one). The expiries of the saved list are then checked against the calendar in
-config/calendars/. The raw files are written under data/samples/zerodha/ only with --keep-raw, or
+config/calendars/, and the trading days that have no snapshot of their own since the last one are
+named. A run that saves no snapshot publishes a SystemAlert; for now an alert only reaches the log
+file. The raw files are written under data/samples/zerodha/ only with --keep-raw, or
 when the snapshot is refused or fails, so that the problem can be looked at. A file that is
 already there is never overwritten.
 
@@ -26,13 +28,13 @@ import os
 import sys
 import warnings
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from trading.core.bus import InProcessEventBus
-from trading.core.calendar import load_calendar
+from trading.core.calendar import FileCalendar, load_calendar
 from trading.core.clock import EXCHANGE_TZ, RealClock
 from trading.core.config import StorageConfig
 from trading.core.env_secrets import EnvSecretsProvider
@@ -68,6 +70,7 @@ CALENDAR_DIR = Path("config") / "calendars"
 LOGIN_PAGE = "https://kite.zerodha.com/connect/login"
 PROMPT = "redirect URL or request token (hidden): "
 MAX_INPUT = 4096
+NO_PREVIOUS = "skipped trading days: not checked (no earlier snapshot)"
 
 _log = logging.getLogger(__name__)
 
@@ -201,26 +204,58 @@ def _save(folder: Path, day: date, dumps: Mapping[str, bytes]) -> None:
         raise
 
 
-def _check_expiries(
+def _check_snapshot(
     records: Sequence[InstrumentRecord],
+    previous: datetime | None,
     calendar_dir: Path,
     terminal: Terminal,
     clock: Clock,
     alert: Callable[[Severity, str], None],
 ) -> None:
     """Reports only: the snapshot is already saved, and the master's dates are used."""
-    try:
-        report = checks.check_expiries(records, load_calendar(calendar_dir), clock.now())
-    except Exception as error:
-        _log.error("the expiry check failed", exc_info=error)
-        terminal.show(f"expiry check: not done ({type(error).__name__})")
-        alert(Severity.WARNING, f"expiry check not done: {type(error).__name__}")
-        return
-    for line in report.lines():
+
+    def show(line: str) -> None:
         terminal.show(line)
         _log.info("%s", line)
-    if report.flagged:
-        alert(Severity.WARNING, f"expiry check: {report.flagged} flagged")
+
+    def not_done(check: str, state: str, error: Exception) -> None:
+        _log.error("the %s failed", check, exc_info=error)
+        show(f"{check}: {state} ({type(error).__name__})")
+        alert(Severity.WARNING, f"{check} {state}: {type(error).__name__}")
+
+    def expiries(calendar: FileCalendar) -> None:
+        report = checks.check_expiries(records, calendar, clock.now())
+        for line in report.lines():
+            show(line)
+        if report.flagged:
+            alert(Severity.WARNING, f"expiry check: {report.flagged} flagged")
+
+    def skipped(calendar: FileCalendar, since: datetime) -> None:
+        days = checks.skipped_days(calendar, since, clock.now())
+        show(checks.skipped_line(since, days))
+        if days:
+            alert(Severity.WARNING, f"skipped trading days: {len(days)}")
+
+    try:
+        calendar = load_calendar(calendar_dir)
+    except Exception as error:
+        not_done("expiry check", "not done", error)
+        if previous is None:
+            show(NO_PREVIOUS)
+        else:
+            not_done("skipped trading days", "not checked", error)
+        return
+    try:
+        expiries(calendar)
+    except Exception as error:
+        not_done("expiry check", "not done", error)
+    if previous is None:
+        show(NO_PREVIOUS)
+        return
+    try:
+        skipped(calendar, previous)
+    except Exception as error:
+        not_done("skipped trading days", "not checked", error)
 
 
 async def run(
@@ -254,6 +289,9 @@ async def run(
             SystemAlert(ts=clock.now(), severity=severity, message=message, module=__name__)
         )
 
+    def no_snapshot(error: BaseException) -> None:
+        alert(Severity.CRITICAL, f"no instrument snapshot: {type(error).__name__}")
+
     def report(error: BaseException) -> None:
         _log.error("the login command failed", exc_info=error)
         cause = error.failure if isinstance(error, SessionError) else None
@@ -268,6 +306,8 @@ async def run(
         links = load_index_links(root / LINKS_FILE)
     except Exception as error:
         report(error)
+        no_snapshot(error)
+        bus.dispatch_pending()
         return 1
 
     secrets = EnvSecretsProvider(environ)
@@ -298,6 +338,7 @@ async def run(
         return False
 
     code = 1
+    saved = False
     try:
         key = secrets.get(secret_name(CredentialRole.DATA, BROKER, "API_KEY"))
         terminal.show(f"login page: {LOGIN_PAGE}?{urlencode({'v': 3, 'api_key': key})}")
@@ -317,20 +358,24 @@ async def run(
                 raise EmptyDownload("a download was empty")
         store = SqliteInstrumentStore(root / database)
         try:
+            previous = store.latest_taken_at()
             done = refresh.refresh(dumps, clock.now(), links, store)
         except Exception:
             line, _ = _write_raw(folder, day, dumps)
             terminal.show(f"no snapshot: {line}")
             raise
+        saved = True
         terminal.show(f"snapshot saved: {done.snapshot_id}, {done.records} instruments")
         written = True
         if keep_raw:
             line, written = _write_raw(folder, day, dumps)
             terminal.show(line)
-        _check_expiries(done.listed, root / CALENDAR_DIR, terminal, clock, alert)
+        _check_snapshot(done.listed, previous, root / CALENDAR_DIR, terminal, clock, alert)
         code = 0 if written else 1
     except (Exception, asyncio.CancelledError, KeyboardInterrupt) as error:
         report(error)
+        if not saved:
+            no_snapshot(error)
     finally:
         if held():
             try:

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from trading.core.calendar import FileCalendar, load_calendar
+from trading.core.calendar import CalendarError, FileCalendar, load_calendar
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.models import InstrumentRecord
 from trading.core.types import InstrumentKind, future_id
@@ -149,3 +149,46 @@ def test_long_lists_are_cut(calendar: FileCalendar) -> None:
     last = checks.check_expiries(records, calendar, NOW).lines()[-1]
     assert last.count("2031-03-08") == checks.SHOWN == 5
     assert last.endswith("and 3 more")
+
+
+# --- Skipped trading days ---------------------------------------------------------------
+
+
+def at(month: int, number: int, hour: int = 9) -> datetime:
+    return datetime(2031, month, number, hour, tzinfo=EXCHANGE_TZ)
+
+
+@pytest.mark.parametrize(
+    ("previous", "now", "skipped"),
+    [
+        (at(3, 3), at(3, 3, 18), ()),
+        (at(3, 6), at(3, 7), ()),
+        (at(3, 7), at(3, 10), ()),  # a weekend
+        # 4 and 5 March are FAKE NSE holidays only: a day open on any exchange counts
+        (at(3, 3), at(3, 7), (day(3, 4), day(3, 5), day(3, 6))),
+        (at(2, 14), at(2, 18), (day(2, 16), day(2, 17))),  # 16 February: a FAKE Sunday session
+        # 20:00 UTC on the 5th is the 6th in India
+        (datetime(2031, 3, 5, 20, tzinfo=UTC), at(3, 10), (day(3, 7),)),
+    ],
+)
+def test_skipped_days_are_the_trading_days_in_between(
+    calendar: FileCalendar, previous: datetime, now: datetime, skipped: tuple[date, ...]
+) -> None:
+    assert checks.skipped_days(calendar, previous, now) == skipped
+
+
+def test_days_the_calendar_does_not_cover_are_an_error(calendar: FileCalendar) -> None:
+    with pytest.raises(CalendarError):
+        checks.skipped_days(calendar, datetime(2030, 12, 20, tzinfo=EXCHANGE_TZ), at(1, 3))
+
+
+def test_the_skipped_day_line() -> None:
+    since = "skipped trading days since the last snapshot (2031-03-03): "
+    assert checks.skipped_line(at(3, 3), ()) == since + "none"
+    assert checks.skipped_line(at(3, 3), (day(3, 6), day(3, 7))) == (
+        since + "2 (2031-03-06, 2031-03-07)"
+    )
+    many = tuple(day(4, n) for n in range(1, 9))
+    line = checks.skipped_line(at(3, 3), many)
+    assert line.startswith(since + "8 (2031-04-01, ")
+    assert line.endswith("2031-04-05 and 3 more)")

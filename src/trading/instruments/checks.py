@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from trading.core.calendar import CalendarError, FileCalendar
 from trading.core.clock import EXCHANGE_TZ
@@ -107,6 +107,32 @@ def check_expiries(
     return ExpiryReport(
         len(expiries), tuple(mismatches), tuple(closed), no_rule, not_covered, unverified
     )
+
+
+def skipped_days(calendar: FileCalendar, previous: datetime, now: datetime) -> tuple[date, ...]:
+    """Trading days strictly between the previous snapshot's date and today (IST): days without
+    a list of their own. A trading day has a session on any exchange of the calendar. Raises
+    CalendarError if the calendar does not cover one of the days."""
+    exchanges = [f.subject for f in calendar.provenance if f.covers_from is not None]
+    if not exchanges:
+        raise CalendarError("there is no sessions file in the calendar")
+    today = now.astimezone(EXCHANGE_TZ).date()
+    day = previous.astimezone(EXCHANGE_TZ).date() + timedelta(days=1)
+    found: list[date] = []
+    while day < today:
+        if any([calendar.session(exchange, day) for exchange in exchanges]):
+            found.append(day)
+        day += timedelta(days=1)
+    return tuple(found)
+
+
+def skipped_line(previous: datetime, days: Sequence[date]) -> str:
+    since = previous.astimezone(EXCHANGE_TZ).date()
+    start = f"skipped trading days since the last snapshot ({since}): "
+    if not days:
+        return start + "none"
+    more = f" and {len(days) - SHOWN} more" if len(days) > SHOWN else ""
+    return f"{start}{len(days)} ({', '.join(str(d) for d in days[:SHOWN])}{more})"
 
 
 def _within(span: tuple[date, date] | None, day: date) -> bool:
