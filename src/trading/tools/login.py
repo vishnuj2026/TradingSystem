@@ -4,14 +4,15 @@
 
 Logs in to Zerodha, checks the session, downloads the four instrument dumps and logs out. The
 dumps are parsed and saved as one snapshot in the reference database (--reference-db names
-another one). The raw files are written under data/samples/zerodha/ only with --keep-raw, or
+another one). The expiries of the saved list are then checked against the calendar in
+config/calendars/. The raw files are written under data/samples/zerodha/ only with --keep-raw, or
 when the snapshot is refused or fails, so that the problem can be looked at. A file that is
 already there is never overwritten.
 
 The access token is held in memory only. The redirect URL and the request token are typed at a
 hidden prompt: no argument or environment variable takes them. Printed: the login page line, the
-prompt, the state, the expiry, error type names, the snapshot id and number of instruments, and
-what became of the raw files. Nothing else.
+prompt, the state, the expiry, error type names, the snapshot id and number of instruments, what
+became of the raw files, and the report of the checks. Nothing else.
 """
 
 from __future__ import annotations
@@ -24,13 +25,14 @@ import logging
 import os
 import sys
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from trading.core.bus import InProcessEventBus
+from trading.core.calendar import load_calendar
 from trading.core.clock import EXCHANGE_TZ, RealClock
 from trading.core.config import StorageConfig
 from trading.core.env_secrets import EnvSecretsProvider
@@ -38,8 +40,9 @@ from trading.core.errors import SafeMessageError
 from trading.core.events import SystemAlert
 from trading.core.interfaces import Clock, SecretNotFound
 from trading.core.log_setup import configure_logging, make_run_id
-from trading.core.types import Mode, SessionState
-from trading.instruments import refresh
+from trading.core.models import InstrumentRecord
+from trading.core.types import Mode, SessionState, Severity
+from trading.instruments import checks, refresh
 from trading.instruments.loaders.zerodha import EXCHANGES, load_index_links
 from trading.sessions.manager import (
     BrokerSessions,
@@ -61,6 +64,7 @@ from trading.storage.sqlite import SqliteInstrumentStore
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 LINKS_FILE = Path("config") / "zerodha-index-links.yaml"
+CALENDAR_DIR = Path("config") / "calendars"
 LOGIN_PAGE = "https://kite.zerodha.com/connect/login"
 PROMPT = "redirect URL or request token (hidden): "
 MAX_INPUT = 4096
@@ -197,6 +201,28 @@ def _save(folder: Path, day: date, dumps: Mapping[str, bytes]) -> None:
         raise
 
 
+def _check_expiries(
+    records: Sequence[InstrumentRecord],
+    calendar_dir: Path,
+    terminal: Terminal,
+    clock: Clock,
+    alert: Callable[[Severity, str], None],
+) -> None:
+    """Reports only: the snapshot is already saved, and the master's dates are used."""
+    try:
+        report = checks.check_expiries(records, load_calendar(calendar_dir), clock.now())
+    except Exception as error:
+        _log.error("the expiry check failed", exc_info=error)
+        terminal.show(f"expiry check: not done ({type(error).__name__})")
+        alert(Severity.WARNING, f"expiry check not done: {type(error).__name__}")
+        return
+    for line in report.lines():
+        terminal.show(line)
+        _log.info("%s", line)
+    if report.flagged:
+        alert(Severity.WARNING, f"expiry check: {report.flagged} flagged")
+
+
 async def run(
     argv: Sequence[str],
     *,
@@ -222,6 +248,11 @@ async def run(
         return 1
     bus = InProcessEventBus(lambda fault: _log.error("an event handler failed"))
     bus.subscribe(SystemAlert, lambda alert: _log.error("alert: %s", alert.message))
+
+    def alert(severity: Severity, message: str) -> None:
+        bus.publish(
+            SystemAlert(ts=clock.now(), severity=severity, message=message, module=__name__)
+        )
 
     def report(error: BaseException) -> None:
         _log.error("the login command failed", exc_info=error)
@@ -296,6 +327,7 @@ async def run(
         if keep_raw:
             line, written = _write_raw(folder, day, dumps)
             terminal.show(line)
+        _check_expiries(done.listed, root / CALENDAR_DIR, terminal, clock, alert)
         code = 0 if written else 1
     except (Exception, asyncio.CancelledError, KeyboardInterrupt) as error:
         report(error)

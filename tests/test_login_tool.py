@@ -18,7 +18,7 @@ import sys
 import threading
 import warnings
 from collections.abc import Callable, Iterator, Mapping
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -194,10 +194,31 @@ def command(tmp_path: Path) -> Run:
     links = tmp_path / "config" / "zerodha-index-links.yaml"
     links.parent.mkdir()
     links.write_bytes((ROOT / "config" / "zerodha-index-links.yaml").read_bytes())
+    calendar_files(tmp_path)
     return Run(tmp_path)
 
 
 UNDERLYINGS = ("NIFTY", "BANKNIFTY", "SENSEX", "MADEUPCO")
+
+
+def calendar_files(root: Path, *, weekly: str = "thursday", nifty: bool = True) -> None:
+    """Made-up calendar data in the test's own folder: every weekday of 2031 is a trading day."""
+    folder = root / "config" / "calendars"
+    folder.mkdir(parents=True, exist_ok=True)
+    for exchange in ("NSE", "BSE"):
+        (folder / f"sessions-{exchange}.yaml").write_text(
+            "kind: sessions\nversion: '1'\n"
+            f"exchange: {exchange}\ncovers: {{from: 2031-01-01, to: 2031-12-31}}\n"
+            "weekend: [saturday, sunday]\nregular: {open: '10:00', close: '16:00'}\n"
+            "holidays: []\n",
+            encoding="utf-8",
+        )
+    if nifty:
+        (folder / "expiry-NIFTY.yaml").write_text(
+            "kind: expiry_rules\nversion: '1'\nunderlying: NIFTY\nexchange: NSE\n"
+            f"rules:\n  - {{effective_from: 2031-01-01, weekly: {weekly}, monthly: {weekly}}}\n",
+            encoding="utf-8",
+        )
 
 
 def snapshot(command: Run, path: str = "data/reference/instruments.sqlite") -> InstrumentSnapshot:
@@ -220,6 +241,21 @@ RAW_SAVED = "raw dumps saved to data/samples/zerodha/"
 RAW_THERE = "today's raw dumps are already there, nothing was written"
 
 
+CHECKED = [
+    "expiry check: 5 expiries; 0 off the calendar rule, 0 not on a trading day "
+    "(the master's dates are kept)",
+    "not checked: 0 outside the calendar; 3 with no expiry rule (trading day only); "
+    "5 compared with calendar data the owner has not verified",
+]
+
+
+def logged(command: Run) -> str:
+    return "".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((command.root / "data" / "logs").glob("login-*.jsonl"))
+    )
+
+
 # --- The full run -----------------------------------------------------------------------
 
 
@@ -240,6 +276,7 @@ def test_the_printed_output(command: Run) -> None:
         "state: VALID",
         "expires: 2031-03-04 06:00 IST",
         f"snapshot saved: {saved.snapshot_id}, 13 instruments",
+        *CHECKED,
         "state: EXPIRED",
     ]
 
@@ -253,9 +290,10 @@ def test_keep_raw_also_saves_the_four_dumps(command: Run) -> None:
         path = command.root / "data" / "samples" / "zerodha" / f"instruments-{name}-2031-03-03.csv"
         assert path.read_bytes() == dump(name)
     saved = snapshot(command)
-    assert command.terminal.lines[-3:] == [
+    assert command.terminal.lines[-5:] == [
         f"snapshot saved: {saved.snapshot_id}, 13 instruments",
         RAW_SAVED,
+        *CHECKED,
         "state: EXPIRED",
     ]
 
@@ -685,3 +723,26 @@ def test_no_file_of_a_snapshot_run_holds_a_secret(command: Run, refused: bool) -
         body = path.read_bytes()
         for value in (SECRET, REQUEST, ACCESS, REDIRECT, KEY):
             assert value.encode() not in body
+
+
+# --- Checks on the saved list (P1-4) ----------------------------------------------------
+
+
+def test_an_expiry_off_the_rule_is_reported_and_the_date_is_kept(command: Run) -> None:
+    calendar_files(command.root, weekly="wednesday")
+    assert command() == 0
+    assert "off the rule: NFO NIFTY 2031-03-06, NFO NIFTY 2031-03-27" in command.terminal.lines
+    assert "alert: expiry check: 2 flagged" in logged(command)
+    expiries = {r.expiry for r in snapshot(command).records if r.underlying == "NIFTY"}
+    assert date(2031, 3, 6) in expiries
+
+
+def test_without_a_calendar_the_snapshot_is_saved_and_the_check_is_reported_as_not_done(
+    command: Run,
+) -> None:
+    for path in (command.root / "config" / "calendars").glob("*"):
+        path.unlink()
+    assert command() == 0
+    assert "expiry check: not done (CalendarError)" in command.terminal.lines
+    assert listed(command) == 13
+    assert "alert: expiry check not done: CalendarError" in logged(command)

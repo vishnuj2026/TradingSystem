@@ -53,6 +53,7 @@ class RefreshStore(Protocol):
 class Refreshed:
     snapshot_id: str
     records: int
+    listed: tuple[InstrumentRecord, ...]  # what was saved, for the checks that follow
 
 
 def refresh(
@@ -79,4 +80,5 @@ def refresh(
     previous = store.listed_count()
     if previous is not None and len(result.records) < previous * (1 - MAX_COUNT_DROP):
         raise CountDropped(f"the total dropped by more than {MAX_COUNT_DROP}")
-    return Refreshed(store.save(result.records, taken_at), len(result.records))
+    snapshot_id = store.save(result.records, taken_at)
+    return Refreshed(snapshot_id, len(result.records), result.records)
