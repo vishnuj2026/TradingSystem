@@ -10,7 +10,11 @@ login command does (a hidden prompt for the redirect URL) and always logs out.
 longest range one request returns in full, how far back it goes and what a candle looks like. It
 prints counts, dates and times of day, and notes the longest range it proved. `fetch` asks for the
 history, newest first, in ranges no longer than that, and does not ask again for days it has saved.
-Without --from it goes back until 60 days in a row hold no candle.
+Without --from it goes back until 60 days in a row hold no candle. It warns of a range, other
+than the oldest, whose first candle is more than 5 days after its start, or that has none.
+
+The session setup below repeats that of tools/login.py on purpose: the two commands share the
+refusals (`preflight`), not the wiring.
 
 Every response is saved under data/history/zerodha/ as received and is never overwritten. The
 files are private: they are never committed or redistributed (decision 51). Nothing is converted
@@ -77,7 +81,7 @@ PROBE_SUMMARY = "probe.json"
 RANGE_TRIALS = (30, 60, 90, 180, 365)  # days in one request
 YEARS_BACK = (1, 2, 3, 5, 7, 10, 15)
 SAMPLE_DAYS = 7
-SLACK_DAYS = 7  # a whole range may begin or end this far inside, for weekends and holidays
+SLACK_DAYS = 5  # a range may begin or end this far inside, for weekends and holidays
 EMPTY_STOP_DAYS = 60  # this long without a candle is taken to be the end of the history
 EARLIEST = date(2000, 1, 1)  # a bound on the walk back
 
@@ -330,6 +334,17 @@ def _saved_ranges(folder: Path) -> list[tuple[date, date, Path]]:
     return sorted(found)
 
 
+def _late_start(index: Index, start: date, end: date, answer: Candles) -> str | None:
+    """The warning for a range whose candles begin late, as a cut or missing answer would."""
+    said = f"warning: {index.name}: the request from {start} to {end} has"
+    if not answer.times:
+        return f"{said} no candles" if (end - start).days + 1 > SLACK_DAYS else None
+    late = (answer.first - start).days
+    if late <= SLACK_DAYS:
+        return None
+    return f"{said} its first candle on {answer.first}, {late} days after the start"
+
+
 async def _fetch_index(
     transport: KiteMarketData,
     index: Index,
@@ -348,6 +363,8 @@ async def _fetch_index(
     count, empty_days = 0, 0
     oldest: date | None = None
     complete = True
+    warnings = 0
+    held_back: list[str] = []  # shown only if older candles follow: the oldest range starts late
     while end >= floor and (options.start is not None or empty_days < EMPTY_STOP_DAYS):
         covering = next((item for item in saved if item[0] <= end <= item[1]), None)
         if covering is not None:
@@ -374,17 +391,24 @@ async def _fetch_index(
                     raise
                 complete = False
                 break
+        warning = _late_start(index, start, end, answer)
         if answer.times:
+            for line in held_back:
+                show(line)
+            warnings += len(held_back)
+            held_back.clear()
             count += len(answer.times)
             oldest = answer.first if oldest is None else min(oldest, answer.first)
             empty_days = 0
         else:
             empty_days += (end - start).days + 1
+        if warning is not None:
+            held_back.append(warning)
         end = start - timedelta(days=1)
     if oldest is None:
         show(f"{index.name}: no candles")
         return False
-    show(f"{index.name}: {count} candles saved, the oldest on {oldest}")
+    show(f"{index.name}: {count} candles saved, the oldest on {oldest}, warnings: {warnings}")
     return complete
 
 

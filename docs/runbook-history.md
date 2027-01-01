@@ -59,7 +59,7 @@ For each index it asks, in about a dozen requests:
 | `N years ago: ...` | how far back the history goes |
 | `largest range proven: N days` | the range the fetch will use |
 
-"Whole range" allows up to 7 missing days at either end, for weekends and holidays. A limit of the
+"Whole range" allows up to 5 missing days at either end, for weekends and holidays. A limit of the
 API may show as a failed request instead of a shorter answer; either is a result.
 
 ## 5. The fetch
@@ -76,6 +76,14 @@ Options: `--from 2026-01-01`, `--to 2026-12-31` (no later than yesterday), `--re
 - After a failed request, run the same command again. Days already saved are not asked again. This
   includes saved answers with no candle: to ask for those again, delete their files.
 - One run cannot show whether Zerodha revises past candles later. That stays open.
+
+**Warnings.** `warning: NIFTY50: the request from S to E has its first candle on F, N days after
+the start` means more than 5 days at the start of that range hold no candle. A weekend with
+holidays explains 5 days at most, so the answer may have been cut short, or the data has a hole.
+`... has no candles` is the same for a whole range. The oldest range is not warned of: the history
+begins inside it. The number is repeated at the end of each index's `candles saved` line. The files
+are kept as received. To ask again for a range, delete its file and run the fetch again. Report
+warnings. A fetch run again repeats them from the saved files.
 
 ## 6. The files
 

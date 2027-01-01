@@ -75,6 +75,7 @@ class Broker:
         self.max_days = 10_000  # a longer range gets a client error
         self.keeps_days = 10_000  # a longer range is silently cut to its newest part
         self.replies: dict[int, tuple[int, bytes] | BaseException] = {}  # by candle request
+        self.hole: tuple[date, date] | None = None  # days it has no candles for
 
     def __call__(self, host: str, timeout: float, context: ssl.SSLContext) -> Connection:
         assert host == "api.kite.trade"
@@ -104,11 +105,16 @@ class Broker:
         if days > self.max_days:
             return Reply(400, b'{"status": "error", "error_type": "InputException"}')
         start = max(start, self.history[token], end - timedelta(days=self.keeps_days - 1))
-        return Reply(200, body(start, end))
+        return Reply(200, body(start, end, self.hole))
 
 
-def body(start: date, end: date) -> bytes:
-    return json.dumps({"status": "success", "data": {"candles": candles(start, end)}}).encode()
+def body(start: date, end: date, hole: tuple[date, date] | None = None) -> bytes:
+    rows = [
+        row
+        for row in candles(start, end)
+        if hole is None or not hole[0] <= date.fromisoformat(str(row[0])[:10]) <= hole[1]
+    ]
+    return json.dumps({"status": "success", "data": {"candles": rows}}).encode()
 
 
 class Connection:
@@ -289,6 +295,19 @@ def test_a_probe_without_candles_fails(command: Run) -> None:
     assert_logged_out(command)
 
 
+@pytest.mark.parametrize(
+    ("oldest", "said"),
+    [(date(2031, 2, 6), "the whole range"), (date(2031, 2, 7), "not the whole range")],
+)
+def test_a_whole_range_may_start_five_days_late_and_no_more(
+    command: Run, oldest: date, said: str
+) -> None:
+    command.broker.history[NIFTY] = oldest  # the 30 day window starts on 2031-02-01
+    command("probe")
+    line = f"NIFTY50 30 days in one request: {said}, {oldest} to 2031-02-28"
+    assert line in command.terminal.lines
+
+
 # --- The fetch --------------------------------------------------------------------------
 
 
@@ -309,7 +328,50 @@ def test_the_fetch_goes_back_until_there_is_nothing_older(command: Run) -> None:
     assert_logged_out(command)
     assert_nothing_secret(command)
     count = len(candles(START, YESTERDAY))
-    assert f"NIFTY50: {count} candles saved, the oldest on 2030-06-03" in command.terminal.lines
+    assert (
+        f"NIFTY50: {count} candles saved, the oldest on 2030-06-03, warnings: 0"
+        in command.terminal.lines
+    )
+    assert "warning:" not in command.output  # the oldest range starts late, as expected
+
+
+LATE = (
+    "warning: NIFTY50: the request from 2030-12-31 to 2031-01-29 has its first candle on "
+    "2031-01-06, 6 days after the start"
+)
+
+
+def test_a_late_first_candle_is_warned_of_and_counted(command: Run) -> None:
+    command.proven()
+    command.broker.hole = (date(2030, 12, 31), date(2031, 1, 3))
+    argv = ("fetch", "--from", "2030-11-01", "--to", "2031-02-28")
+    assert command(*argv) == 0
+    assert LATE in command.terminal.lines
+    assert command.output.count("warning: NIFTY50") == 1
+    assert ", warnings: 1" in command.output
+
+    command.again()  # from the saved files
+    command(*argv)
+    assert command.broker.asked == []
+    assert LATE in command.terminal.lines
+
+
+def test_five_days_are_not_warned_of(command: Run) -> None:
+    command.proven()
+    command.broker.hole = (date(2031, 1, 1), date(2031, 1, 3))  # the next candle is on the 6th
+    assert command("fetch", "--from", "2030-11-01", "--to", "2031-03-01") == 0
+    assert "warning:" not in command.output
+
+
+def test_a_range_without_candles_between_others_is_warned_of(command: Run) -> None:
+    command.proven()
+    command.broker.hole = (date(2030, 12, 31), date(2031, 1, 29))
+    assert command("fetch", "--from", "2030-11-01", "--to", "2031-02-28") == 0
+    assert (
+        "warning: NIFTY50: the request from 2030-12-31 to 2031-01-29 has no candles"
+        in command.terminal.lines
+    )
+    assert ", warnings: 1" in command.output
 
 
 def test_each_index_uses_its_own_proven_range(command: Run) -> None:
