@@ -7,7 +7,7 @@ Agents never run it against Zerodha and never use live credentials. You run it y
 never paste a key, secret, token, password or one-time code into a chat, an issue, a file in this
 repository or a screenshot.
 
-It gets 1-minute candles of **NIFTY 50** and **India VIX** and saves each response as received. It
+It gets 1-minute candles of **NIFTY 50**, **India VIX** and **SENSEX** and saves each response as received. It
 converts nothing and stores nothing else: that is step B, written after we have seen what the probe
 says.
 
@@ -15,7 +15,7 @@ says.
 
 - A Kite Connect app with historical data.
 - A snapshot in `data/reference/instruments.sqlite`, made by the login command
-  ([runbook-m1-login.md](runbook-m1-login.md), section 3). The two index tokens are read from it.
+  ([runbook-m1-login.md](runbook-m1-login.md), section 3). The three index tokens are read from it.
 
 ## 2. A separate window and the environment variables
 
@@ -66,6 +66,10 @@ API may show as a failed request instead of a shorter answer; either is a result
 2015-01-09; 375 candles a day from 09:15 to 15:29, stamped with the start of the minute; six values
 per candle; index volume zero; 60 days per request worked and 90 failed with `TransportError`.
 
+**SENSEX was added after that run** and has not been probed. Run the probe again first: a fetch with
+the old `probe.json` stops with `NoProbe`. The fetch then asks only for days not yet saved, which for
+NIFTY 50 and India VIX means days after the last run.
+
 ## 5. The fetch
 
 ```
@@ -92,7 +96,8 @@ warnings. A fetch run again repeats them from the saved files.
 ## 6. The files
 
 Under `data/history/zerodha/` (ignored by git): `probe.json`, `probe/<run>/` and
-`minute/NIFTY50/`, `minute/INDIAVIX/`. A response that was not understood is saved with the ending
+`minute/NIFTY50/`, `minute/INDIAVIX/`,
+`minute/SENSEX/`. A response that was not understood is saved with the ending
 `.unexpected`. A saved response is never overwritten.
 
 **These files are private (decision 51): never commit, paste or redistribute them.**

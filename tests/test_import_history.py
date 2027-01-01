@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2031, 3, 3, 8, 0, tzinfo=EXCHANGE_TZ)  # a Monday
 TODAY = NOW.date()
 YESTERDAY = TODAY - timedelta(days=1)
-NIFTY, VIX = "102", "105"  # the tokens of the made-up NSE dump
+NIFTY, VIX, SENSEX = "102", "105", "202"  # the tokens of the made-up NSE and BSE dumps
 START = date(2030, 6, 3)  # the fake broker holds nothing older
 
 
@@ -71,7 +71,7 @@ class Broker:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.asked: list[tuple[str, date, date]] = []  # token, from, to
-        self.history = {NIFTY: START, VIX: START}
+        self.history = {NIFTY: START, VIX: START, SENSEX: START}
         self.max_days = 10_000  # a longer range gets a client error
         self.keeps_days = 10_000  # a longer range is silently cut to its newest part
         self.replies: dict[int, tuple[int, bytes] | BaseException] = {}  # by candle request
@@ -176,12 +176,12 @@ class Run:
         names = sorted(path.stem for path in (self.history / "minute" / index).glob("*.json"))
         return [(date.fromisoformat(n[:10]), date.fromisoformat(n[11:])) for n in names]
 
-    def proven(self, nifty: int = 30, vix: int = 30) -> None:
+    def proven(self, nifty: int = 30, vix: int = 30, sensex: int = 30) -> None:
         """As a finished probe leaves it."""
         self.history.mkdir(parents=True, exist_ok=True)
+        days = {"NIFTY50": nifty, "INDIAVIX": vix, "SENSEX": sensex}
         (self.history / "probe.json").write_text(
-            json.dumps({"largest_range_days": {"NIFTY50": nifty, "INDIAVIX": vix}}),
-            encoding="utf-8",
+            json.dumps({"largest_range_days": days}), encoding="utf-8"
         )
 
 
@@ -260,7 +260,7 @@ def test_the_probe_reports_what_it_saw(command: Run) -> None:
     assert_logged_out(command)
     assert_nothing_secret(command)
     summary = json.loads((command.history / "probe.json").read_text(encoding="utf-8"))
-    assert summary == {"largest_range_days": {"NIFTY50": 180, "INDIAVIX": 365}}
+    assert summary == {"largest_range_days": {"NIFTY50": 180, "INDIAVIX": 365, "SENSEX": 180}}
 
 
 def test_the_probe_saves_each_response_unchanged(command: Run) -> None:
@@ -314,7 +314,7 @@ def test_a_whole_range_may_start_five_days_late_and_no_more(
 def test_the_fetch_goes_back_until_there_is_nothing_older(command: Run) -> None:
     command.proven()
     assert command("fetch") == 0
-    for token, name in ((NIFTY, "NIFTY50"), (VIX, "INDIAVIX")):
+    for token, name in ((NIFTY, "NIFTY50"), (VIX, "INDIAVIX"), (SENSEX, "SENSEX")):
         windows = requests(command.broker, token)
         assert command.saved(name) == windows
         assert contiguous(windows)
@@ -478,7 +478,17 @@ def test_an_index_with_nothing_proven_is_skipped(command: Run) -> None:
     command.proven(vix=0)
     assert command("fetch", "--from", "2031-02-01") == 1
     assert "INDIAVIX: skipped, the probe proved no range" in command.terminal.lines
-    assert {token for token, _, _ in command.broker.asked} == {NIFTY}
+    assert {token for token, _, _ in command.broker.asked} == {NIFTY, SENSEX}
+
+
+def test_a_probe_from_before_an_index_was_added_is_not_enough(command: Run) -> None:
+    command.history.mkdir(parents=True)
+    (command.history / "probe.json").write_text(
+        json.dumps({"largest_range_days": {"NIFTY50": 60, "INDIAVIX": 60}}), encoding="utf-8"
+    )
+    assert command("fetch") == 1
+    assert command.terminal.lines == ["error: NoProbe"]
+    assert command.broker.calls == []
 
 
 def test_an_index_missing_from_the_database(tmp_path: Path) -> None:

@@ -1,10 +1,10 @@
-# P2-6: Historical importer (NIFTY 1-minute, and India VIX)
+# P2-6: Historical importer (NIFTY, India VIX and SENSEX 1-minute)
 
 Status: approved with changes, 1 January 2027 (decisions 64 and 66). Step A is built (in review). Of
 step B the parser and checker are built (in review); writing to the store waits for P2-4.
 Needs: P2-4. Step A needs only what Phase 1 built.
 
-Goal: all the 1-minute NIFTY spot and India VIX history the API allows is stored, validated, with
+Goal: all the 1-minute NIFTY spot, India VIX and SENSEX spot history the API allows is stored, validated, with
 its source. The first target is 12 months.
 
 ## Blocked by
@@ -62,6 +62,10 @@ or that has none, is warned of and counted (decision 68). The session setup of
 No saved ranges overlap. The 10 days without a session are 2021-11-04, 2022-10-24, 2023-11-12,
 2024-01-20, 2024-03-02, 2024-05-18, 2024-11-01, 2025-10-21, 2026-02-01 and 2026-11-08: the calendar
 files do not list them as sessions. Whether they should is for the owner.
+
+**SENSEX** (`BSE:SENSEX`, added 1 January 2027 on the owner's word): checked against the BSE
+calendar. Its history has not been probed or fetched: everything verified above is about NIFTY 50
+and India VIX only.
 
 Option data from the third-party folder is not imported here: it waits for A-1.
 

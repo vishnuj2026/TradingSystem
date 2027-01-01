@@ -269,6 +269,7 @@ def test_the_report_gives_counts_and_dates(tree: Tree) -> None:
         "NIFTY50: before 2031-01-01 (calendar not available), weekend days with candles: 1: "
         "2030-12-28"
     ) in lines
+    assert "SENSEX: calendar: BSE, status: not given" in lines
     for price in ("100.05", "101.5", "99.25", "100.75"):
         assert price not in output
 

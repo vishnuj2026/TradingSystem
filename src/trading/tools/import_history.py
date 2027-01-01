@@ -3,8 +3,8 @@
     python -m trading.tools.import_history probe [--reference-db PATH]
     python -m trading.tools.import_history fetch [--from DATE] [--to DATE] [--reference-db PATH]
 
-Gets 1-minute candles of NIFTY 50 and India VIX from Zerodha's historical API. It logs in as the
-login command does (a hidden prompt for the redirect URL) and always logs out.
+Gets 1-minute candles of NIFTY 50, India VIX and SENSEX from Zerodha's historical API. It logs in
+as the login command does (a hidden prompt for the redirect URL) and always logs out.
 
 `probe` asks a few questions whose answers are not verified: whether the history can be had, the
 longest range one request returns in full, how far back it goes and what a candle looks like. It
@@ -100,6 +100,7 @@ class Index:
 INDICES = (
     Index("NIFTY50", InstrumentId("NSE:NIFTY50"), "NIFTY", "NSE"),
     Index("INDIAVIX", InstrumentId("NSE:INDIAVIX"), "INDIAVIX", "NSE"),
+    Index("SENSEX", InstrumentId("BSE:SENSEX"), "SENSEX", "BSE"),
 )
 
 
