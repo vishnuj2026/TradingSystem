@@ -161,3 +161,31 @@ def test_a_lot_size_must_be_a_whole_number_above_zero(value: str) -> None:
 def test_an_unknown_or_incomplete_lot_size_policy_is_refused(policy: str) -> None:
     with pytest.raises(ConfigError, match="lot_size_policy"):
         parse_config(f"{MINIMAL}lot_size_policy: {policy}\n")
+
+
+def test_the_hub_settings_have_defaults_and_can_be_set() -> None:
+    assert parse_config(MINIMAL).hub.model_dump() == {
+        "bar_grace_ms": 1000,
+        "recent_ticks": 1000,
+        "closed_bars": 500,
+        "quote_max_age_ms": 5000,
+    }
+    assert parse_config(MINIMAL + "hub:\n  closed_bars: 20\n").hub.closed_bars == 20
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "bar_grace_ms: -1",
+        "bar_grace_ms: 60000",
+        "recent_ticks: 0",
+        "recent_ticks: 1000001",
+        "closed_bars: 0",
+        "closed_bars: 1.5",
+        "quote_max_age_ms: 0",
+        "surprise: 1",
+    ],
+)
+def test_an_impossible_hub_setting_is_refused(line: str) -> None:
+    with pytest.raises(ConfigError, match="hub"):
+        parse_config(MINIMAL + f"hub:\n  {line}\n")

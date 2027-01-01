@@ -1,6 +1,6 @@
 # P2-2: Market data hub
 
-Status: approved, 1 January 2027 (decision 59). Not started.
+Status: built, 1 January 2027 (decisions 59 and 70). Not reviewed.
 Needs: P2-1.
 
 Goal: one place holds the session's market data and publishes closed bars.
@@ -35,6 +35,8 @@ Goal: one place holds the session's market data and publishes closed bars.
 - src/trading/app/engine.py (wire the hub for replay; every subscription states `critical`)
 - tests/test_hub.py, tests/test_engine.py
 - docs/design-spec.md 5.5, if the order rule or criticality is decided
+- Also touched: core/config.py (`HubConfig`), hub/bar_builder.py (`timeframe_length` made public),
+  app/fakes.py (the replay's exchange), tests/test_config.py
 
 Read first: CLAUDE.md, docs/design-spec.md 4.5, 5.5; docs/decisions.md (20, 21, 24).
 Do not change: contract files. The hub imports core, instruments and storage only.

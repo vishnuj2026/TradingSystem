@@ -18,15 +18,21 @@ import pytest
 
 from trading.app import cli
 from trading.app.engine import Engine, RunStatus, build_engine, log_file_path
-from trading.app.fakes import FAKE_START, FakeNotifier, fake_ticks
+from trading.app.fakes import FAKE_INSTRUMENT, FAKE_START, FakeNotifier, fake_ticks
 from trading.app.profiles import ProfileError, storage_namespace
 from trading.core.bus import InProcessEventBus
 from trading.core.clock import EXCHANGE_TZ, SimClock
 from trading.core.config import RunConfig, load_config
-from trading.core.events import Event, KillSwitchTriggered, SystemAlert, TickEvent
+from trading.core.events import (
+    BarEvent,
+    Event,
+    KillSwitchTriggered,
+    SystemAlert,
+    TickEvent,
+)
 from trading.core.log_setup import configure_logging
 from trading.core.models import InstrumentRecord
-from trading.core.types import InstrumentKind, Mode, Severity, cash_id
+from trading.core.types import InstrumentKind, Mode, Severity, Timeframe, cash_id
 from trading.storage.sqlite import SqliteInstrumentStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,6 +134,7 @@ def test_every_subscription_of_the_composition_root_states_its_critical_value(
     assert made == [
         ("KillSwitchTriggered", "Engine._on_kill_switch", True),
         ("Event", "FakeJournal.record", True),
+        ("TickEvent", "MarketDataHub.on_tick", True),
         ("TickEvent", "ToyStrategy.on_tick", False),
     ]
 
@@ -150,6 +157,18 @@ def test_ticks_pass_through_the_bus_and_a_timer_fires_at_its_simulated_time() ->
     events = list(engine.journal.events)
     assert [type(e).__name__ for e in events if e.ts == at(5)] == ["SystemAlert", "TickEvent"]
     assert engine.clock.now() == at(11)
+
+
+def test_the_hub_turns_the_replayed_ticks_into_bars() -> None:
+    engine = build(ticks=130)  # 09:15:00 to 09:17:09
+    engine.start()
+    minute = Timeframe("1m")
+    assert [bar.end_ts for bar in engine.hub.bars(FAKE_INSTRUMENT, minute, 10)] == [
+        at(60),
+        at(120),
+    ]
+    assert recorded(engine, BarEvent) == list(engine.hub.bars(FAKE_INSTRUMENT, minute, 10))
+    assert engine.hub.latest(FAKE_INSTRUMENT) == fake_ticks(130)[-1]
 
 
 def test_a_timer_that_keeps_registering_for_now_raises_after_1000_firings() -> None:

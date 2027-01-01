@@ -14,13 +14,14 @@ import asyncio
 import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
 from trading.app.fakes import (
     FAKE_START,
+    REPLAY_EXCHANGE,
     REPLAY_FEED,
     FakeJournal,
     FakeNotifier,
@@ -37,12 +38,14 @@ from trading.app.profiles import (
 from trading.core.bus import Fault, InProcessEventBus
 from trading.core.calendar import CalendarError, load_calendar
 from trading.core.clock import RealClock, SimClock
-from trading.core.config import RunConfig
+from trading.core.config import HubConfig, RunConfig
 from trading.core.errors import SafeMessageError
 from trading.core.events import Event, KillSwitchTriggered, SystemAlert, TickEvent
-from trading.core.interfaces import Clock
+from trading.core.interfaces import Calendar, Clock
 from trading.core.log_setup import make_run_id
-from trading.core.types import Mode, Severity
+from trading.core.models import TradingSession
+from trading.core.types import InstrumentId, Mode, Severity
+from trading.hub.hub import MarketDataHub
 from trading.storage.sqlite import SqliteInstrumentStore, StorageError
 
 MAX_TIMERS_WITHOUT_PROGRESS = 1000
@@ -82,6 +85,8 @@ class Engine:
         log_file: Path | None,
         ticks: Sequence[TickEvent],
         notifier: Notifier,
+        calendar: Calendar,
+        hub_settings: HubConfig,
     ) -> None:
         self.run_id = run_id
         self.log_file = log_file
@@ -98,11 +103,18 @@ class Engine:
             self._on_reporter_failed,
         )
         self.journal = FakeJournal()
+
+        def session_for(_instrument: InstrumentId, day: date) -> TradingSession | None:
+            return calendar.session(REPLAY_EXCHANGE, day)
+
+        self.hub = MarketDataHub(self.clock, self.bus, hub_settings, session_for)
         self.strategy = ToyStrategy()
 
         # Every subscription states `critical` (decision 21).
         self.bus.subscribe(KillSwitchTriggered, self._on_kill_switch, critical=True)
         self.bus.subscribe(Event, self.journal.record, critical=True)
+        # Before the strategies, so that they see the tick's data in the hub.
+        self.bus.subscribe(TickEvent, self.hub.on_tick, critical=True)
         self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
 
     def start(self) -> None:
@@ -228,12 +240,18 @@ def build_engine(
         raise ProfileError(
             f"not implemented: a backtest takes only feed '{REPLAY_FEED}' and no strategies"
         )
+    try:
+        calendar = load_calendar(Path(config.calendar_dir))
+    except CalendarError as error:
+        raise ProfileError(f"{config.mode} cannot start: {error}") from None
     run_id = _new_run_id(config.mode)
     return Engine(
         run_id=run_id,
         log_file=log_file_path(config, run_id),
         ticks=fake_ticks(_TOY_TICKS) if ticks is None else ticks,
         notifier=FakeNotifier() if notifier is None else notifier,
+        calendar=calendar,
+        hub_settings=config.hub,
     )
 
 

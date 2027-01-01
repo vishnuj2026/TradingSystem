@@ -357,6 +357,13 @@ Owner and architect. Where one of these changes the specification, the specifica
 69. The history checker assumes 09:15 to 15:30 for days the calendar does not cover (before 2021),
     and refuses a day the calendar calls non-trading even when it has candles. Proposed, for the
     owner's review.
+70. The market data hub (card P2-2), proposed for the owner's review. Bars that close together are
+    published lower timeframe first, then by instrument id. Only a tick of the clock's day, inside
+    its exchange's session and with a positive price, is served or built into bars; the others are
+    counted. Higher timeframes are registered before the first tick, and every one is built for
+    every instrument that ticks. The replay keeps NSE hours until instruments come from the master,
+    so a backtest now needs the calendar. Defaults in `hub` (grace 1,000 ms, quote age 5,000 ms,
+    1,000 recent ticks, 500 closed bars) are placeholders, not measurements.
 
 ## Open decisions
 

@@ -14,6 +14,8 @@ from trading.core.events import Event, TickEvent
 from trading.core.types import BrokerName, cash_id
 
 REPLAY_FEED = "replay"
+# Whose hours the replayed instruments keep, until they come from the instrument master.
+REPLAY_EXCHANGE = "NSE"
 FAKE_START = datetime(2027, 1, 4, 9, 15, tzinfo=EXCHANGE_TZ)
 FAKE_INSTRUMENT = cash_id("NSE", "FAKE")
 _KEPT = 10_000

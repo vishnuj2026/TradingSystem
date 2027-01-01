@@ -49,6 +49,15 @@ class StorageConfig(_Model):
     reference_db: str = "data/reference/instruments.sqlite"
 
 
+class HubConfig(_Model):
+    """Market data hub (card P2-2). The two times are unmeasured starting values."""
+
+    bar_grace_ms: Annotated[int, Field(ge=0, lt=60_000)] = 1000  # after a bar boundary
+    recent_ticks: Annotated[int, Field(gt=0, le=1_000_000)] = 1000  # per instrument
+    closed_bars: Annotated[int, Field(gt=0, le=100_000)] = 500  # per instrument and timeframe
+    quote_max_age_ms: Annotated[int, Field(gt=0)] = 5000  # for a mid price
+
+
 class StrategyConfig(_Model):
     id: Name
     type: Name
@@ -69,6 +78,7 @@ class RunConfig(_Model):
     broker: BrokerConfig | None = None  # the order broker
     storage: StorageConfig = StorageConfig()
     calendar_dir: str = "config/calendars"
+    hub: HubConfig = HubConfig()
     strategies: tuple[StrategyConfig, ...] = ()
     lot_size_policy: LotSizePolicy | None = None  # None: lot sizes come from instrument data
 

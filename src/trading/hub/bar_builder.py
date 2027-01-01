@@ -29,7 +29,8 @@ _MINUTE = timedelta(minutes=1)
 _TIMEFRAME = re.compile(r"([1-9]\d*)([mh])")
 
 
-def _length(timeframe: Timeframe) -> timedelta:
+def timeframe_length(timeframe: Timeframe) -> timedelta:
+    """How long a bar of the timeframe is. ValueError if no such bar can be built."""
     match = _TIMEFRAME.fullmatch(timeframe)
     if match is None:
         raise ValueError("a timeframe is a number of minutes or hours, such as '5m' or '1h'")
@@ -50,7 +51,7 @@ def bar_end(start: datetime, timeframe: Timeframe, session: TradingSession) -> d
 
     A candle stamped with its start becomes an end-stamped BarEvent through this function.
     """
-    length = _length(timeframe)
+    length = timeframe_length(timeframe)
     if start.utcoffset() is None:
         raise ValueError("the timestamp has no timezone")
     if session.open <= start < session.close:
@@ -126,7 +127,7 @@ class BarBuilder:
     def __init__(self, session: TradingSession, timeframes: Sequence[Timeframe] = ()) -> None:
         """1m bars are always built. `timeframes` are the higher ones."""
         self._session = session
-        higher = {t: _length(t) for t in timeframes if t != MINUTE_BARS}
+        higher = {t: timeframe_length(t) for t in timeframes if t != MINUTE_BARS}
         self._higher = dict(sorted(higher.items(), key=lambda item: (item[1], item[0])))
         self._lengths = {MINUTE_BARS: _MINUTE, **self._higher}
         self._minutes: dict[InstrumentId, _Forming] = {}
