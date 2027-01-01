@@ -9,6 +9,9 @@ at 1,000 records, on the clock's own timer. A crash loses at most the batch not 
 write that fails is a critical fault, after which this journal writes nothing more: the file may
 end in half a line, which only a restart deals with.
 
+Every flush is timed. One that takes over 50 ms is counted and warned of, once for that flush, and
+the slowest is kept. A duration is not a time of day, so it comes from `time.perf_counter`.
+
 A last line without a newline is half-written: it is skipped and counted, and cut off before
 anything is appended after it. Any other line that cannot be read refuses the whole replay.
 
@@ -22,7 +25,8 @@ import json
 import logging
 import os
 import re
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -35,7 +39,8 @@ from trading.core.interfaces import Clock, Journal, TimerHandle
 from trading.core.types import BrokerName, InstrumentId
 
 _BATCH = 1000
-_BATCH_WAIT = timedelta(milliseconds=100)
+BATCH_WAIT = timedelta(milliseconds=100)
+_SLOW_FLUSH_SECONDS = 0.05
 _GAPS = "_gaps.jsonl"
 _SOURCE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # it names a file; never starts like _GAPS
 _TAIL = 65536  # far longer than any line
@@ -55,7 +60,10 @@ class JournalError(SafeMessageError):
 
 
 class FileJournal(Journal):
-    def __init__(self, folder: Path, clock: Clock) -> None:
+    def __init__(
+        self, folder: Path, clock: Clock, *, timer: Callable[[], float] = time.perf_counter
+    ) -> None:
+        self._elapsed = timer  # seconds, for durations only
         self._folder = folder
         self._clock = clock
         self._pending: list[tuple[Path, bytes]] = []  # never more than _BATCH
@@ -64,6 +72,8 @@ class FileJournal(Journal):
         self.failed = False
         self.lost_records = 0
         self.skipped_lines = 0
+        self.slow_flushes = 0
+        self.slowest_flush_ms = 0
 
     # --- Writing ----------------------------------------------------------------------------
 
@@ -86,7 +96,7 @@ class FileJournal(Journal):
             self.flush()
         elif self._timer is None:
             self._timer = self._clock.call_at(
-                self._clock.now() + _BATCH_WAIT, self._on_timer, critical=True
+                self._clock.now() + BATCH_WAIT, self._on_timer, critical=True
             )
 
     def flush(self) -> None:
@@ -99,6 +109,7 @@ class FileJournal(Journal):
         files: dict[Path, list[bytes]] = {}
         for path, line in batch:
             files.setdefault(path, []).append(line)
+        started = self._elapsed()
         for path, lines in files.items():
             try:
                 _write(path, b"".join(lines))
@@ -106,6 +117,14 @@ class FileJournal(Journal):
                 self.failed = True
                 self.lost_records += len(batch)
                 raise JournalError(f"cannot write {path.name}: {type(error).__name__}") from None
+        self._timed(self._elapsed() - started)
+
+    def _timed(self, seconds: float) -> None:
+        took = round(seconds * 1000)
+        self.slowest_flush_ms = max(self.slowest_flush_ms, took)
+        if seconds > _SLOW_FLUSH_SECONDS:
+            self.slow_flushes += 1
+            _log.warning("a journal flush took %d ms", took)
 
     def _on_timer(self) -> None:
         self._timer = None

@@ -370,11 +370,16 @@ Owner and architect. Where one of these changes the specification, the specifica
 71. The journal and restart (card P2-3), **for human review**. Only raw ticks are journaled. The
     writer is a clock timer, not an asyncio task, and forces each batch to disk; its cost is not
     measured. After a failed write the journal writes nothing more until a restart. A restart
-    publishes no bars. The process counts as down from the arrival of the last journaled tick, or
-    from the start of the day if there is none, until it came back; bars overlapping that time are
-    dropped, and the time is kept in `_gaps.jsonl` so that a later restart drops them too. So any
-    real restart loses the bars that were forming. Not covered: a tick still on its way when the
-    process died, for a bar that had ended less than the feed's lag before the last journaled tick.
+    publishes no bars. The process counts as down from (batch wait + bar grace) before the arrival
+    of the last journaled tick, or from the start of the day if there is none, until it came back;
+    bars overlapping that time are dropped, and the time is kept in `_gaps.jsonl` so that a later
+    restart drops them too. So any real restart loses the bars that were forming, and may lose one
+    that had just ended. Amended by the owner, 1 January 2027, with: a test that kills a real
+    writing process; one warning and a counter for a flush over 50 ms, and the slowest flush kept;
+    and the rule below.
+    After a restart a strategy sees a missing bar and must decide what to do (default: stay flat
+    until N bars have re-formed). A feed outage while the process is up is the same kind of hole
+    (P6). Written into card P4-1.
 
 ## Open decisions
 

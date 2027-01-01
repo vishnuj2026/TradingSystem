@@ -1,6 +1,7 @@
 # P2-3: Journal writer and replay on restart
 
-Status: built, 1 January 2027 (decisions 60 and 71). Restart behaviour not reviewed.
+Status: approved, 1 January 2027 (decisions 60 and 71), with the changes decision 71 lists. Those
+changes are built and not yet reviewed.
 Needs: P2-1, P2-2.
 
 Goal: after a crash the hub comes back to the state it had.
@@ -42,8 +43,10 @@ Do not change: contract files (`Journal` already has append, flush and replay).
 
 ## Acceptance tests (must pass; temporary folder, fake clock)
 
-- **M2:** stop at any tick, restart from the journal: latest, recent, closed bars and the forming
-  bar equal those of a run that never stopped.
+- **M2:** stop at any tick, restart from the journal: latest and recent equal those of a run that
+  never stopped, and so do the closed and forming bars, except those overlapping the outage
+  (decision 71), which are dropped.
+- A real process killed in the middle of a write is restored from what it had written.
 - A round trip keeps every field, Decimals and time zones included.
 - A half-written last line is tolerated; a corrupt middle line is refused.
 - A failing write publishes a critical alert and faults the bus.

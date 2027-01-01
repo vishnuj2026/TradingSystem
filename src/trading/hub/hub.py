@@ -16,7 +16,9 @@ instruments and the configured sizes.
 After a restart, `restore` runs the journaled ticks through the same code before anything else
 happens. It publishes nothing, since those bars are history and no one may trade on them again.
 Each tick first closes the bars a timer would have closed by the time it arrived. A bar that
-overlaps a time the process was down is dropped (decision 60).
+overlaps a time the process was down is dropped (decision 60). That time starts before the last
+journaled tick arrived, by the journal's batch wait and the bar grace: a tick may have been lost
+unwritten, and could have belonged to a bar that ended just before (decision 71).
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from trading.core.interfaces import Clock, EventBus, FeedAdapter, MarketDataView
 from trading.core.models import TradingSession
 from trading.core.types import InstrumentId, Timeframe
 from trading.hub.bar_builder import MINUTE_BARS, BarBuilder, ClosedBar, timeframe_length
+from trading.hub.journal import BATCH_WAIT
 
 _MINUTE = timedelta(minutes=1)
 T = TypeVar("T")
@@ -109,9 +112,9 @@ class MarketDataHub(MarketDataView):
     ) -> tuple[datetime, datetime] | None:
         """Rebuild today's state from the journal. Call before the first tick.
 
-        `gaps` are the earlier times the process was down, `resume` is when it came back. The
-        process was last known to be up when the last tick arrived, or not at all today. Returns
-        the time it was down since then, for the journal to keep.
+        `gaps` are the earlier times the process was down, `resume` is when it came back. What the
+        process saw is known up to a little before the last tick arrived, or not at all today.
+        Returns the time from then to `resume`, for the journal to keep.
         """
         if self._day is not None:
             raise RuntimeError("the hub can only be restored before its first tick")
@@ -125,10 +128,13 @@ class MarketDataHub(MarketDataView):
                 heard = tick.recv_ts if heard is None else max(heard, tick.recv_ts)
             if heard is None:
                 midnight = resume.astimezone(EXCHANGE_TZ)
-                heard = midnight.replace(hour=0, minute=0, second=0, microsecond=0)
-            gap = (heard, resume) if heard < resume else None
+                down = midnight.replace(hour=0, minute=0, second=0, microsecond=0)
+            else:
+                down = heard - BATCH_WAIT - self._grace
+            gap = (down, resume) if down < resume else None
             if gap is not None:
                 self._gaps.append(gap)
+                self._drop_broken_bars()  # some were closed while replaying, before this
             self._fire_due(resume)
         finally:
             self._restoring = False
@@ -219,8 +225,8 @@ class MarketDataHub(MarketDataView):
             key=lambda b: (b.end_ts, timeframe_length(b.timeframe), b.instrument_id),
         )
         for bar in bars:
-            if any(bar.start_ts < back and bar.end_ts > down for down, back in self._gaps):
-                continue  # not whole
+            if self._broken(bar):
+                continue
             kept = self._bars.get((bar.instrument_id, bar.timeframe))
             if kept is None:
                 kept = deque(maxlen=self._bars_size)
@@ -228,6 +234,14 @@ class MarketDataHub(MarketDataView):
             kept.append(bar)
             if not self._restoring:
                 self._bus.publish(bar)
+
+    def _broken(self, bar: BarEvent) -> bool:
+        """Whether the process was down for part of the bar's time."""
+        return any(bar.start_ts < back and bar.end_ts > down for down, back in self._gaps)
+
+    def _drop_broken_bars(self) -> None:
+        for key, kept in self._bars.items():
+            self._bars[key] = deque((b for b in kept if not self._broken(b)), maxlen=kept.maxlen)
 
     # --- MarketDataView ---------------------------------------------------------------------
 

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
+import os
+import subprocess
+import sys
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -20,6 +24,9 @@ from trading.core.interfaces import Journal
 from trading.core.types import BrokerName, Severity
 from trading.hub import journal as journal_module
 from trading.hub.journal import FileJournal, JournalError
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+MARGIN = 1100 * MS  # the batch wait (100 ms) and the default bar grace (1,000 ms)
 
 
 def files(folder: Path) -> list[str]:
@@ -312,6 +319,108 @@ def test_a_failing_write_publishes_a_critical_alert_and_faults_the_bus(
     assert rig.journal.lost_records == 6
 
 
+# --- Slow flushes -----------------------------------------------------------------------
+
+
+def a_timer(*durations_ms: float) -> Any:
+    """A stand-in for time.perf_counter: each flush takes the next duration."""
+    readings: list[float] = []
+    for took in durations_ms:
+        readings += [0.0, took / 1000]
+    return iter(readings).__next__
+
+
+def test_a_slow_flush_is_counted_and_logged_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    journal = FileJournal(tmp_path, Rig().clock, timer=a_timer(10, 50, 80, 60))
+    with caplog.at_level(logging.WARNING):
+        for second, many in enumerate((1, 1, 500, 1), 1):  # one line a flush, not a tick
+            for _ in range(many):
+                journal.append(tick(at(9, 15, second)))
+            journal.flush()
+    said = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert said == ["a journal flush took 80 ms", "a journal flush took 60 ms"]
+    assert journal.slow_flushes == 2
+    assert journal.slowest_flush_ms == 80
+
+
+def test_a_flush_with_nothing_to_write_is_not_timed(tmp_path: Path) -> None:
+    journal = FileJournal(tmp_path, Rig().clock, timer=a_timer())
+    journal.flush()
+    assert (journal.slow_flushes, journal.slowest_flush_ms) == (0, 0)
+
+
+# --- A killed process -------------------------------------------------------------------
+
+# Writes 25 ticks in batches of ten. It stops in the middle of writing the third batch.
+WRITER = """
+import time
+from tests.test_hub import A, Rig, at, tick
+from trading.hub import journal as journal_module
+
+write, calls = journal_module._write, []
+
+
+def half(path, data):
+    calls.append(1)
+    if len(calls) < 3:
+        return write(path, data)
+    write(path, data[: data.index(b"\\n", len(data) // 2) + 20])
+    print("writing", flush=True)
+    time.sleep(60)  # to be killed here; the limit is for a test run that dies first
+
+
+journal_module._write = half
+journal = journal_module.FileJournal(__import__("pathlib").Path(__import__("sys").argv[1]),
+                                     Rig().clock)
+for n in range(25):
+    journal.append(tick(at(9, 15, n * 4), price=str(100 + n)))
+    if len(journal._pending) == 10 or n == 24:
+        journal.flush()
+"""
+
+
+def test_a_process_killed_in_the_middle_of_a_write_is_restored(tmp_path: Path) -> None:
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(("src", "."))}
+    writer = subprocess.Popen(
+        [sys.executable, "-c", WRITER, str(tmp_path)],
+        cwd=REPOSITORY,
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert writer.stdout is not None
+        said = writer.stdout.readline().strip()
+    finally:
+        writer.kill()
+        # Returns once every holder of the pipes is gone, so the file is no longer written to.
+        _, errors = writer.communicate(timeout=30)
+    assert said == "writing", errors
+
+    path = tmp_path / "2027-01-04" / "fake.jsonl"
+    assert not path.read_bytes().endswith(b"\n")  # it was killed inside a line
+    whole_lines = path.read_bytes().count(b"\n")
+    assert 20 < whole_lines < 25
+
+    rig = JournalRig(tmp_path, at(9, 17))
+    rig.restore()
+    recent = rig.hub.recent(A, 100)
+    assert [t.price for t in recent] == [Decimal(100 + n) for n in range(whole_lines)]
+    assert rig.journal.skipped_lines >= 1
+    # Bars before the gap are there; the one forming at the kill is not.
+    last = recent[-1].recv_ts
+    assert rig.journal.gaps(DAY) == [(last - MARGIN, at(9, 17))]
+    assert [b.end_ts for b in rig.hub.bars(A, M1, 10)] == [at(9, 16)]
+
+    run(rig, [tick(at(9, 17, 5), price="200")])
+    rig.journal.flush()
+    numbers = [json.loads(line)["seq"] for line in lines(path)]
+    assert numbers == list(range(1, whole_lines + 2))  # the half line is gone
+
+
 # --- Restart ----------------------------------------------------------------------------
 
 
@@ -336,6 +445,11 @@ def a_morning() -> list[TickEvent]:
     return sent
 
 
+def outside(bars: list[BarEvent], down: datetime, back: datetime) -> list[BarEvent]:
+    """The bars that do not overlap the time from `down` to `back`."""
+    return [bar for bar in bars if not (bar.start_ts < back and bar.end_ts > down)]
+
+
 def run(rig: Rig, ticks: list[TickEvent]) -> None:
     for one in ticks:
         rig.run_to(max(one.recv_ts, rig.clock.now()))
@@ -344,7 +458,7 @@ def run(rig: Rig, ticks: list[TickEvent]) -> None:
 
 
 @pytest.mark.parametrize("stop", range(len(a_morning()) + 1))
-def test_a_restart_after_any_tick_gives_the_state_of_a_run_that_never_stopped(
+def test_a_restart_after_any_tick_loses_only_the_bars_around_it(
     tmp_path: Path, stop: int
 ) -> None:
     ticks = a_morning()
@@ -360,16 +474,23 @@ def test_a_restart_after_any_tick_gives_the_state_of_a_run_that_never_stopped(
     written = files(tmp_path / "split")
     size = sum((tmp_path / "split" / name).stat().st_size for name in written)
 
-    second = JournalRig(tmp_path / "split", stopped_at)  # back at once: nothing was missed
+    second = JournalRig(tmp_path / "split", stopped_at)  # back at once
     second.restore()
-    assert state(second) == then
+    heard = max((t.recv_ts for t in ticks[:stop]), default=at(0, 0))
+    down = heard - MARGIN if stop else heard
+
+    def without_the_gap(whole_state: dict[str, Any]) -> dict[str, Any]:
+        bars = [outside(kept, down, stopped_at) for kept in whole_state["bars"]]
+        return {**whole_state, "bars": bars}
+
+    assert state(second) == without_the_gap(then)
     assert second.published == []  # replayed bars are not published again
     # Nothing is journaled twice.
     assert sum((tmp_path / "split" / name).stat().st_size for name in written) == size
 
     run(second, ticks[stop:])
     second.run_to(at(9, 31))
-    assert state(second) == state(whole)  # so the forming bars were equal too
+    assert state(second) == without_the_gap(state(whole))  # the forming bars were rebuilt
     assert second.hub.late_ticks == whole.hub.late_ticks
     assert list(second.journal.replay(DAY)) == ticks
 
@@ -395,7 +516,27 @@ def test_a_bar_that_overlaps_a_time_the_process_was_down_is_dropped(tmp_path: Pa
     # The 5m bars 09:15-09:20 and 09:20-09:25 both overlap the outage.
     assert list(second.hub.bars(A, M5, 10)) == []
     assert [b.end_ts for b in second.published if isinstance(b, BarEvent)] == [at(9, 23)]
-    assert second.journal.gaps(DAY) == [(at(9, 17, 30), at(9, 21, 30))]
+    assert second.journal.gaps(DAY) == [(at(9, 17, 30) - MARGIN, at(9, 21, 30))]
+
+
+@pytest.mark.parametrize(
+    ("last", "ends"),
+    [
+        (at(9, 16, 0.5), []),  # the 09:16 bar ended inside the margin: a tick may be missing
+        (at(9, 16, 1.5), [at(9, 16)]),
+    ],
+)
+def test_the_outage_starts_before_the_last_tick_that_was_kept(
+    tmp_path: Path, last: datetime, ends: list[datetime]
+) -> None:
+    first = JournalRig(tmp_path)
+    run(first, [tick(at(9, 15, 1)), tick(last)])
+    first.journal.flush()
+    assert [bar.end_ts for bar in first.hub.bars(A, M1, 10)] == [at(9, 16)]
+
+    second = JournalRig(tmp_path, last)
+    second.restore()
+    assert [bar.end_ts for bar in second.hub.bars(A, M1, 10)] == ends
 
 
 def test_a_second_restart_still_knows_about_the_first_outage(tmp_path: Path) -> None:
@@ -456,7 +597,9 @@ def test_the_engine_restarts_from_its_journal(tmp_path: Path, stop: int) -> None
     second, _ = engine(tmp_path / "split", ticks[stop:], resume_at=ticks[stop - 1].ts)
     second.start()
     assert second.status is RunStatus.FINISHED
-    assert second.hub.bars(FAKE_INSTRUMENT, M1, 10) == whole.hub.bars(FAKE_INSTRUMENT, M1, 10)
+    down, back = ticks[stop - 1].recv_ts - MARGIN, ticks[stop - 1].ts
+    kept = outside(list(whole.hub.bars(FAKE_INSTRUMENT, M1, 10)), down, back)
+    assert list(second.hub.bars(FAKE_INSTRUMENT, M1, 10)) == kept
     assert second.hub.recent(FAKE_INSTRUMENT, 500) == whole.hub.recent(FAKE_INSTRUMENT, 500)
     assert second.strategy.ticks_seen == 200 - stop  # replay goes to the hub only
     assert second.tick_journal is not None
