@@ -1,0 +1,314 @@
+"""The history parser and checker, P2-6 step B without the store. Every row, price and holiday here
+is made up."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from trading.core.calendar import load_calendar
+from trading.core.clock import EXCHANGE_TZ
+from trading.tools import history_parser
+from trading.tools.history_parser import IndexHistory
+from trading.tools.import_history import INDICES
+
+NIFTY = INDICES[0]
+CALENDAR = """
+kind: sessions
+version: "1"
+exchange: {exchange}
+covers: {{from: 2031-01-01, to: 2031-12-31}}
+weekend: [saturday, sunday]
+regular: {{open: "09:15", close: "15:30"}}
+holidays: [2031-01-08]
+special_sessions:
+  - {{date: 2031-01-11, open: "18:00", close: "19:00"}}
+"""
+MON, TUE, HOLIDAY, THU = (date(2031, 1, d) for d in (6, 7, 8, 9))
+SPECIAL = date(2031, 1, 11)  # a Saturday
+Row = list[Any]
+
+
+def row(day: date, hhmm: str = "09:15", *prices: Any, volume: Any = 0) -> Row:
+    stamp = f"{day.isoformat()}T{hhmm}:00+0530"
+    return [stamp, *(prices or (100.05, 101.5, 99.25, 100.75)), volume]
+
+
+def full_day(day: date, opens: str = "09:15", minutes: int = 375) -> list[Row]:
+    start = datetime.fromisoformat(f"{day.isoformat()}T{opens}")
+    return [row(day, f"{start + timedelta(minutes=n):%H:%M}") for n in range(minutes)]
+
+
+class Tree:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        calendars = root / "config" / "calendars"
+        calendars.mkdir(parents=True)
+        for exchange in {index.exchange for index in INDICES}:
+            path = calendars / f"sessions-{exchange}.yaml"
+            path.write_text(CALENDAR.format(exchange=exchange), encoding="utf-8")
+
+    def folder(self, name: str = "NIFTY50") -> Path:
+        path = self.root / "data" / "history" / "zerodha" / "minute" / name
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def save(
+        self, rows: Sequence[Row], start: date, end: date, *, name: str = "NIFTY50"
+    ) -> None:
+        body = {"status": "success", "data": {"candles": list(rows)}}
+        (self.folder(name) / f"{start}_{end}.json").write_text(json.dumps(body), encoding="utf-8")
+
+    def read(self) -> IndexHistory:
+        calendar = load_calendar(self.root / "config" / "calendars")
+        return history_parser.read_index(self.folder(), NIFTY, calendar)
+
+    def run(self, *argv: str) -> tuple[int, str]:
+        lines: list[str] = []
+        code = history_parser.run(argv, root=self.root, show=lines.append)
+        return code, "\n".join(lines)
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Tree:
+    return Tree(tmp_path)
+
+
+# --- Parsing ----------------------------------------------------------------------------
+
+
+def test_a_start_stamped_candle_becomes_an_end_stamped_bar(tree: Tree) -> None:
+    tree.save([row(MON, "09:15"), row(MON, "15:29")], MON, MON)
+
+    (day,) = tree.read().days
+
+    assert day.refused == frozenset()
+    first, last = day.bars
+    stamp = datetime(2031, 1, 6, 9, 15, tzinfo=EXCHANGE_TZ)
+    assert (first.start_ts, first.end_ts, first.ts) == (
+        stamp,
+        stamp + timedelta(minutes=1),
+        stamp + timedelta(minutes=1),
+    )
+    assert last.end_ts == datetime(2031, 1, 6, 15, 30, tzinfo=EXCHANGE_TZ)
+    assert (first.instrument_id, first.timeframe) == (NIFTY.instrument_id, "1m")
+    assert (first.open, first.high, first.low, first.close) == (
+        Decimal("100.05"),
+        Decimal("101.5"),
+        Decimal("99.25"),
+        Decimal("100.75"),
+    )
+    assert (first.volume, first.open_interest, first.source, first.is_backfill) == (
+        0,
+        None,
+        "zerodha",
+        True,
+    )
+
+
+def test_a_seventh_value_is_the_open_interest(tree: Tree) -> None:
+    tree.save([[*row(MON), 12]], MON, MON)
+
+    assert tree.read().days[0].bars[0].open_interest == 12
+
+
+BAD: dict[str, tuple[list[Row], str]] = {
+    "duplicate": ([row(MON), row(MON)], "out of order or duplicated"),
+    "unordered": ([row(MON, "09:16"), row(MON, "09:15")], "out of order or duplicated"),
+    "seconds": ([[f"{MON}T09:15:30+0530", 1, 1, 1, 1, 0]], "not on a whole minute"),
+    "before the open": ([row(MON, "09:14")], "outside the session"),
+    "at the close": ([row(MON, "15:30")], "outside the session"),
+    "zero price": ([row(MON, "09:15", 1, 1, 0, 1)], "not positive"),
+    "negative price": ([row(MON, "09:15", -1, 1, -1, 1)], "not positive"),
+    "high below open": ([row(MON, "09:15", 5, 4, 1, 2)], "high or low"),
+    "high below close": ([row(MON, "09:15", 2, 4, 1, 5)], "high or low"),
+    "low above open": ([row(MON, "09:15", 2, 9, 3, 4)], "high or low"),
+    "low above close": ([row(MON, "09:15", 4, 9, 3, 2)], "high or low"),
+    "text price": ([row(MON, "09:15", "1", 1, 1, 1)], "does not fit"),
+    "true price": ([row(MON, "09:15", True, 1, 1, 1)], "does not fit"),
+    "not a number": ([row(MON, "09:15", float("nan"), 1, 1, 1)], "does not fit"),
+    "negative volume": ([row(MON, volume=-1)], "does not fit"),
+    "part volume": ([row(MON, volume=1.5)], "does not fit"),
+    "five values": ([row(MON)[:5]], "does not fit"),
+    "no offset": ([[f"{MON}T09:15:00", 1, 1, 1, 1, 0]], "does not fit"),
+}
+
+
+@pytest.mark.parametrize("case", BAD)
+def test_bad_data_refuses_the_whole_day(tree: Tree, case: str) -> None:
+    rows, reason = BAD[case]
+    tree.save(rows, MON, MON)
+    tree.save([row(TUE)], TUE, TUE)
+
+    bad, good = tree.read().days
+
+    assert bad.day == MON
+    assert bad.bars == ()
+    assert any(reason in said for said in bad.refused), bad.refused
+    assert len(good.bars) == 1
+
+
+def test_one_bad_candle_takes_the_good_ones_of_its_day_with_it(tree: Tree) -> None:
+    tree.save([row(MON, "09:15"), row(MON, "09:16", 1, 1, 0, 1), row(MON, "09:17")], MON, MON)
+
+    (day,) = tree.read().days
+
+    assert day.bars == ()
+    assert day.candles == 3
+
+
+def test_a_day_the_calendar_calls_closed_is_refused(tree: Tree) -> None:
+    tree.save([row(HOLIDAY)], HOLIDAY, HOLIDAY)
+
+    (day,) = tree.read().days
+
+    assert day.refused == {"no session on that day in the calendar"}
+
+
+def test_a_special_session_uses_its_own_hours(tree: Tree) -> None:
+    tree.save([row(SPECIAL, "18:00")], SPECIAL, SPECIAL)
+
+    (day,) = tree.read().days
+
+    assert day.refused == frozenset()
+
+
+def test_without_a_calendar_the_regular_hours_are_assumed(tree: Tree) -> None:
+    saturday = date(2030, 12, 28)
+    tree.save([row(saturday), row(saturday, "15:29")], saturday, saturday)
+    tree.save([row(date(2030, 12, 30), "18:00")], date(2030, 12, 30), date(2030, 12, 30))
+
+    first, second = tree.read().days
+
+    assert len(first.bars) == 2
+    assert second.refused == {"outside the session"}
+
+
+# --- Files ------------------------------------------------------------------------------
+
+
+def test_overlapping_files_are_reported_and_their_shared_day_refused(tree: Tree) -> None:
+    tree.save([row(MON), row(TUE)], MON, TUE)
+    tree.save([row(TUE), row(THU)], TUE, THU)
+
+    history = tree.read()
+
+    assert history.overlaps == [f"{MON}_{TUE} and {TUE}_{THU}"]
+    assert [(day.day, bool(day.refused)) for day in history.days] == [
+        (MON, False),
+        (TUE, True),
+        (THU, False),
+    ]
+
+
+def test_what_cannot_be_read_is_counted(tree: Tree) -> None:
+    tree.save([row(MON), row(THU), ["soon", 1, 1, 1, 1, 0]], MON, TUE)
+    (tree.folder() / f"{THU}_{THU}.json").write_text("{not json", encoding="utf-8")
+    (tree.folder() / f"{SPECIAL}_{SPECIAL}.x.unexpected").write_text("{}", encoding="utf-8")
+
+    history = tree.read()
+
+    assert history.files == 2
+    assert history.unreadable_files == 1
+    assert history.unexpected_files == 1
+    assert history.unplaced_candles == 2  # one outside its file's range, one without a date
+    assert [day.day for day in history.days] == [MON]
+
+
+# --- The report -------------------------------------------------------------------------
+
+
+def test_the_report_gives_counts_and_dates(tree: Tree) -> None:
+    before = date(2030, 12, 27)  # a Friday; 30 and 31 December are left without candles
+    saturday = date(2030, 12, 28)
+    tree.save([row(before), row(saturday)], before, date(2030, 12, 31))
+    tree.save(
+        [*full_day(MON), *full_day(HOLIDAY, minutes=2), *full_day(SPECIAL, "18:00", 50)],
+        date(2031, 1, 1),
+        SPECIAL,
+    )
+    for name in ("INDIAVIX", "SENSEX"):
+        if any(index.name == name for index in INDICES):
+            tree.save([row(SPECIAL, "18:00")], SPECIAL, SPECIAL, name=name)
+
+    code, output = tree.run()
+
+    assert code == 1
+    lines = output.splitlines()
+    assert "NIFTY50: files: 2" in lines
+    assert "NIFTY50: days with candles: 5, candles: 429, 2030-12-27 to 2031-01-11" in lines
+    assert "NIFTY50: days accepted: 4, candles: 427" in lines
+    assert "NIFTY50: days refused: 1" in lines
+    assert "NIFTY50: refused, no session on that day in the calendar: 1: 2031-01-08" in lines
+    assert "NIFTY50: weekdays without candles between the first and last day: 8" in lines
+    assert (
+        "NIFTY50: missing minutes on accepted days: 758 in all; days complete: 1, "
+        "1 to 5 missing: 0, 6 to 30: 1, 31 to 120: 0, over 120: 2; "
+        "most: 374 on 2030-12-27"
+    ) in lines
+    assert "NIFTY50: overlapping or duplicate ranges between saved files: 0" in lines
+    assert (
+        "NIFTY50: from 2031-01-01, days with candles that the calendar calls non-trading: 1: "
+        "2031-01-08"
+    ) in lines
+    assert (
+        "NIFTY50: from 2031-01-01, calendar sessions with no candles: 6: "
+        "2031-01-01 2031-01-02 2031-01-03 2031-01-07 2031-01-09 2031-01-10"
+    ) in lines
+    assert (
+        "NIFTY50: before 2031-01-01 (calendar not available), weekdays without candles: 2: "
+        "2030-12-30 2030-12-31"
+    ) in lines
+    assert (
+        "NIFTY50: before 2031-01-01 (calendar not available), weekend days with candles: 1: "
+        "2030-12-28"
+    ) in lines
+    for price in ("100.05", "101.5", "99.25", "100.75"):
+        assert price not in output
+
+
+def test_missing_data_alone_fails_the_run(tree: Tree) -> None:
+    for index in INDICES:
+        tree.save(full_day(MON), MON, MON, name=index.name)
+    assert tree.run()[0] == 0
+
+    for index in INDICES:
+        tree.save(full_day(THU), TUE, THU, name=index.name)
+
+    code, output = tree.run()
+
+    assert code == 1
+    assert "calendar sessions with no candles: 1: 2031-01-07" in output
+
+
+def test_an_index_without_files_is_said_and_fails(tree: Tree) -> None:
+    code, output = tree.run()
+
+    assert code == 1
+    assert "NIFTY50: no files" in output.splitlines()
+
+
+def test_it_writes_nothing(tree: Tree) -> None:
+    tree.save([row(MON)], MON, MON)
+    before = {path: path.stat().st_mtime_ns for path in tree.root.rglob("*")}
+
+    tree.run()
+
+    assert {path: path.stat().st_mtime_ns for path in tree.root.rglob("*")} == before
+
+
+def test_no_argument_is_accepted(tree: Tree) -> None:
+    assert tree.run("--write") == (1, "error: BadArguments")
+
+
+def test_a_failure_shows_its_type_only(tmp_path: Path) -> None:
+    lines: list[str] = []
+
+    assert history_parser.run((), root=tmp_path, show=lines.append) == 1
+    assert lines == ["error: CalendarError"]

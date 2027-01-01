@@ -114,3 +114,14 @@ Details are in `data/logs/history-*.jsonl`.
 The printed lines from the probe (counts, dates and times of day only), the `candles saved` lines of
 the fetch, and any error line. Never the login address, a token, or the content of a saved file.
 Then **close the window**.
+
+## 9. Checking the saved files
+
+Offline, no login, writes nothing, about 2 minutes. Use any window:
+
+    .venv\Scripts\python.exe -m trading.tools.history_parser
+
+It prints counts and dates only, and exits 1 if any day is refused, a calendar session has no
+candle, a file is not understood or an index has no file. A refused day is refused as a whole.
+For days the calendar does not cover it assumes 09:15 to 15:30 (decision 69), so a special session
+there is listed as "outside the session".

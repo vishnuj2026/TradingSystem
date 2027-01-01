@@ -1,7 +1,7 @@
 # P2-6: Historical importer (NIFTY 1-minute, and India VIX)
 
-Status: approved with changes, 1 January 2027 (decisions 64 and 66). Step A is built (in review); step B
-is not started.
+Status: approved with changes, 1 January 2027 (decisions 64 and 66). Step A is built (in review). Of
+step B the parser and checker are built (in review); writing to the store waits for P2-4.
 Needs: P2-4. Step A needs only what Phase 1 built.
 
 Goal: all the 1-minute NIFTY spot and India VIX history the API allows is stored, validated, with
@@ -46,6 +46,22 @@ failing the run: a trading day with no data.
 candles saved. A range other than the oldest whose first candle is more than 5 days after its start,
 or that has none, is warned of and counted (decision 68). The session setup of
 `tools/import_history.py` repeats that of `tools/login.py` on purpose; `preflight` is shared.
+
+**Step B check of the saved files, 1 January 2027** (`tools/history_parser.py`, nothing stored):
+
+| | NIFTY50 | INDIAVIX |
+|---|---|---|
+| Days with candles (2015-01-09 to 2026-12-31) | 2966 | 2965 |
+| Days accepted | 2851 | 2822 |
+| Refused: timestamp off a whole minute (2015-06-22 to 2015-11-13) | 100 | 100 |
+| Refused: high or low (2018-12-10 to 2019-01-22) | 0 | 28 |
+| Refused: calendar says no session | 10 | 10 |
+| Refused: outside the assumed hours (before 2021) | 6 | 6 |
+| Calendar sessions with no candles (2024-01-22) | 1 | 1 |
+
+No saved ranges overlap. The 10 days without a session are 2021-11-04, 2022-10-24, 2023-11-12,
+2024-01-20, 2024-03-02, 2024-05-18, 2024-11-01, 2025-10-21, 2026-02-01 and 2026-11-08: the calendar
+files do not list them as sessions. Whether they should is for the owner.
 
 Option data from the third-party folder is not imported here: it waits for A-1.
 

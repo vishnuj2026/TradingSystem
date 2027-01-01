@@ -94,11 +94,12 @@ class Index:
     name: str  # for lines and folders
     instrument_id: InstrumentId
     underlying: str
+    exchange: str  # whose calendar applies
 
 
 INDICES = (
-    Index("NIFTY50", InstrumentId("NSE:NIFTY50"), "NIFTY"),
-    Index("INDIAVIX", InstrumentId("NSE:INDIAVIX"), "INDIAVIX"),
+    Index("NIFTY50", InstrumentId("NSE:NIFTY50"), "NIFTY", "NSE"),
+    Index("INDIAVIX", InstrumentId("NSE:INDIAVIX"), "INDIAVIX", "NSE"),
 )
 
 
@@ -325,7 +326,8 @@ async def _probe(
 # --- The fetch --------------------------------------------------------------------------
 
 
-def _saved_ranges(folder: Path) -> list[tuple[date, date, Path]]:
+def saved_ranges(folder: Path) -> list[tuple[date, date, Path]]:
+    """The saved responses of one index: from, to and file, oldest first."""
     found = []
     for path in folder.glob("*.json"):
         match = _SAVED.fullmatch(path.name)
@@ -357,7 +359,7 @@ async def _fetch_index(
 ) -> bool:
     """Newest first, skipping saved days. False if a request failed or there is no candle."""
     target = folder / "minute" / index.name
-    saved = _saved_ranges(target)
+    saved = saved_ranges(target)
     floor = options.start or EARLIEST
     end = options.end
     count, empty_days = 0, 0
