@@ -364,6 +364,14 @@ Owner and architect. Where one of these changes the specification, the specifica
     every instrument that ticks. The replay keeps NSE hours until instruments come from the master,
     so a backtest now needs the calendar. Defaults in `hub` (grace 1,000 ms, quote age 5,000 ms,
     1,000 recent ticks, 500 closed bars) are placeholders, not measurements.
+71. The journal and restart (card P2-3), **for human review**. Only raw ticks are journaled. The
+    writer is a clock timer, not an asyncio task, and forces each batch to disk; its cost is not
+    measured. After a failed write the journal writes nothing more until a restart. A restart
+    publishes no bars. The process counts as down from the arrival of the last journaled tick, or
+    from the start of the day if there is none, until it came back; bars overlapping that time are
+    dropped, and the time is kept in `_gaps.jsonl` so that a later restart drops them too. So any
+    real restart loses the bars that were forming. Not covered: a tick still on its way when the
+    process died, for a bar that had ended less than the feed's lag before the last journaled tick.
 
 ## Open decisions
 

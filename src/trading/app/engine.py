@@ -4,6 +4,9 @@ Phase 0 builds one thing: a backtest of the toy loop, where a fake tick source d
 The source is also the replay driver: it moves the clock from timer to timer between ticks, so a
 timer fires at its simulated time and before a later tick.
 
+With a journal folder, ticks are journaled, and start() first restores the hub from what the
+folder holds for today, before any strategy sees a tick.
+
 A critical fault, or the kill switch, stops the run and tells the owner. Nothing calls
 reset_fault() here: a backtest with a fault ends FAILED (decision 21).
 """
@@ -37,7 +40,7 @@ from trading.app.profiles import (
 )
 from trading.core.bus import Fault, InProcessEventBus
 from trading.core.calendar import CalendarError, load_calendar
-from trading.core.clock import RealClock, SimClock
+from trading.core.clock import EXCHANGE_TZ, RealClock, SimClock
 from trading.core.config import HubConfig, RunConfig
 from trading.core.errors import SafeMessageError
 from trading.core.events import Event, KillSwitchTriggered, SystemAlert, TickEvent
@@ -46,6 +49,7 @@ from trading.core.log_setup import make_run_id
 from trading.core.models import TradingSession
 from trading.core.types import InstrumentId, Mode, Severity
 from trading.hub.hub import MarketDataHub
+from trading.hub.journal import FileJournal, JournalError
 from trading.storage.sqlite import SqliteInstrumentStore, StorageError
 
 MAX_TIMERS_WITHOUT_PROGRESS = 1000
@@ -87,6 +91,8 @@ class Engine:
         notifier: Notifier,
         calendar: Calendar,
         hub_settings: HubConfig,
+        journal_dir: Path | None,
+        resume_at: datetime | None,
     ) -> None:
         self.run_id = run_id
         self.log_file = log_file
@@ -96,8 +102,9 @@ class Engine:
         self._notified: list[object] = []  # what the owner has already been told about
 
         self.bus = InProcessEventBus(self._on_fault)
+        first = ticks[0].ts if ticks else FAKE_START
         self.clock = SimClock(
-            ticks[0].ts if ticks else FAKE_START,
+            first if resume_at is None else resume_at,
             self.bus.report_critical_failure,
             lambda: self.bus.faulted,
             self._on_reporter_failed,
@@ -109,10 +116,13 @@ class Engine:
 
         self.hub = MarketDataHub(self.clock, self.bus, hub_settings, session_for)
         self.strategy = ToyStrategy()
+        self.tick_journal = None if journal_dir is None else FileJournal(journal_dir, self.clock)
 
         # Every subscription states `critical` (decision 21).
         self.bus.subscribe(KillSwitchTriggered, self._on_kill_switch, critical=True)
         self.bus.subscribe(Event, self.journal.record, critical=True)
+        if self.tick_journal is not None:
+            self.bus.subscribe(TickEvent, self.tick_journal.append, critical=True)
         # Before the strategies, so that they see the tick's data in the hub.
         self.bus.subscribe(TickEvent, self.hub.on_tick, critical=True)
         self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
@@ -124,10 +134,13 @@ class Engine:
         self.status = RunStatus.RUNNING
         self.clock.call_at(self.clock.now() + _HEARTBEAT, self._heartbeat)
         try:
+            self._restore()
             self._replay()
         except Exception:
             self.status = RunStatus.FAILED
             raise
+        finally:
+            self._flush_journal()
         if self._running():
             self.status = RunStatus.FINISHED
 
@@ -147,6 +160,26 @@ class Engine:
     def _running(self) -> bool:
         # A method, because mypy would otherwise assume a handler cannot change the status.
         return self.status is RunStatus.RUNNING
+
+    def _restore(self) -> None:
+        """Give the hub back what the journal holds for today. Nothing is published."""
+        if self.tick_journal is None:
+            return
+        now = self.clock.now()
+        day = now.astimezone(EXCHANGE_TZ).date()
+        ticks = (e for e in self.tick_journal.replay(day) if isinstance(e, TickEvent))
+        gap = self.hub.restore(ticks, self.tick_journal.gaps(day), now)
+        if gap is not None:
+            self.tick_journal.record_gap(*gap)
+
+    def _flush_journal(self) -> None:
+        if self.tick_journal is None:
+            return
+        try:
+            self.tick_journal.flush()
+        except JournalError as error:
+            self.bus.report_critical_failure(self.tick_journal, error, self.clock.now())
+            self._dispatch()
 
     def _replay(self) -> None:
         for tick in self._ticks:
@@ -226,11 +259,14 @@ def build_engine(
     notifier: Notifier | None = None,
     ticks: Sequence[TickEvent] | None = None,
     wall_clock: Clock | None = None,
+    journal_dir: Path | None = None,
+    resume_at: datetime | None = None,
 ) -> Engine:
     """Check the profile, then build the engine for it. Raises ProfileError and builds nothing.
 
     `notifier` and `ticks` default to the Phase 0 fakes; `wall_clock`, which says what today is,
-    to the real clock.
+    to the real clock. Without `journal_dir` nothing is written. `resume_at` is when a restarted
+    run came back, if that is not the time of its first tick.
     """
     check_profile(config, confirm_live=confirm_live)
     if config.mode is not Mode.BACKTEST:
@@ -252,6 +288,8 @@ def build_engine(
         notifier=FakeNotifier() if notifier is None else notifier,
         calendar=calendar,
         hub_settings=config.hub,
+        journal_dir=journal_dir,
+        resume_at=resume_at,
     )
 
 

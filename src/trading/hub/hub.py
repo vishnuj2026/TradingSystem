@@ -12,6 +12,11 @@ instrument that ticks.
 Only ticks of the clock's day and inside their exchange's session are served. The others are
 counted and dropped; the journal has them. Every structure is bounded by the number of
 instruments and the configured sizes.
+
+After a restart, `restore` runs the journaled ticks through the same code before anything else
+happens. It publishes nothing, since those bars are history and no one may trade on them again.
+Each tick first closes the bars a timer would have closed by the time it arrived. A bar that
+overlaps a time the process was down is dropped (decision 60).
 """
 
 from __future__ import annotations
@@ -64,6 +69,8 @@ class MarketDataHub(MarketDataView):
         self._timer: TimerHandle | None = None
         self._boundary: datetime | None = None  # the one the timer is for
         self._timed_to: datetime | None = None  # the last one a timer has closed
+        self._gaps: list[tuple[datetime, datetime]] = []  # when the process was down, one a restart
+        self._restoring = False
 
         self.out_of_session_ticks = 0
         self.bad_price_ticks = 0
@@ -91,6 +98,48 @@ class MarketDataHub(MarketDataView):
         if new:
             await feed.subscribe(new)
             self._subscribed.update(new)
+
+    # --- Restart ----------------------------------------------------------------------------
+
+    def restore(
+        self,
+        ticks: Iterable[TickEvent],
+        gaps: Iterable[tuple[datetime, datetime]],
+        resume: datetime,
+    ) -> tuple[datetime, datetime] | None:
+        """Rebuild today's state from the journal. Call before the first tick.
+
+        `gaps` are the earlier times the process was down, `resume` is when it came back. The
+        process was last known to be up when the last tick arrived, or not at all today. Returns
+        the time it was down since then, for the journal to keep.
+        """
+        if self._day is not None:
+            raise RuntimeError("the hub can only be restored before its first tick")
+        self._gaps = list(gaps)
+        heard: datetime | None = None
+        self._restoring = True
+        try:
+            for tick in ticks:
+                self._fire_due(tick.recv_ts)
+                self.on_tick(tick)
+                heard = tick.recv_ts if heard is None else max(heard, tick.recv_ts)
+            if heard is None:
+                midnight = resume.astimezone(EXCHANGE_TZ)
+                heard = midnight.replace(hour=0, minute=0, second=0, microsecond=0)
+            gap = (heard, resume) if heard < resume else None
+            if gap is not None:
+                self._gaps.append(gap)
+            self._fire_due(resume)
+        finally:
+            self._restoring = False
+        if self._boundary is not None:
+            self._arm(self._boundary)
+        return gap
+
+    def _fire_due(self, now: datetime) -> None:
+        """While restoring: do what the boundary timer would have done by `now`."""
+        while self._boundary is not None and self._boundary + self._grace <= now:
+            self._on_timer()
 
     # --- Ticks ------------------------------------------------------------------------------
 
@@ -148,6 +197,10 @@ class MarketDataHub(MarketDataView):
         if self._timer is not None:
             self._timer.cancel()
         self._boundary = boundary
+        if not self._restoring:
+            self._arm(boundary)
+
+    def _arm(self, boundary: datetime) -> None:
         self._timer = self._clock.call_at(boundary + self._grace, self._on_timer, critical=True)
 
     def _on_timer(self) -> None:
@@ -166,12 +219,15 @@ class MarketDataHub(MarketDataView):
             key=lambda b: (b.end_ts, timeframe_length(b.timeframe), b.instrument_id),
         )
         for bar in bars:
+            if any(bar.start_ts < back and bar.end_ts > down for down, back in self._gaps):
+                continue  # not whole
             kept = self._bars.get((bar.instrument_id, bar.timeframe))
             if kept is None:
                 kept = deque(maxlen=self._bars_size)
                 self._bars[bar.instrument_id, bar.timeframe] = kept
             kept.append(bar)
-            self._bus.publish(bar)
+            if not self._restoring:
+                self._bus.publish(bar)
 
     # --- MarketDataView ---------------------------------------------------------------------
 

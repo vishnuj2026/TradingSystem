@@ -1,6 +1,6 @@
 # P2-3: Journal writer and replay on restart
 
-Status: approved, 1 January 2027 (decision 60). Not started.
+Status: built, 1 January 2027 (decisions 60 and 71). Restart behaviour not reviewed.
 Needs: P2-1, P2-2.
 
 Goal: after a crash the hub comes back to the state it had.
