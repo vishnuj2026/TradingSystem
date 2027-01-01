@@ -165,6 +165,12 @@ None of these was checked with a real request. The first real login and calls ar
 high, low, close, volume, and OI when asked (D:history). `continuous=1` gives day candles only, for
 NFO and MCX futures (D:history).
 
+Response shape (D:history, read 1 January 2027): `{"status": "success", "data": {"candles":
+[[...], ...]}}`, each candle an array in the order above, six values, seven with `oi=1`; the
+timestamp is written like `2017-12-15T09:15:00+0530` and the numbers are unquoted. The page does
+**not** say that the timestamp is the start of the candle (its example from 09:15 begins with a
+09:15 candle), what an empty result looks like, or anything about index instruments.
+
 | Question | Answer |
 |---|---|
 | Included in the plan? | Yes, in **Connect** (Product) |

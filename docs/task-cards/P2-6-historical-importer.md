@@ -1,9 +1,11 @@
 # P2-6: Historical importer (NIFTY 1-minute, and India VIX)
 
-Status: DRAFT, 1 January 2027. Not approved. Do not implement.
+Status: approved with changes, 1 January 2027 (decisions 64 and 66). Step A is built first; step B
+is not started.
 Needs: P2-4. Step A needs only what Phase 1 built.
 
-Goal: at least 12 months of 1-minute NIFTY spot bars are stored, validated, with their source.
+Goal: all the 1-minute NIFTY spot and India VIX history the API allows is stored, validated, with
+its source. The first target is 12 months.
 
 ## Blocked by
 
@@ -16,13 +18,19 @@ Goal: at least 12 months of 1-minute NIFTY spot bars are stored, validated, with
 | Candle fields: whether the timestamp is the bar start; index volume; pre-open or post-close candles; whether past candles are revised | **Unverified** (Zerodha). | The parser and validation. |
 | Rate limit of 3 requests a second | **Unverified** (Zerodha): documented, never tried. The transport already applies it. | Nothing. |
 | Session | The token lives only in memory and the login command logs out, so the fetch needs its own login by the owner. Whether a second login in a day ends anything else is **unverified** (Zerodha). | Owner runs the fetch. |
-| Which 12 months, and their calendar | **Waits on the owner.** 2026 is unverified (decision 31), and 2026 is also the holdout for the option data. The validation cannot find missing sessions without a verified calendar, special sessions included. | Step B's session check; M5. |
-| Storage | P2-4, and the owner's answers there. | Step B. |
+| The 2026 NSE holidays | **Waits on the owner**, who verifies them first (decisions 31, 64). The validation cannot find missing sessions without a verified calendar, special sessions included. Earlier years are not verified either. | Step B's session check; M5. |
+| Storage | P2-4 (signature review). | Step B. |
 
 ## Design (proposed)
 
 Two steps, as for the login command (decision 54). Agents never run either against Zerodha.
 
+- The 2026 holdout is enforced by the backtest, not here: everything is imported (decision 64).
+- **Start stamp to end stamp:** step A saves the candles unchanged. The step B parser
+  (`tools/history_parser.py`) is the one place where a candle stamped with its start becomes a
+  `BarEvent` stamped with its end: `start_ts` is the candle's stamp, `end_ts` and `ts` come from
+  `bar_end` of `hub/bar_builder.py` (P2-1). That the stamp is the start is **unverified**
+  (Zerodha); the probe prints the first and last time of day, which shows it.
 - **Step A, probe and fetch** (`tools/import_history.py`): the owner logs in, in a separate
   PowerShell window. The first run asks for a few days recent and old, for both indices, to answer
   the unverified rows. Then, on the owner's word, the range is fetched. Raw responses are saved
@@ -41,6 +49,7 @@ Option data from the third-party folder is not imported here: it waits for A-1.
 ## Files
 
 - src/trading/tools/import_history.py
+- src/trading/tools/login.py (`preflight` made public, so that both commands refuse alike)
 - src/trading/tools/history_parser.py
 - tests/test_import_history.py, tests/fixtures/history/ (made-up rows only)
 - docs/runbook-history.md (the owner's steps)
@@ -55,10 +64,16 @@ Do not change: contract files; the transport's allow-list (the candle path is al
 
 - **M2:** each kind of bad data above is rejected and nothing of that day is stored.
 - A good file imports; importing it again changes nothing.
+- A candle stamped 09:15 becomes a bar from 09:15 to 09:16 with `ts` 09:16; the 15:29 candle ends
+  at the close (step B).
 - A missing trading day is reported by date.
 - The range is split into requests no larger than the proven limit, with no gap or overlap.
 - A failed or rejected request leaves what was already saved and says where to resume.
 - No secret or URL appears in output, logs or saved files.
+
+Step A acceptance: the login rules of P1-10 hold (nothing secret or URL printed or logged, logout
+always); raw responses are saved unchanged and never overwritten; a fetch uses no range longer
+than the probe proved; saved days are not asked again.
 
 Done when: pytest, ruff and mypy are clean, and the owner's real run reports at least 12 months
 imported. **Human review:** the login and fetch command.

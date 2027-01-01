@@ -1,6 +1,6 @@
 # A-1: Audit of the 2021 to 2026 NIFTY option data (pre-backtest task)
 
-Status: DRAFT, 30 December 2026. Not approved. **Do not implement.** Not part of Phase 1
+Status: DRAFT, 30 December 2026. Not approved. **Do not implement.** May run at any time in Phase 2 (decision 65). Not part of Phase 1
 (decision 42). Needed before any backtest result from this data is relied on.
 
 Goal: we know what the data is and how far it can be trusted.

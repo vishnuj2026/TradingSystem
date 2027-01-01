@@ -1,6 +1,6 @@
 # P2-1: Bar builder
 
-Status: DRAFT, 1 January 2027. Not approved. Do not implement.
+Status: approved, 1 January 2027 (decision 58).
 Needs: nothing new. `TickEvent` and `BarEvent` already exist in core/events.py, so the "models" half
 of the plan's P2-1 is done.
 
@@ -11,7 +11,7 @@ in replay.
 
 | Item | State | Blocks |
 |---|---|---|
-| Late-tick rule (design point 1) | **Waits on the owner.** | The close rule. |
+| Late-tick grace value | Set after the lag is measured (decision 58). | P2-2's timer, not this card. |
 | How Zerodha stamps and delivers ticks | **Unverified.** Whether index packets carry an exchange timestamp, whether the stream sends every trade or samples, how cumulative volume behaves. The binary byte order is not stated in Zerodha's page. | Nothing here (input is `TickEvent`); P6-1, and the value of the late-tick grace. |
 | Agreement with the broker's official bars | **Unverified** (Zerodha): bars built from ticks may differ from its candles. | Nothing; checked later on real data. |
 
@@ -31,10 +31,17 @@ in replay.
 - A tick without a positive price, or out of session, is counted, not built and never logged one
   by one.
 
-1. **Late tick** (exchange time inside a bar that is already closed). Proposed: the closed bar is
-   never changed or republished; the tick is left out of bars, still journaled, and counted. The
-   boundary timer waits a grace period (a config value) after the boundary. Its value needs
-   measured lag, which does not exist yet.
+1. **Late tick** (exchange time inside a bar that is already closed; approved, decision 58): the
+   closed bar is never changed or republished; the tick is left out of bars, still journaled, and
+   counted. The builder has no grace of its own: the hub (P2-2) calls `close_due(boundary)` a grace
+   period after the boundary, and P2-2 adds that config value.
+2. A minute that the timer has passed is closed even if it had no tick.
+3. **Start stamp to end stamp.** `bar_end(start, timeframe, session)` in `hub/bar_builder.py` is
+   the one function that gives the end of a bar from its start, the short last bar included. The
+   builder uses the same windows. The only place a start-stamped candle becomes an end-stamped
+   `BarEvent` is the P2-6 step B parser, which calls it.
+4. A bar built from two sources: `BarEvent.source` is that of the last tick, and the builder gives
+   the full set of sources next to the event, for P2-4 to record.
 
 ## Files
 
@@ -54,5 +61,8 @@ Do not change: contract files.
 - Out-of-session and late ticks change no bar and are counted.
 - The same ticks give the same bars twice.
 - The builder keeps a bounded amount of state.
+- `bar_end` turns a start stamp into an end stamp (09:15 to 09:16, the short last 1h bar to the
+  close) and refuses a time that is not the start of a bar; the bar built from the ticks of a
+  minute has the same start and end as a candle stamped with that minute.
 
 Done when: pytest, ruff and mypy are clean.

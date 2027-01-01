@@ -115,8 +115,8 @@ interfaces.py, the specification and the tests. Until then these decisions overr
    - Critical-subscriber principle: a handler is critical if the system cannot get flat safely, or
      cannot tell the owner what happened, without it. Draft list. Critical: kill switch and risk,
      order manager, broker adapters, portfolio, journal and recorder, alert sender. Non-critical:
-     strategies, features, entry resolver, reporting. Undecided: market data hub (decide when it is
-     built). At the composition root every subscription states `critical` explicitly (no default),
+     strategies, features, entry resolver, reporting. The market data hub is critical
+     (decision 59). At the composition root every subscription states `critical` explicitly (no default),
      and a test lists them.
    - The fault callback sends the human alert directly (log and notifier), not only via the bus.
    - Backtest and paper: any critical fault ends the run as FAILED, with no automatic reset. Live:
@@ -315,6 +315,34 @@ override the older text.
     the snapshot date. The 20% and 0.1% limits stay constants; revisit after a week of real runs.
     The versioned store is enough for the daily chain: the recorder archives prices, not chains.
     Not now: scheduling (login automation, hosting and token persistence are open).
+
+## Phase 2 decisions (1 January 2027)
+
+Owner and architect. Where one of these changes the specification, the specification says so.
+
+58. P2-1 approved, with the late-tick rule as proposed: a closed bar is never changed or
+    republished; a late tick is left out of bars, still journaled, and counted. The boundary timer
+    waits a grace period, a config value set after the lag has been measured.
+59. P2-2 approved. The market data hub is a **critical** subscriber (this settles the point left
+    open in decision 21).
+60. P2-3 approved. The journal is JSON lines. Bars that overlap a time the process was down are
+    dropped, not marked. Later item: note the disk size of a day's journal, and compress a journal
+    after a compaction of it has been verified.
+61. P2-4 approved. pyarrow is a new runtime dependency, pinned. Shared market data lives in
+    `data/market/`, read-only for runs, with the config value `storage.market_data`. A bar built
+    from two sources records every source, and purging a source removes each bar that includes it.
+    The `MarketDataStore` signatures are shown to the owner before any code.
+62. P2-5 approved.
+63. P2-7 approved with a made-up day.
+64. P2-6 approved with changes: import everything the API allows; 12 months is the first target.
+    The 2026 holdout is enforced at the backtest level, not at import. The owner verifies the 2026
+    NSE holidays first. In P2-1, P2-4 and P2-6 the place where a start-stamped candle becomes an
+    end-stamped `BarEvent` is named and tested.
+65. A-1 may run at any time in Phase 2. D-1 waits for it.
+66. Build order: P2-6 step A (the probe and fetch, and `runbook-history.md`), then P2-1. Step A
+    follows the login command's rules: a separate PowerShell window, hidden input, no secret or
+    URL printed or logged, logout always, raw responses saved under `/data/` unchanged. Agents
+    never run the fetch against Zerodha.
 
 ## Open decisions
 

@@ -1,6 +1,6 @@
 # P2-2: Market data hub
 
-Status: DRAFT, 1 January 2027. Not approved. Do not implement.
+Status: approved, 1 January 2027 (decision 59). Not started.
 Needs: P2-1.
 
 Goal: one place holds the session's market data and publishes closed bars.
@@ -9,13 +9,15 @@ Goal: one place holds the session's market data and publishes closed bars.
 
 | Item | State | Blocks |
 |---|---|---|
-| Is the hub a critical subscriber? | **Waits on the owner** (decision 21 left it open). Proposed: critical. Without ticks in the faulted state the latest prices go stale and a maximum-loss trigger is blind. | Wiring. |
+| Late-tick grace | A config value added by this card; set after the lag is measured (decision 58). | Nothing in replay. |
 | Bar rules | P2-1. | Everything. |
 | Decision 32 (c): a rejected session must not block the event loop | Not needed for replay. **Due before any live feed is wired** (P6-1). | Nothing in this card. |
 | Subscription caps and what a subscribe does | **Unverified** (Zerodha): 3,000 instruments a connection, 3 connections, never tried. | P6-1, P6-3. The planner is P6-3, not here. |
 
 ## Design (proposed)
 
+- The hub is a **critical** subscriber (decision 59).
+- The boundary timer calls `BarBuilder.close_due(boundary)` a grace period after the boundary.
 - Subscription registry: `register_need(instrument, timeframe)`, union of all needs. The hub hands
   the set to a `FeedAdapter` given by the composition root; it imports no feed.
 - Latest tick, a ring buffer of recent ticks and a ring buffer of closed bars per instrument and

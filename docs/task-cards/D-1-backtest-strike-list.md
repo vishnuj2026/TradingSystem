@@ -1,7 +1,7 @@
 # D-1: Design: strike list and snapshot id of a historical backtest
 
 Status: DRAFT, 1 January 2027. Not approved. A design note only: **no code** (decision 41).
-Needs: A-1 for the facts about the data.
+Needs: A-1 for the facts about the data. It waits for A-1 (decision 65).
 
 Goal: a written rule for what strikes a backtest of a past date can choose from, and what its
 manifest records.

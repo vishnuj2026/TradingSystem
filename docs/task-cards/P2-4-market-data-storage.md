@@ -1,6 +1,7 @@
 # P2-4: Parquet storage and end-of-day compaction
 
-Status: DRAFT, 1 January 2027. Not approved. Do not implement.
+Status: approved, 1 January 2027 (decision 61). Not started. **No code until the owner has seen
+the `MarketDataStore` signatures** (below).
 Needs: P2-1, P2-3.
 
 Goal: a day's ticks and bars are kept in a form a backtest can read.
@@ -9,10 +10,7 @@ Goal: a day's ticks and bars are kept in a form a backtest can read.
 
 | Item | State | Blocks |
 |---|---|---|
-| A Parquet library | **Waits on the owner:** a new runtime dependency (proposed: pyarrow, pinned). | Everything. |
-| Where shared market data lives | **Waits on the owner.** Run folders are private to a run (spec 5.14), but imported and recorded data must be read by backtests. Proposed: `data/market/`, shared like the reference database, read-only for runs, written only by the importer and compaction; a config field `storage.market_data`. The spec must say so. | The layout. |
-| New interface `MarketDataStore` in core/interfaces.py | **Contract change, for review.** `ReplayFeed` lives in feeds, which may not import storage. Proposed calls: write bars or ticks of one day, read in time order, purge one source. Signatures to be shown before code. | Code. |
-| A bar from two sources (plan's design item) | **Waits on the owner.** Proposed: the store records every contributing source, and purging a source removes each bar that includes it. `BarEvent` is unchanged. It first matters with failover (P8-2). | The column design. |
+| `MarketDataStore` signatures | **Waits on the owner:** review of the proposal below. | Code. |
 | Comparing our 1m bars with the broker's | **Unverified** (Zerodha): candle timestamps, availability for the same day, later revisions. | The comparison against real data; not the code that compares two sets. |
 
 ## Design (proposed)
@@ -28,6 +26,75 @@ Goal: a day's ticks and bars are kept in a form a backtest can read.
 - Writing a day is atomic and repeatable: a second run replaces that day's files, never appends.
 - Compaction (`tools/compact_eod`): journal to ticks and 1m bars, then compare row counts. Journals
   are not deleted by this card.
+
+Approved (decision 61): pyarrow, pinned; `data/market/`, read-only for runs, written only by the
+importer and compaction, config value `storage.market_data`; every source of a bar is recorded and
+a purge removes each bar that includes it.
+
+- Every bar row stores **both** `ts_start` and `ts_end`. Storage computes neither: the end stamp is
+  set before it arrives, by the bar builder (ticks) or by the P2-6 step B parser (candles, which
+  are stamped with their start), both using `bar_end` of `hub/bar_builder.py`.
+
+## Proposed `MarketDataStore` signatures (for review, no code yet)
+
+```python
+# core/models.py
+@dataclass(frozen=True, slots=True)
+class StoredBar:
+    bar: BarEvent
+    sources: frozenset[BrokerName]  # never empty; BarEvent.source holds only one
+
+# core/types.py
+class BarDataset(StrEnum):
+    BUILT = "built"                    # from our ticks
+    BROKER_HISTORY = "broker_history"  # the broker's candles
+
+# core/interfaces.py
+class MarketDataStore(ABC):
+    @abstractmethod
+    def write_bars(
+        self,
+        dataset: BarDataset,
+        trade_date: date,
+        bars: Sequence[StoredBar],
+        instruments: Mapping[InstrumentId, InstrumentRecord],
+    ) -> None:
+        """Atomic. Replaces the partitions (underlying, expiry) that the bars fall in."""
+
+    @abstractmethod
+    def write_ticks(
+        self,
+        trade_date: date,
+        ticks: Iterable[TickEvent],
+        instruments: Mapping[InstrumentId, InstrumentRecord],
+    ) -> None: ...
+
+    @abstractmethod
+    def read_bars(
+        self,
+        dataset: BarDataset,
+        trade_date: date,
+        instrument_ids: Collection[InstrumentId],
+        timeframe: Timeframe,
+    ) -> Iterator[StoredBar]:
+        """By end time, then instrument id. Empty if nothing is stored."""
+
+    @abstractmethod
+    def read_ticks(
+        self, trade_date: date, instrument_ids: Collection[InstrumentId]
+    ) -> Iterator[TickEvent]:
+        """In the order they were written."""
+
+    @abstractmethod
+    def trade_dates(self, dataset: BarDataset) -> Sequence[date]: ...
+
+    @abstractmethod
+    def purge_source(self, source: BrokerName) -> int:
+        """Removes every tick and bar that includes the source. Returns the rows removed."""
+```
+
+`instruments` is passed to the writes because the underlying, expiry, strike and type columns come
+from instrument data: a canonical id is never split.
 
 ## Files
 
@@ -45,6 +112,8 @@ Read first: CLAUDE.md, docs/design-spec.md 5.14, 5.17; docs/decisions.md ("Data 
 ## Acceptance tests (must pass; made-up rows, temporary folder)
 
 - Bars and ticks round-trip exactly, in time order.
+- A candle stamped 09:15, converted by the parser, is stored with start 09:15 and end 09:16 and
+  reads back so.
 - A row without a source, a naive datetime or a value that does not fit is refused and nothing is
   written.
 - Purging one source removes every row that includes it and nothing else.

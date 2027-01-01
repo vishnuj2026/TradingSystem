@@ -24,22 +24,22 @@ Not a Phase 1 blocker: A-1, the data audit (pre-backtest task).
 
 ## Phase 2 blockers
 
-As of 1 January 2027. **All cards are DRAFT: none is approved.** "Unverified" marks a Zerodha
-behaviour that has not been tried on the real account.
+As of 1 January 2027 (decisions 58 to 66). "Unverified" marks a Zerodha behaviour that has not
+been tried on the real account. Build order: P2-6 step A, then P2-1.
 
 | Order | Card | Status | Needs first | Open or unverified, blocks it | Waits on the owner |
 |---|---|---|---|---|---|
-| 1 | P2-1 bar builder | draft | none | none for the code; **unverified:** tick timestamps, delivery and cumulative volume | late-tick rule |
-| 2 | P2-2 hub | draft | P2-1 | none for replay | is the hub a critical subscriber |
-| 3 | P2-3 journal | draft | P2-1, P2-2 | none for the code; **unverified:** volume after a reconnect | format; what to do with bars over a gap |
-| 4 | P2-4 Parquet and compaction | draft | P2-1, P2-3 | contract change (`MarketDataStore`); **unverified:** broker candles to compare with | new dependency; shared market data folder; bar from two sources |
-| 5 | P2-5 replay feed | draft | P2-2, P2-3, P2-4 | P2-4's contract change | what drives the clock; bar-only replay |
-| 6 | P2-7 golden replay | draft | P2-5 | **unverified:** what a real day looks like | made-up day in place of a recorded one |
-| 7 | P2-6 historical importer | draft | step A: none; step B: P2-4 | **unverified:** plan includes history, depth, range per request, index history, candle fields | run the probe and fetch; which 12 months; check that calendar |
-| any | A-1 data audit | draft | none | provenance and terms unknown | where the data is |
-| later | D-1 strike list design | draft | A-1 | **unverified:** no past instrument dumps | choose the rule |
+| 1 | P2-6 step A, probe and fetch | built, in review | none | **unverified:** plan includes history, depth, range per request, index history, candle start stamp | review; run the probe, then the fetch |
+| 2 | P2-1 bar builder | built, in review | none | none for the code; **unverified:** tick timestamps, delivery and cumulative volume | review |
+| 3 | P2-2 hub | approved | P2-1 | none for replay | none |
+| 4 | P2-3 journal | approved | P2-1, P2-2 | none for the code; **unverified:** volume after a reconnect | none |
+| 5 | P2-4 Parquet and compaction | approved, no code before review | P2-1, P2-3 | contract change (`MarketDataStore`); **unverified:** broker candles to compare with | review the signatures |
+| 6 | P2-5 replay feed | approved | P2-2, P2-3, P2-4 | P2-4's contract change | none |
+| 7 | P2-7 golden replay | approved | P2-5 | **unverified:** what a real day looks like | none |
+| 8 | P2-6 step B, import | approved | step A's answers, P2-4 | **unverified:** candle fields | verify the 2026 NSE holidays |
+| any | A-1 data audit | draft, may run any time | none | provenance and terms unknown | where the data is |
+| later | D-1 strike list design | draft, waits for A-1 | A-1 | **unverified:** no past instrument dumps | choose the rule |
 
-P2-6 step A can run early: it needs only Phase 1 code, and its answers shape the rest of that card.
 Decision 32 (c) is not needed by any Phase 2 card. It is due before P6-1 wires a live feed, which
 the plan pulls forward to follow Phase 2.
 
