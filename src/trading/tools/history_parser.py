@@ -3,7 +3,7 @@
     python -m trading.tools.history_parser
 
 Offline. Reads data/history/zerodha/minute/ and config/calendars/, and writes nothing. Prints
-counts and dates, never a price or the content of a file. Writing to the store waits for P2-4.
+counts and dates, never a price or the content of a file. `history_store` writes what it accepts.
 
 A candle is stamped with the start of its minute (decision 67). This is the one place where it
 becomes a BarEvent, which is stamped with its end, through `bar_end`.
@@ -235,10 +235,16 @@ def _rows(path: Path) -> list[Any] | None:
 
 
 def read_index(
-    folder: Path, index: Index, calendar: FileCalendar, *, keep_bars: bool = True
+    folder: Path,
+    index: Index,
+    calendar: FileCalendar,
+    *,
+    keep_bars: bool = True,
+    on_day: Callable[[DayCandles], None] | None = None,
 ) -> IndexHistory:
     """The saved files of one index, oldest first. A day's rows are held until no later file
-    can have any, so that memory does not grow with the history."""
+    can have any, so that memory does not grow with the history. `on_day` is given each day with
+    its bars, whether or not they are kept."""
     history = IndexHistory()
     saved = saved_ranges(folder)
     history.files = len(saved)
@@ -263,6 +269,8 @@ def read_index(
         following = saved[position + 1][0] if position + 1 < len(saved) else date.max
         for day in sorted(d for d in pending if d < following):
             result = _day(day, pending.pop(day), index, _session(calendar, index.exchange, day))
+            if on_day is not None:
+                on_day(result)
             if not keep_bars:
                 result = replace(result, bars=())
             history.days.append(result)

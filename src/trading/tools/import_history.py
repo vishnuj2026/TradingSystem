@@ -2,6 +2,9 @@
 
     python -m trading.tools.import_history probe [--reference-db PATH]
     python -m trading.tools.import_history fetch [--from DATE] [--to DATE] [--reference-db PATH]
+    python -m trading.tools.import_history store [--reference-db PATH] [--allow-shrink]
+
+`store` is step B and is another module, history_store: it is offline and reads no credential.
 
 Gets 1-minute candles of NIFTY 50, India VIX and SENSEX from Zerodha's historical API. It logs in
 as the login command does (a hidden prompt for the redirect URL) and always logs out.
@@ -17,8 +20,8 @@ The session setup below repeats that of tools/login.py on purpose: the two comma
 refusals (`preflight`), not the wiring.
 
 Every response is saved under data/history/zerodha/ as received and is never overwritten. The
-files are private: they are never committed or redistributed (decision 51). Nothing is converted
-here: parsing and storing are step B.
+files are private: they are never committed or redistributed (decision 51). `probe` and `fetch`
+convert nothing: parsing and storing are step B.
 
 Printed: the login page line, the prompt, the state, the expiry, error type names, and the counts,
 dates and times of the report. Never a secret, and no other URL.
@@ -547,6 +550,12 @@ async def run(
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["store"]:
+        # Imported here: it imports this module, and needs none of the session code.
+        from trading.tools import history_store
+
+        return history_store.run(sys.argv[2:], root=REPOSITORY, show=print)
+
     async def go() -> int:
         clock = RealClock(
             asyncio.get_running_loop(),

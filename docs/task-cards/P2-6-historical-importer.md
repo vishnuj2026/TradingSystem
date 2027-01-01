@@ -1,7 +1,7 @@
 # P2-6: Historical importer (NIFTY, India VIX and SENSEX 1-minute)
 
 Status: approved with changes, 1 January 2027 (decisions 64 and 66). Step A is built (in review). Of
-step B the parser and checker are built (in review); writing to the store waits for P2-4.
+step B the parser, checker and store write are built (in review).
 Needs: P2-4. Step A needs only what Phase 1 built.
 
 Goal: all the 1-minute NIFTY spot, India VIX and SENSEX spot history the API allows is stored, validated, with
@@ -76,8 +76,20 @@ holiday included, but only one open and close per date. Nothing is added until t
 checked the dates against the circulars.
 
 **SENSEX** (`BSE:SENSEX`, added 1 January 2027 on the owner's word): checked against the BSE
-calendar. Its history has not been probed or fetched: everything verified above is about NIFTY 50
-and India VIX only.
+calendar. The probe and fetch results above are about NIFTY 50 and India VIX. SENSEX files have
+since been saved; the store run below read 2185 accepted days and refused none. The BSE calendar is
+still unverified and has no special sessions.
+
+**Store write** (`tools/history_store.py`, `import_history store`, decision 76): offline. Every
+accepted day of every index with files is written to `BROKER_HISTORY`, source `zerodha`,
+`is_backfill` true, one write per day and index. Refused days are not written. Run on the saved
+files on 1 January 2027, about 9 minutes, into `data/market/` (ignored by git):
+
+| | Days written | Bars | Days not written |
+|---|---|---|---|
+| NIFTY50 | 2866 | 1070251 | 100 |
+| INDIAVIX | 2837 | 1059377 | 128 |
+| SENSEX | 2185 | 810916 | 0 |
 
 Option data from the third-party folder is not imported here: it waits for A-1.
 
@@ -86,6 +98,7 @@ Option data from the third-party folder is not imported here: it waits for A-1.
 - src/trading/tools/import_history.py
 - src/trading/tools/login.py (`preflight` made public, so that both commands refuse alike)
 - src/trading/tools/history_parser.py
+- src/trading/tools/history_store.py (the store write), tests/test_history_store.py
 - tests/test_import_history.py, tests/fixtures/history/ (made-up rows only)
 - docs/runbook-history.md (the owner's steps)
 - docs/adapter-notes/zerodha.md (what the probe shows)

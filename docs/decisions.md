@@ -410,6 +410,14 @@ Owner and architect. Where one of these changes the specification, the specifica
       would mark a bar it did not hear to the end; a live feed (P6) must record that as a gap.
     - Compaction refuses a day with ticks and no calendar session.
 
+76. **Storing the index history (P2-6 step B).**
+    - `import_history store` is offline and writes every accepted day to `BROKER_HISTORY`, source
+      `zerodha`, one write per day and index.
+    - A refused day is not written, known or new. Only a new one fails the run.
+    - A day with candles outside the calendar's sessions is written and counted (decision 69). This
+      includes muhurat and dr_drill days: leaving them out is the backtest's job (decision 74).
+    - A day that would shrink stops the run; the days before it stay stored.
+
 ## Open decisions
 
 - Second broker (deferred; blocks P1-7).

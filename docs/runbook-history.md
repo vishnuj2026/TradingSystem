@@ -1,4 +1,4 @@
-# Runbook: history probe and fetch (run by the owner)
+# Runbook: history probe, fetch and store
 
 Status: 1 January 2027. The owner ran the probe and the fetch against the real broker that day
 (decision 67). Decisions 51, 55, 64, 66 to 68.
@@ -8,8 +8,8 @@ never paste a key, secret, token, password or one-time code into a chat, an issu
 repository or a screenshot.
 
 It gets 1-minute candles of **NIFTY 50**, **India VIX** and **SENSEX** and saves each response as received. It
-converts nothing and stores nothing else: that is step B, written after we have seen what the probe
-says.
+converts nothing and stores nothing else. Checking and storing the saved files is offline (sections 9
+and 10).
 
 ## 1. Before you start
 
@@ -132,3 +132,23 @@ refused days are listed in runs of dates with their reasons, and for off-minute 
 the timestamps are. Candles on a day the calendar calls non-trading, or outside its hours, are kept
 and listed as "calendar missing a session" with their times (decision 69). That alone does not fail
 the run. For days the calendar does not cover it assumes 09:15 to 15:30.
+
+## 10. Storing the saved files
+
+Offline, no login, no credentials, about 9 minutes for the files of 1 January 2027:
+
+    .venv\Scripts\python.exe -m trading.tools.import_history store
+
+Options: `--reference-db PATH`, `--allow-shrink`. It writes every accepted day as 1-minute bars
+(dataset `BROKER_HISTORY`, source `zerodha`) under `data/market/`, which git ignores. Refused days
+are not written. Storing again replaces the same days, so it is safe to repeat.
+
+It prints counts per index: days and bars written, rows replaced, days not written (known and new
+refusals) and days written with candles outside the calendar's sessions. It exits 1 on a new refused
+day, a file it does not understand, an index with no file or a failed write.
+
+A day that would get fewer rows than it already has stops the run. Find out why before using
+`--allow-shrink`. If it stops because `writer.lock` exists and no other command is writing, delete
+the file named in the message.
+
+**The stored data is private (decision 51), like the saved responses.**
