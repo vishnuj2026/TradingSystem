@@ -1,0 +1,104 @@
+# Runbook: history probe and fetch (run by the owner)
+
+Status: DRAFT, 1 January 2027. The command (card P2-6, step A) has run only against a fake broker.
+Decisions 51, 55, 64 and 66.
+
+Agents never run it against Zerodha and never use live credentials. You run it yourself, and you
+never paste a key, secret, token, password or one-time code into a chat, an issue, a file in this
+repository or a screenshot.
+
+It gets 1-minute candles of **NIFTY 50** and **India VIX** and saves each response as received. It
+converts nothing and stores nothing else: that is step B, written after we have seen what the probe
+says.
+
+## 1. Before you start
+
+- A Kite Connect app with historical data. Not verified: what your plan includes.
+- A snapshot in `data/reference/instruments.sqlite`, made by the login command
+  ([runbook-m1-login.md](runbook-m1-login.md), section 3). The two index tokens are read from it.
+
+## 2. A separate window and the environment variables
+
+**Open a PowerShell window yourself, for this only. Never use a window in which Claude Code (or
+another agent) runs, and do not start one from it.**
+
+Set no `TRADING_` variable; the command refuses to start with one. This sets the two values for this
+window without them appearing on screen or in the command history:
+
+```
+foreach ($name in "DATA_ZERODHA_API_KEY", "DATA_ZERODHA_API_SECRET") {
+    $s = Read-Host $name -AsSecureString
+    Set-Item "Env:$name" ([System.Net.NetworkCredential]::new("", $s).Password)
+}
+```
+
+Treat the key as one that can place orders (decision 46). The command cannot: it uses only the
+market-data module, whose endpoint allow-list has no order endpoint.
+
+## 3. Logging in
+
+Both commands log in as the login command does: they show the login page address (it contains your
+API key, so do not share it), you log in, copy the whole redirected address and paste it at the
+hidden prompt. Each run needs its own login, and a redirect address works once. Every run logs out
+at the end, also after a failure or Ctrl+C.
+
+Run from the repository folder. Any time of day works; do not run it twice at once.
+
+## 4. The probe, first
+
+```
+.venv\Scripts\python.exe -m trading.tools.import_history probe
+```
+
+For each index it asks, in about a dozen requests:
+
+| Line | What it answers |
+|---|---|
+| `last 7 days: N candles on D days, times of day A to B, ...` | can the history be had; what a candle looks like. **A first time of 09:15 and a last of 15:29 indicate that the stamp is the start of the minute.** This is not verified until you see it |
+| `N days in one request: the whole range / not the whole range` | the longest range one request returns. It stops at the first that is not whole or fails |
+| `N years ago: ...` | how far back the history goes |
+| `largest range proven: N days` | the range the fetch will use |
+
+"Whole range" allows up to 7 missing days at either end, for weekends and holidays. A limit of the
+API may show as a failed request instead of a shorter answer; either is a result.
+
+## 5. The fetch
+
+```
+.venv\Scripts\python.exe -m trading.tools.import_history fetch
+```
+
+Options: `--from 2026-01-01`, `--to 2026-12-31` (no later than yesterday), `--reference-db PATH`.
+
+- It asks newest first, in ranges no longer than the probe proved, and saves each response.
+- Without `--from` it goes back until 60 days in a row hold no candle. A longer gap inside the
+  history would stop it early: run again with `--from` set to an earlier date.
+- After a failed request, run the same command again. Days already saved are not asked again. This
+  includes saved answers with no candle: to ask for those again, delete their files.
+- One run cannot show whether Zerodha revises past candles later. That stays open.
+
+## 6. The files
+
+Under `data/history/zerodha/` (ignored by git): `probe.json`, `probe/<run>/` and
+`minute/NIFTY50/`, `minute/INDIAVIX/`. A response that was not understood is saved with the ending
+`.unexpected`. A saved response is never overwritten.
+
+**These files are private (decision 51): never commit, paste or redistribute them.**
+
+## 7. What you will see on failure
+
+| Error | Meaning |
+|---|---|
+| `BadArguments`, `NoProbe`, `IndexNotInDatabase`, `StorageError`, `MissingVariable`, `TradingVariableSet`, `NotATerminal`, `BadRedirectInput` | nothing was sent |
+| `LoginFailed (...)` | log in again with a new redirect |
+| `SessionRejected` | the session ended; the run stops. Run again |
+| `TransportError`, `RateLimited`, `RequestRefused`, `ResponseTooLarge` | that request failed. Report it |
+| `UnexpectedResponse` | the response is not what the documentation shows. Report it |
+
+Details are in `data/logs/history-*.jsonl`.
+
+## 8. What to report back
+
+The printed lines from the probe (counts, dates and times of day only), the `candles saved` lines of
+the fetch, and any error line. Never the login address, a token, or the content of a saved file.
+Then **close the window**.

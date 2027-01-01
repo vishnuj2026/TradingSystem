@@ -160,7 +160,7 @@ def _options(argv: Sequence[str]) -> tuple[bool, Path]:
     return keep_raw, database or Path(StorageConfig().reference_db)
 
 
-def _preflight(environ: Mapping[str, str], terminal: Terminal) -> None:
+def preflight(environ: Mapping[str, str], terminal: Terminal) -> None:
     """Everything that can be refused before the prompt."""
     if any(name.upper().startswith("TRADING_") for name in environ):
         raise TradingVariableSet("a TRADING_ variable is set")
@@ -302,7 +302,7 @@ async def run(
     day = clock.now().astimezone(EXCHANGE_TZ).date()
     try:
         keep_raw, database = _options(argv)  # first: no argument is ever repeated
-        _preflight(environ, terminal)
+        preflight(environ, terminal)
         links = load_index_links(root / LINKS_FILE)
     except Exception as error:
         report(error)
