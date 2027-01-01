@@ -174,11 +174,24 @@ timestamp is written like `2017-12-15T09:15:00+0530` and the numbers are unquote
 | Question | Answer |
 |---|---|
 | Included in the plan? | Yes, in **Connect** (Product) |
-| How far back for 1-minute data? | **Not verified.** The page says "spanning back several years" (D:history) |
-| Largest date range per request? | **Not verified** |
-| 1-minute NIFTY spot and India VIX available? | **Not verified**: index history is not mentioned |
+| How far back for 1-minute data? | NIFTY 50 and India VIX: to 2015-01-09, nothing 15 years back (Run) |
+| Largest date range per request? | 60 days (Run) |
+| 1-minute NIFTY spot and India VIX available? | Yes (Run) |
 
-These three need one real request each, by the owner, before the history import is designed.
+**Verified by the owner's probe and fetch, 1 January 2027** ("Run" above; NIFTY 50 and India VIX,
+interval `minute`, and only this):
+
+- The 1-minute history is available.
+- It goes back to 2015-01-09. Nothing was returned 15 years back.
+- A candle is stamped with the **start** of its minute: the first of a day is 09:15, the last
+  15:29, 375 a day.
+- A candle has six values.
+- The volume of an index candle is zero.
+- One request returns at most 60 days: 60 worked, 90 failed with `TransportError`. The API's own
+  message for that is not known.
+- Saved: 1,107,423 candles of NIFTY 50 and 1,107,036 of India VIX.
+
+**Still not verified:** whether past candles are revised later.
 
 ## Plans and limits
 

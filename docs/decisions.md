@@ -343,6 +343,17 @@ Owner and architect. Where one of these changes the specification, the specifica
     follows the login command's rules: a separate PowerShell window, hidden input, no secret or
     URL printed or logged, logout always, raw responses saved under `/data/` unchanged. Agents
     never run the fetch against Zerodha.
+67. **Verified by the owner's probe and fetch, 1 January 2027** (NIFTY 50 and India VIX, 1-minute,
+    and only this): the history is available; it goes back to 2015-01-09 (nothing 15 years back); a
+    candle is stamped with the **start** of its minute (first 09:15, last 15:29, 375 a day); a
+    candle has six values; index volume is zero; one request returns at most 60 days (60 worked, 90
+    failed with `TransportError`; the API's own message is not known); 1,107,423 candles of NIFTY50
+    and 1,107,036 of INDIAVIX were saved. Still unverified: whether past candles are revised later.
+    Spot index bars therefore have volume 0.
+68. The fetch warns of a range, other than the oldest, whose first candle is more than 5 days after
+    its start, or that has none, and counts the warnings. The probe calls a range whole only if it
+    starts and ends within 5 days. The session setup of the history command repeats the login
+    command's on purpose.
 
 ## Open decisions
 

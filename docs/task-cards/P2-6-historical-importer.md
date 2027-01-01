@@ -11,11 +11,10 @@ its source. The first target is 12 months.
 
 | Item | State | Blocks |
 |---|---|---|
-| Historical API in the owner's plan | **Unverified** (Zerodha): its product page puts it in the paid Connect plan. Whether this key has it is not known. | Steps A and B. |
-| How far back 1-minute data goes | **Unverified** (Zerodha). | The range. |
-| Largest range per request | **Unverified** (Zerodha). Forum figures (60 days) do not count (decision 33). | The request loop. |
-| 1-minute history for NIFTY 50 and India VIX (index tokens) | **Unverified** (Zerodha). | Both datasets. |
-| Candle fields: whether the timestamp is the bar start; index volume; pre-open or post-close candles; whether past candles are revised | **Unverified** (Zerodha). | The parser and validation. |
+| Historical API in the owner's plan | Verified 1 January 2027 (decision 67): NIFTY 50 and India VIX 1-minute history is available. | Nothing. |
+| How far back 1-minute data goes | Verified: to 2015-01-09, nothing 15 years back. | Nothing. |
+| Largest range per request | Verified: 60 days worked, 90 failed with `TransportError`; the API's message is not known. | Nothing. |
+| Candle fields | Verified: stamped with the **start** of the minute (09:15 to 15:29, 375 a day), six values, index volume zero. Whether past candles are revised is **unverified** (Zerodha). | Nothing in the parser. |
 | Rate limit of 3 requests a second | **Unverified** (Zerodha): documented, never tried. The transport already applies it. | Nothing. |
 | Session | The token lives only in memory and the login command logs out, so the fetch needs its own login by the owner. Whether a second login in a day ends anything else is **unverified** (Zerodha). | Owner runs the fetch. |
 | The 2026 NSE holidays | **Waits on the owner**, who verifies them first (decisions 31, 64). The validation cannot find missing sessions without a verified calendar, special sessions included. Earlier years are not verified either. | Step B's session check; M5. |
@@ -29,8 +28,7 @@ Two steps, as for the login command (decision 54). Agents never run either again
 - **Start stamp to end stamp:** step A saves the candles unchanged. The step B parser
   (`tools/history_parser.py`) is the one place where a candle stamped with its start becomes a
   `BarEvent` stamped with its end: `start_ts` is the candle's stamp, `end_ts` and `ts` come from
-  `bar_end` of `hub/bar_builder.py` (P2-1). That the stamp is the start is **unverified**
-  (Zerodha); the probe prints the first and last time of day, which shows it.
+  `bar_end` of `hub/bar_builder.py` (P2-1). That the stamp is the start is verified (decision 67).
 - **Step A, probe and fetch** (`tools/import_history.py`): the owner logs in, in a separate
   PowerShell window. The first run asks for a few days recent and old, for both indices, to answer
   the unverified rows. Then, on the owner's word, the range is fetched. Raw responses are saved
@@ -43,6 +41,11 @@ Validation, refusing the whole day: unordered or duplicate timestamps; a timesta
 minute or outside the session; a price that is not positive; high below open, close or low (and the
 reverse); a value that does not fit. Reported, not refused: missing minutes, by count. Reported and
 failing the run: a trading day with no data.
+
+**Step A results, 1 January 2027 (decision 67):** NIFTY50 1,107,423 candles and INDIAVIX 1,107,036
+candles saved. A range other than the oldest whose first candle is more than 5 days after its start,
+or that has none, is warned of and counted (decision 68). The session setup of
+`tools/import_history.py` repeats that of `tools/login.py` on purpose; `preflight` is shared.
 
 Option data from the third-party folder is not imported here: it waits for A-1.
 

@@ -1,7 +1,7 @@
 # Runbook: history probe and fetch (run by the owner)
 
-Status: DRAFT, 1 January 2027. The command (card P2-6, step A) has run only against a fake broker.
-Decisions 51, 55, 64 and 66.
+Status: 1 January 2027. The owner ran the probe and the fetch against the real broker that day
+(decision 67). Decisions 51, 55, 64, 66 to 68.
 
 Agents never run it against Zerodha and never use live credentials. You run it yourself, and you
 never paste a key, secret, token, password or one-time code into a chat, an issue, a file in this
@@ -13,7 +13,7 @@ says.
 
 ## 1. Before you start
 
-- A Kite Connect app with historical data. Not verified: what your plan includes.
+- A Kite Connect app with historical data.
 - A snapshot in `data/reference/instruments.sqlite`, made by the login command
   ([runbook-m1-login.md](runbook-m1-login.md), section 3). The two index tokens are read from it.
 
@@ -54,13 +54,17 @@ For each index it asks, in about a dozen requests:
 
 | Line | What it answers |
 |---|---|
-| `last 7 days: N candles on D days, times of day A to B, ...` | can the history be had; what a candle looks like. **A first time of 09:15 and a last of 15:29 indicate that the stamp is the start of the minute.** This is not verified until you see it |
+| `last 7 days: N candles on D days, times of day A to B, ...` | can the history be had; what a candle looks like. A first time of 09:15 and a last of 15:29: the stamp is the start of the minute |
 | `N days in one request: the whole range / not the whole range` | the longest range one request returns. It stops at the first that is not whole or fails |
 | `N years ago: ...` | how far back the history goes |
 | `largest range proven: N days` | the range the fetch will use |
 
 "Whole range" allows up to 5 missing days at either end, for weekends and holidays. A limit of the
 API may show as a failed request instead of a shorter answer; either is a result.
+
+**What the run of 1 January 2027 showed** (NIFTY 50 and India VIX): history is available back to
+2015-01-09; 375 candles a day from 09:15 to 15:29, stamped with the start of the minute; six values
+per candle; index volume zero; 60 days per request worked and 90 failed with `TransportError`.
 
 ## 5. The fetch
 
