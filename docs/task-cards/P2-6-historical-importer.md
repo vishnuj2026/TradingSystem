@@ -67,6 +67,10 @@ No saved ranges overlap. Of the off-minute candles (10,693 and 10,751), about 98
 refused as off-minute). 2024-03-02 and 2024-05-18 have two blocks each, 09:15-09:59 and
 11:30-12:29.
 
+**Since that check (decision 73):** 2024-01-22 and the one-window special sessions are in the NSE
+calendar, and the checker lists the refused ranges above as known: it fails only on a new refused
+day.
+
 `special_sessions` in the calendar files can already hold a day with its own hours, weekend or
 holiday included, but only one open and close per date. Nothing is added until the owner has
 checked the dates against the circulars.

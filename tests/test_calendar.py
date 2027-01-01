@@ -463,10 +463,12 @@ def test_2027_monthly_expiries(real: FileCalendar, underlying: str) -> None:
 
 def test_the_files_say_what_the_owner_has_checked(real: FileCalendar) -> None:
     status = {item.subject: item.status for item in real.provenance}
-    nse_checked = "2027 checked by owner 2026-12-30; 2021-2026 not checked"
     assert status == {
-        "NSE": nse_checked,
-        "NIFTY": nse_checked,
+        "NSE": (
+            "2027 checked by owner 2026-12-30; 2021-2026 sessions checked against 1-minute "
+            "index history 2027-01-01"
+        ),
+        "NIFTY": "2027 checked by owner 2026-12-30; 2021-2026 not checked",
         "BSE": "draft_awaiting_owner_check",
         "SENSEX": "draft_awaiting_owner_check",
     }
@@ -474,16 +476,45 @@ def test_the_files_say_what_the_owner_has_checked(real: FileCalendar) -> None:
     assert "owner chose" in notes["NSE"]
     assert "owner chose" in notes["BSE"]
     assert "COPIED FROM NSE" in notes["BSE"]
+    for day in ("2021-11-04", "2022-10-24", "2023-11-12"):
+        assert day in notes["NSE"]
+    assert "derived from candles, circular not yet checked" in notes["NSE"]
     assert all(item.sources for item in real.provenance)
 
 
 @pytest.mark.parametrize(
     ("year", "count"),
-    [(2021, 247), (2022, 247), (2023, 245), (2024, 246), (2025, 248), (2026, 245), (2027, 251)],
+    [(2021, 248), (2022, 248), (2023, 246), (2024, 247), (2025, 249), (2026, 247), (2027, 251)],
 )
 def test_nse_trading_days_per_year(real: FileCalendar, year: int, count: int) -> None:
     days = real.trading_days("NSE", date(year, 1, 1), date(year, 12, 31))
     assert len(days) == count
+
+
+@pytest.mark.parametrize("exchange", ["NSE", "BSE"])
+def test_22_january_2024_is_a_holiday(real: FileCalendar, exchange: str) -> None:
+    assert real.session(exchange, date(2024, 1, 22)) is None
+
+
+@pytest.mark.parametrize(
+    ("day", "opens", "closes"),
+    [
+        (date(2021, 11, 4), "18:15", "19:15"),
+        (date(2022, 10, 24), "18:15", "19:15"),
+        (date(2023, 11, 12), "18:15", "19:15"),
+        (date(2024, 1, 20), "09:15", "15:30"),
+        (date(2024, 11, 1), "18:00", "19:00"),
+        (date(2025, 10, 21), "13:45", "14:45"),
+        (date(2026, 2, 1), "09:15", "15:30"),
+        (date(2026, 11, 8), "14:20", "15:30"),
+    ],
+)
+def test_the_nse_special_sessions(
+    real: FileCalendar, day: date, opens: str, closes: str
+) -> None:
+    session = real.session("NSE", day)
+    assert session is not None
+    assert (f"{session.open:%H:%M}", f"{session.close:%H:%M}") == (opens, closes)
 
 
 def test_the_2025_saturday_budget_session(real: FileCalendar) -> None:

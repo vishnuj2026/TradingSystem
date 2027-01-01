@@ -9,8 +9,9 @@ A candle is stamped with the start of its minute (decision 67). This is the one 
 becomes a BarEvent, which is stamped with its end, through `bar_end`.
 
 A day with anything wrong is refused as a whole, and nothing is rounded or repaired. Missing minutes
-are counted and reported. The run fails if a day is refused, a calendar session has no candle,
-something cannot be read or an index has no file.
+are counted and reported. Refused days in the ranges of KNOWN_REFUSED, for the reason listed there,
+are reported apart from new ones. The run fails if a new day is refused, a calendar session has no
+candle, something cannot be read or an index has no file.
 
 Candles on a day the calendar calls non-trading, or outside its hours, are not wrong: they are kept
 and reported as "calendar missing a session" (decision 69). For days the calendar does not cover,
@@ -58,6 +59,23 @@ OUTSIDE = "outside the session"
 NOT_POSITIVE = "a price that is not positive"
 HIGH_LOW = "high or low does not contain open and close"
 _BLOCKS_SHOWN = 6
+
+
+@dataclass(frozen=True, slots=True)
+class Known:
+    """A range in which the broker's history is known to be refused. The days stay refused."""
+
+    indices: tuple[str, ...]
+    first: date
+    last: date
+    reason: str
+
+
+# Seen in the saved files on 1 January 2027 (card P2-6). Any other reason in a range is new.
+KNOWN_REFUSED = (
+    Known(("NIFTY50", "INDIAVIX"), date(2015, 6, 22), date(2015, 11, 13), OFF_MINUTE),
+    Known(("INDIAVIX",), date(2018, 12, 10), date(2019, 1, 22), HIGH_LOW),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,17 +293,28 @@ def _offsets(off_minute: Sequence[tuple[int, int]]) -> str:
     return text
 
 
-def _refused_runs(days: Sequence[DayCandles]) -> list[list[DayCandles]]:
-    """Refused days that follow each other among the days with candles, for the same reasons."""
+def is_known(index: Index, day: DayCandles) -> bool:
+    return any(
+        index.name in known.indices
+        and known.first <= day.day <= known.last
+        and day.refused == {known.reason}
+        for known in KNOWN_REFUSED
+    )
+
+
+def _refused_runs(index: Index, days: Sequence[DayCandles]) -> list[list[DayCandles]]:
+    """Refused days that follow each other among the days with candles, alike in their reasons
+    and in whether they are known."""
     runs: list[list[DayCandles]] = []
-    previous: frozenset[str] = frozenset()
+    previous: tuple[frozenset[str], bool] = (frozenset(), False)
     for day in days:
+        alike = (day.refused, is_known(index, day))
         if day.refused:
-            if day.refused == previous:
+            if alike == previous:
                 runs[-1].append(day)
             else:
                 runs.append([day])
-        previous = day.refused
+        previous = alike
     return runs
 
 
@@ -343,11 +372,14 @@ def _report(
         f"{first} to {last}"
     )
     say(f"days accepted: {len(accepted)}, candles: {sum(d.candles for d in accepted)}")
-    say(f"days refused: {len(refused)}")
-    for run_ in _refused_runs(days):
+    new = [d for d in refused if not is_known(index, d)]
+    say(f"days refused: {len(refused)} (known: {len(refused) - len(new)}, new: {len(new)})")
+    for run_ in _refused_runs(index, days):
         span = f"{run_[0].day} to {run_[-1].day}" if len(run_) > 1 else f"{run_[0].day}"
         noun = "days" if len(run_) > 1 else "day"
-        text = f"refused {span} ({len(run_)} {noun}): {', '.join(sorted(run_[0].refused))}"
+        kind = "known" if is_known(index, run_[0]) else "new"
+        reasons = ", ".join(sorted(run_[0].refused))
+        text = f"refused ({kind}) {span} ({len(run_)} {noun}): {reasons}"
         off = [offset for d in run_ for offset in d.off_minute]
         if off:
             total = sum(d.candles for d in run_)
@@ -401,7 +433,7 @@ def _report(
     weekends = [d for d in sorted(with_candles) if d < start and d.weekday() >= 5]
     say(f"{old}, weekend days with candles: {_dates(weekends)}")
 
-    return not (refused or absent or history.unreadable_files or history.unplaced_candles)
+    return not (new or absent or history.unreadable_files or history.unplaced_candles)
 
 
 def run(argv: Sequence[str], *, root: Path, show: Callable[[str], None]) -> int:

@@ -387,6 +387,15 @@ Owner and architect. Where one of these changes the specification, the specifica
     hours. It keeps a bar only if the day's last tick arrived (batch wait + bar grace) after the
     bar ended, so the last minute is left out when no tick arrives after the close. A purge removes
     stored data only, not journals or saved responses.
+73. Calendar, 2021 to 2026 (owner, 1 January 2027). 2024-01-22 is a holiday (NSE circular of
+    19 January 2024, to be confirmed by the owner). The special sessions with one window are in
+    the NSE file: 2021-11-04, 2022-10-24 and 2023-11-12 derived from candles, circular not yet
+    checked; the others checked by the owner. NSE sessions of 2021 to 2026 count as checked
+    against 1-minute index history (1 January 2027); BSE does not. 2024-03-02 and 2024-05-18 wait
+    for a format that holds two windows. The history checker keeps a list of known refused ranges
+    and fails only on new refused days; refused days stay refused.
+74. Special session kinds (owner, 1 January 2027): regular, muhurat or dr_drill. A backtest leaves
+    out muhurat and dr_drill days by default, with a config switch to include them (not built).
 
 ## Open decisions
 

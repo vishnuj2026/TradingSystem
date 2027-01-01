@@ -106,9 +106,9 @@ def test_past_expiries_and_repeats_are_not_counted(calendar: FileCalendar) -> No
     assert checks.check_expiries(records, calendar, NOW).expiries == 1
 
 
-def test_only_the_2027_nse_and_nifty_data_is_verified() -> None:
+def test_what_of_the_calendar_is_verified() -> None:
     year = (date(2027, 1, 1), date(2027, 12, 31))
-    assert {"NSE": year} == checks.VERIFIED_SESSIONS
+    assert {"NSE": (date(2021, 1, 1), date(2027, 12, 31))} == checks.VERIFIED_SESSIONS
     assert {"NIFTY": year} == checks.VERIFIED_RULES
 
 

@@ -389,6 +389,7 @@ Nothing imports tools. The tools follow the same lint rules as every other packa
 - Lookahead rules: features use closed bars only; fills occur after the signal bar.
 - Parameter studies use separate in-sample and out-of-sample periods. Each run records its config, data version and code version.
 - Results from modelled (not recorded) option prices are labelled approximate.
+- Special sessions (decision 74): by default a backtest leaves out Muhurat sessions and disaster-recovery drill days (5% price bands and no intraday products at brokers), with a config switch to include them. The switch is not built yet, and neither is the session kind it needs.
 
 ## 9. Failure handling and safety
 

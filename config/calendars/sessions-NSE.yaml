@@ -1,8 +1,9 @@
-# Real data. 2027 holidays checked by the owner on 2026-12-30. 2021 to 2026 NOT checked.
+# Real data. 2027 holidays checked by the owner on 2026-12-30. 2021 to 2026 sessions checked against
+# 1-minute index history on 2027-01-01; holiday circulars of those years not checked by the owner.
 kind: sessions
-version: "3"
+version: "4"
 fake: false
-status: "2027 checked by owner 2026-12-30; 2021-2026 not checked"
+status: "2027 checked by owner 2026-12-30; 2021-2026 sessions checked against 1-minute index history 2027-01-01"
 prepared: 2026-12-30
 sources:
   - "2021: NSE/CMTR/46623, Ref 113/2020, 11 Dec 2020 (read directly)"
@@ -19,8 +20,10 @@ notes:
   - "2027 holidays: checked by owner against the NSE circulars (NSE/CMTR/78111, NSE/FAOP/78112) on 2026-12-30. 2021 to 2026: read from the NSE circulars listed in sources, prepared 2026-12-30, NOT checked by the owner."
   - "Later one-off changes to the yearly lists are included where found: 29 Jun 2023 (Bakri Id moved from 28 Jun), 20 May 2024 (Mumbai Lok Sabha polls), 20 Nov 2024 (Maharashtra polls), 15 Jan 2026 (Maharashtra municipal polls). There may be others that were not found."
   - "Regular hours 09:15-15:30 IST are NOT read from a circular. The owner chose them on 2026-12-30. Check them."
-  - "NOT included, because timings are unknown or unverified: the Muhurat sessions (2021-11-04, 2022-10-24, 2023-11-12, 2024-11-01, 2025-10-21, 2026-11-08, 2027-10-29), the Saturday special sessions of 2024-01-20, 2024-03-02 and 2024-05-18 (circulars NSE/MSD/59999, 60677, 61893), and the Sunday Budget session of 2026-02-01 (one broker page says 09:15-15:00, not checked). The calendar treats these days as closed until they are added."
-  - "The list of weekend special sessions may be incomplete. Cross-check against the dates that have rows in the 2021 to 2026 option data."
+  - "2021 to 2026 checked on 2027-01-01 against the broker's 1-minute NIFTY 50 and India VIX history: which days had candles, and the hours of the special sessions. This is not a check of the circulars."
+  - "Special sessions checked by the owner against sources: 2024-01-20, 2024-11-01, 2025-10-21, 2026-02-01, 2026-11-08."
+  - "2021-11-04, 2022-10-24, 2023-11-12: derived from candles, circular not yet checked."
+  - "NOT included: 2024-03-02 and 2024-05-18 (two windows in a day, which this format cannot hold yet) and the 2027 Muhurat session (2027-10-29, timings not announced). The calendar treats these days as closed."
   - "The 2023 Bakri Id move to 29 Jun comes from SLBS circulars NCL/CMPT/57293 and 57296 that cite NSE/CMTR/57285, which was not read directly."
 exchange: NSE
 covers: {from: 2021-01-01, to: 2027-12-31}
@@ -87,6 +90,7 @@ holidays:
   - 2023-11-27  # Gurunanak Jayanti
   - 2023-12-25  # Christmas
   # 2024
+  - 2024-01-22  # Holiday added by NSE circular of 19 January 2024 (owner to confirm)
   - 2024-01-26  # Republic Day
   - 2024-03-08  # Mahashivratri
   - 2024-03-25  # Holi
@@ -169,5 +173,15 @@ holidays:
   - 2027-11-14  # Guru Nanak Dev (weekend)
   - 2027-12-25  # Christmas (weekend)
 special_sessions:
+  # 2021 to 2023: derived from candles, circular not yet checked.
+  - {date: 2021-11-04, open: "18:15", close: "19:15"}
+  - {date: 2022-10-24, open: "18:15", close: "19:15"}
+  - {date: 2023-11-12, open: "18:15", close: "19:15"}
+  # Checked by the owner against sources.
+  - {date: 2024-01-20, open: "09:15", close: "15:30"}
+  - {date: 2024-11-01, open: "18:00", close: "19:00"}
+  - {date: 2025-10-21, open: "13:45", close: "14:45"}
+  - {date: 2026-02-01, open: "09:15", close: "15:30"}
+  - {date: 2026-11-08, open: "14:20", close: "15:30"}
   # Saturday 1 Feb 2025 Union Budget session, normal hours (NSE/MSD/66381 dated 30 Jan 2025; NSE/CMTR/65729).
   - {date: 2025-02-01, open: "09:15", close: "15:30"}

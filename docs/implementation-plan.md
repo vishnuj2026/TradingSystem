@@ -144,7 +144,7 @@ Pulling the recorder forward differs from section 12 of the specification, which
 - P5-5: portfolio and PnL with attribution by strategy.
 - P5-6: backtest reports with equity curve, drawdown, and a trade log showing the intent next to the resolved contract.
 - P5-7: option data decision and import. If option history is unavailable, run on the underlying with modelled option prices and label the results approximate.
-- P5-8: backtest runner that records config, data version and code version for each run.
+- P5-8: backtest runner that records config, data version and code version for each run. By default it leaves out Muhurat and disaster-recovery drill days, with a config switch to include them (decision 74).
 
 **Milestone M5:** a deterministic Supertrend backtest over 6 to 12 months with costs applied and a full report; at least 10 trades hand-checked against raw data.
 

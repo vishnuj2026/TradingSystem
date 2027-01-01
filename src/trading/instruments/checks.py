@@ -16,9 +16,10 @@ from trading.core.models import InstrumentRecord
 
 # The calendar whose trading days apply to a derivative's exchange.
 CALENDAR_EXCHANGE = {"NFO": "NSE", "BFO": "BSE"}
-# The dates of the calendar data that the owner has checked (decision 31 and
-# config/calendars/README.md). Extend these when more is checked.
-VERIFIED_SESSIONS = {"NSE": (date(2027, 1, 1), date(2027, 12, 31))}
+# The dates of the calendar data that has been checked (decision 31 and
+# config/calendars/README.md): 2027 by the owner against the circulars, the NSE sessions of 2021
+# to 2026 against 1-minute index history (decision 73). Extend these when more is checked.
+VERIFIED_SESSIONS = {"NSE": (date(2021, 1, 1), date(2027, 12, 31))}
 VERIFIED_RULES = {"NIFTY": (date(2027, 1, 1), date(2027, 12, 31))}
 SHOWN = 5  # flagged expiries named in a report line
 

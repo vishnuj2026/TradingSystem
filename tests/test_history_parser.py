@@ -269,7 +269,7 @@ def test_the_report_gives_counts_and_dates(tree: Tree) -> None:
     assert "NIFTY50: files: 2" in lines
     assert "NIFTY50: days with candles: 5, candles: 429, 2030-12-27 to 2031-01-11" in lines
     assert "NIFTY50: days accepted: 5, candles: 429" in lines
-    assert "NIFTY50: days refused: 0" in lines
+    assert "NIFTY50: days refused: 0 (known: 0, new: 0)" in lines
     assert "NIFTY50: calendar missing a session: 1 days" in lines
     assert (
         "NIFTY50: calendar missing a session: 2031-01-08 Wednesday, first 09:15, last 09:16, "
@@ -321,17 +321,17 @@ def test_refused_days_are_listed_in_runs_of_dates(tree: Tree) -> None:
     _, output = tree.run()
     lines = output.splitlines()
 
-    assert "NIFTY50: days refused: 4" in lines
+    assert "NIFTY50: days refused: 4 (known: 0, new: 4)" in lines
     assert (
-        "NIFTY50: refused 2031-01-06 to 2031-01-07 (2 days): "
+        "NIFTY50: refused (new) 2031-01-06 to 2031-01-07 (2 days): "
         "a timestamp not on a whole minute; candles off the minute: 3 of 4, "
         "by second: :01 1, :59 2; with a part of a second: 0"
     ) in lines
     assert (
-        "NIFTY50: refused 2031-01-09 (1 day): high or low does not contain open and close"
+        "NIFTY50: refused (new) 2031-01-09 (1 day): high or low does not contain open and close"
     ) in lines
     assert (
-        "NIFTY50: refused 2031-01-10 (1 day): a timestamp not on a whole minute; "
+        "NIFTY50: refused (new) 2031-01-10 (1 day): a timestamp not on a whole minute; "
         "candles off the minute: 1 of 1, by second: :00 1; with a part of a second: 1 (.250000 1)"
     ) in lines
     assert (
@@ -356,6 +356,78 @@ def test_a_missing_session_in_separate_blocks_shows_each(tree: Tree) -> None:
         "NIFTY50: calendar missing a session: 2031-01-09 Thursday, first 18:00, last 18:00, "
         "1 candles (of 2 that day)"
     ) in output.splitlines()
+
+
+def off_minute(day: date) -> Row:
+    return [f"{day}T09:15:01+0530", 1, 1, 1, 1, 0]
+
+
+def high_low(day: date) -> Row:
+    return row(day, "09:15", 5, 4, 1, 2)
+
+
+def test_known_refused_days_are_said_apart_and_do_not_fail_the_run(tree: Tree) -> None:
+    first, last = date(2015, 6, 22), date(2015, 11, 13)
+    vix_first, vix_last = date(2018, 12, 10), date(2019, 1, 22)
+    # only days before the calendar begins, so that no session of it is found to be absent
+    tree.save([row(first)], first, first, name="SENSEX")
+    for name in ("NIFTY50", "INDIAVIX"):
+        tree.save([off_minute(first)], first, first, name=name)
+        tree.save([off_minute(last)], last, last, name=name)
+    tree.save([high_low(vix_first)], vix_first, vix_first, name="INDIAVIX")
+    tree.save([high_low(vix_last)], vix_last, vix_last, name="INDIAVIX")
+
+    code, output = tree.run()
+    lines = output.splitlines()
+
+    assert code == 0, output
+    assert "NIFTY50: days refused: 2 (known: 2, new: 0)" in lines
+    assert "INDIAVIX: days refused: 4 (known: 4, new: 0)" in lines
+    assert any(line.startswith("INDIAVIX: refused (known) 2018-12-10") for line in lines)
+    assert not any("(new)" in line for line in lines)
+
+
+def test_only_a_new_refused_day_fails_the_run(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    day = date(2030, 12, 27)  # before the calendar begins
+    known = history_parser.Known(("NIFTY50",), day, day, history_parser.OFF_MINUTE)
+    monkeypatch.setattr(history_parser, "KNOWN_REFUSED", (known,))
+    for name in ("INDIAVIX", "SENSEX"):
+        tree.save([row(day)], day, day, name=name)
+    tree.save([off_minute(day)], day, day)
+    assert tree.run()[0] == 0
+
+    for changed in ([high_low(day)], [[f"{day}T09:15:01+0530", 5, 4, 1, 2, 0]]):
+        tree.save(changed, day, day)  # another reason, then a second reason beside the known
+        code, output = tree.run()
+        assert code == 1
+        assert "NIFTY50: days refused: 1 (known: 0, new: 1)" in output.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("name", "day", "known"),
+    [
+        ("NIFTY50", date(2015, 6, 19), False),
+        ("NIFTY50", date(2015, 11, 16), False),
+        ("SENSEX", date(2015, 6, 22), False),
+    ],
+)
+def test_the_known_ranges_are_exact(tree: Tree, name: str, day: date, known: bool) -> None:
+    tree.save([off_minute(day)], day, day, name=name)
+
+    _, output = tree.run()
+
+    assert f"{name}: days refused: 1 (known: {int(known)}, new: {int(not known)})" in output
+
+
+def test_a_vix_high_low_range_does_not_excuse_nifty(tree: Tree) -> None:
+    day = date(2018, 12, 10)
+    tree.save([high_low(day)], day, day)
+
+    _, output = tree.run()
+
+    assert "NIFTY50: days refused: 1 (known: 0, new: 1)" in output
 
 
 def test_missing_data_alone_fails_the_run(tree: Tree) -> None:

@@ -1,6 +1,6 @@
 # DRAFT real data, NOT CHECKED AGAINST BSE. The holidays are COPIED FROM THE NSE LIST.
 kind: sessions
-version: "3"
+version: "4"
 fake: false
 status: draft_awaiting_owner_check
 prepared: 2026-12-30
@@ -89,6 +89,7 @@ holidays:
   - 2023-11-27  # Gurunanak Jayanti
   - 2023-12-25  # Christmas
   # 2024
+  - 2024-01-22  # Holiday added by NSE circular of 19 January 2024 (owner to confirm)
   - 2024-01-26  # Republic Day
   - 2024-03-08  # Mahashivratri
   - 2024-03-25  # Holi
