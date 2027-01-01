@@ -12,7 +12,15 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -40,9 +48,11 @@ from trading.core.models import (
     ResolutionResult,
     RiskDecision,
     Session,
+    StoredBar,
     TradingSession,
 )
 from trading.core.types import (
+    BarDataset,
     BrokerName,
     ExpiryRule,
     InstrumentId,
@@ -514,3 +524,55 @@ class Broker(ABC):
 
     @abstractmethod
     def updates(self) -> AsyncIterator[OrderUpdate | FillEvent]: ...
+
+
+class MarketDataStore(ABC):
+    """Stored ticks and 1m bars (spec 5.14). Runs only read; the importer and the end-of-day
+    compaction write, one at a time.
+
+    A write is atomic: it all happens or nothing changes. A row that cannot be stored exactly is
+    refused, never rounded.
+    """
+
+    @abstractmethod
+    def write_bars(
+        self,
+        dataset: BarDataset,
+        trade_date: date,
+        bars: Sequence[StoredBar],
+        instruments: Mapping[InstrumentId, InstrumentRecord],
+    ) -> None:
+        """Replaces the partitions (underlying, expiry) that the bars fall in."""
+
+    @abstractmethod
+    def write_ticks(
+        self,
+        trade_date: date,
+        ticks: Iterable[TickEvent],
+        instruments: Mapping[InstrumentId, InstrumentRecord],
+    ) -> None:
+        """Replaces the partitions (underlying, expiry) that the ticks fall in."""
+
+    @abstractmethod
+    def read_bars(
+        self,
+        dataset: BarDataset,
+        trade_date: date,
+        instrument_ids: Collection[InstrumentId],
+        timeframe: Timeframe,
+    ) -> Iterator[StoredBar]:
+        """By end time, then instrument id. Empty if nothing is stored."""
+
+    @abstractmethod
+    def read_ticks(
+        self, trade_date: date, instrument_ids: Collection[InstrumentId]
+    ) -> Iterator[TickEvent]:
+        """In the order they were written."""
+
+    @abstractmethod
+    def trade_dates(self, dataset: BarDataset) -> Sequence[date]:
+        """The dates that have stored bars, oldest first."""
+
+    @abstractmethod
+    def purge_source(self, source: BrokerName) -> int:
+        """Removes every tick and bar that includes the source. Returns the rows removed."""

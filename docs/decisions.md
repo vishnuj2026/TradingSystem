@@ -380,6 +380,13 @@ Owner and architect. Where one of these changes the specification, the specifica
     After a restart a strategy sees a missing bar and must decide what to do (default: stay flat
     until N bars have re-formed). A feed outage while the process is up is the same kind of hole
     (P6). Written into card P4-1.
+72. Market data store and compaction (card P2-4), proposed for the owner's review. Only options
+    are partitioned by expiry. A write replaces whole (underlying, expiry) partitions, so a writer
+    supplies all their instruments and timeframes at once. A per-date manifest makes a write
+    atomic; there is one writer at a time. Compaction takes NFO to keep NSE hours and BFO BSE
+    hours. It keeps a bar only if the day's last tick arrived (batch wait + bar grace) after the
+    bar ended, so the last minute is left out when no tick arrives after the close. A purge removes
+    stored data only, not journals or saved responses.
 
 ## Open decisions
 

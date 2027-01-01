@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 
 from trading.core import interfaces
 from trading.core.events import BarEvent, OrderIntent, TickEvent
-from trading.core.models import Session
+from trading.core.models import Session, StoredBar
 from trading.core.types import (
     AtmOffset,
+    BarDataset,
     BrokerName,
     InstrumentId,
     InstrumentKind,
@@ -226,3 +227,38 @@ def test_the_transport_offers_named_data_calls_only() -> None:
     assert [m.value for m in interfaces.StreamMode] == ["ltp", "quote", "full"]
     for error in ("RequestRefused", "SessionRejected", "RateLimited"):
         assert issubclass(getattr(interfaces, error), interfaces.TransportError)
+
+
+def test_the_market_data_store_has_the_approved_methods() -> None:
+    wanted = {
+        "write_bars": ["dataset", "trade_date", "bars", "instruments"],
+        "write_ticks": ["trade_date", "ticks", "instruments"],
+        "read_bars": ["dataset", "trade_date", "instrument_ids", "timeframe"],
+        "read_ticks": ["trade_date", "instrument_ids"],
+        "trade_dates": ["dataset"],
+        "purge_source": ["source"],
+    }
+    assert interfaces.MarketDataStore.__abstractmethods__ == frozenset(wanted)
+    for name, parameters in wanted.items():
+        method = getattr(interfaces.MarketDataStore, name)
+        assert list(inspect.signature(method).parameters)[1:] == parameters, name
+
+
+def test_stored_bars_name_their_dataset_and_are_immutable() -> None:
+    assert [d.value for d in BarDataset] == ["built", "broker_history"]
+    bar = BarEvent(
+        ts=T0,
+        instrument_id=cash_id("NSE", "NIFTY50"),
+        timeframe=Timeframe("1m"),
+        open=Decimal(1),
+        high=Decimal(1),
+        low=Decimal(1),
+        close=Decimal(1),
+        volume=0,
+        start_ts=T0 - timedelta(minutes=1),
+        end_ts=T0,
+        source=BrokerName("zerodha"),
+    )
+    stored = StoredBar(bar, frozenset({BrokerName("zerodha")}))
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        stored.bar = bar  # type: ignore[misc]

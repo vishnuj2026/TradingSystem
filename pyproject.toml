@@ -3,7 +3,7 @@ name = "trading"
 version = "0.1.0"
 description = "Modular automated trading system: core engine"
 requires-python = ">=3.11"
-dependencies = ["pydantic>=2", "PyYAML", "tzdata", "websockets==17.4"]
+dependencies = ["pydantic>=2", "PyYAML", "tzdata", "websockets==17.4", "pyarrow==27.0.0"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "mypy", "types-PyYAML"]
@@ -24,3 +24,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 python_version = "3.11"
 strict = true
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = "pyarrow.*"
+ignore_missing_imports = true  # pyarrow ships no type information

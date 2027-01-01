@@ -67,6 +67,13 @@ class OrderStatus(StrEnum):
     REJECTED = "REJECTED"
 
 
+class BarDataset(StrEnum):
+    """Stored bars of different origins are kept apart (spec 5.14)."""
+
+    BUILT = "built"  # from our journal, by the hub's code
+    BROKER_HISTORY = "broker_history"
+
+
 class FeedState(StrEnum):
     CONNECTED = "CONNECTED"
     DEGRADED = "DEGRADED"

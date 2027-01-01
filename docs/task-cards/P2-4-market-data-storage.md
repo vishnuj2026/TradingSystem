@@ -1,19 +1,17 @@
 # P2-4: Parquet storage and end-of-day compaction
 
-Status: approved, 1 January 2027 (decision 61). Not started. **No code until the owner has seen
-the `MarketDataStore` signatures** (below).
+Status: built, 1 January 2027, in review (decisions 61 and 72). The owner approved the
+`MarketDataStore` signatures; they are in `core/interfaces.py`.
 Needs: P2-1, P2-3.
 
 Goal: a day's ticks and bars are kept in a form a backtest can read.
 
-## Blocked by
+## Not yet verified
 
-| Item | State | Blocks |
-|---|---|---|
-| `MarketDataStore` signatures | **Waits on the owner:** review of the proposal below. | Code. |
-| Comparing our 1m bars with the broker's | **Unverified** (Zerodha): candle timestamps, availability for the same day, later revisions. | The comparison against real data; not the code that compares two sets. |
+Comparing our 1m bars with the broker's (Zerodha): candle timestamps, availability for the same
+day, later revisions. No real day has been compacted.
 
-## Design (proposed)
+## Design
 
 - Partitions: dataset, trade_date, underlying, and expiry for options. Strike and option type are
   columns.
@@ -35,70 +33,17 @@ a purge removes each bar that includes it.
   set before it arrives, by the bar builder (ticks) or by the P2-6 step B parser (candles, which
   are stamped with their start), both using `bar_end` of `hub/bar_builder.py`.
 
-## Proposed `MarketDataStore` signatures (for review, no code yet)
-
-```python
-# core/models.py
-@dataclass(frozen=True, slots=True)
-class StoredBar:
-    bar: BarEvent
-    sources: frozenset[BrokerName]  # never empty; BarEvent.source holds only one
-
-# core/types.py
-class BarDataset(StrEnum):
-    BUILT = "built"                    # from our ticks
-    BROKER_HISTORY = "broker_history"  # the broker's candles
-
-# core/interfaces.py
-class MarketDataStore(ABC):
-    @abstractmethod
-    def write_bars(
-        self,
-        dataset: BarDataset,
-        trade_date: date,
-        bars: Sequence[StoredBar],
-        instruments: Mapping[InstrumentId, InstrumentRecord],
-    ) -> None:
-        """Atomic. Replaces the partitions (underlying, expiry) that the bars fall in."""
-
-    @abstractmethod
-    def write_ticks(
-        self,
-        trade_date: date,
-        ticks: Iterable[TickEvent],
-        instruments: Mapping[InstrumentId, InstrumentRecord],
-    ) -> None: ...
-
-    @abstractmethod
-    def read_bars(
-        self,
-        dataset: BarDataset,
-        trade_date: date,
-        instrument_ids: Collection[InstrumentId],
-        timeframe: Timeframe,
-    ) -> Iterator[StoredBar]:
-        """By end time, then instrument id. Empty if nothing is stored."""
-
-    @abstractmethod
-    def read_ticks(
-        self, trade_date: date, instrument_ids: Collection[InstrumentId]
-    ) -> Iterator[TickEvent]:
-        """In the order they were written."""
-
-    @abstractmethod
-    def trade_dates(self, dataset: BarDataset) -> Sequence[date]: ...
-
-    @abstractmethod
-    def purge_source(self, source: BrokerName) -> int:
-        """Removes every tick and bar that includes the source. Returns the rows removed."""
-```
-
 `instruments` is passed to the writes because the underlying, expiry, strike and type columns come
 from instrument data: a canonical id is never split.
 
+## Run
+
+`python -m trading.tools.compact_eod --journal FOLDER --day YYYY-MM-DD [--config FILE]`
+
 ## Files
 
-- src/trading/core/interfaces.py (`MarketDataStore`, after review)
+- src/trading/core/interfaces.py (`MarketDataStore`), core/models.py (`StoredBar`),
+  core/types.py (`BarDataset`)
 - src/trading/core/config.py (`storage.market_data`)
 - src/trading/storage/parquet.py
 - src/trading/tools/compact_eod.py

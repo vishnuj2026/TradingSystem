@@ -31,9 +31,9 @@ been tried on the real account. Build order: P2-6 step A, then P2-1.
 |---|---|---|---|---|---|
 | 1 | P2-6 step A, probe and fetch | run 1 January 2027 (decision 67) | none | **unverified:** whether past candles are revised | none |
 | 2 | P2-1 bar builder | built, in review | none | none for the code; **unverified:** tick timestamps, delivery and cumulative volume | review |
-| 3 | P2-2 hub | approved | P2-1 | none for replay | none |
-| 4 | P2-3 journal | approved | P2-1, P2-2 | none for the code; **unverified:** volume after a reconnect | none |
-| 5 | P2-4 Parquet and compaction | approved, no code before review | P2-1, P2-3 | contract change (`MarketDataStore`); **unverified:** broker candles to compare with | review the signatures |
+| 3 | P2-2 hub | built, approved | P2-1 | none for replay | none |
+| 4 | P2-3 journal | built, approved | P2-1, P2-2 | none for the code; **unverified:** volume after a reconnect | none |
+| 5 | P2-4 Parquet and compaction | built, in review | P2-1, P2-3 | none for the code; **unverified:** broker candles to compare with | review |
 | 6 | P2-5 replay feed | approved | P2-2, P2-3, P2-4 | P2-4's contract change | none |
 | 7 | P2-7 golden replay | approved | P2-5 | **unverified:** what a real day looks like | none |
 | 8 | P2-6 step B, import | approved | P2-4 for writing; parser and checker first | **unverified:** whether past candles are revised | verify the 2026 NSE holidays |

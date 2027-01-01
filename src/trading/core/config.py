@@ -47,6 +47,9 @@ class StorageConfig(_Model):
     root: str = "data"  # the profile decides the folder below it
     # Shared by all runs, outside the run folders. Runs read it; only the daily refresh writes.
     reference_db: str = "data/reference/instruments.sqlite"
+    # Ticks and 1m bars. Shared like the reference database: only the importer and the end-of-day
+    # compaction write.
+    market_data: str = "data/market"
 
 
 class HubConfig(_Model):

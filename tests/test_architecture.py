@@ -671,3 +671,27 @@ def test_other_string_handling_passes(source: str) -> None:
 
 def test_no_code_splits_or_parses_an_id() -> None:
     assert [v for path, source in _sources() for v in id_parsing_violations(path, source)] == []
+
+
+def test_only_the_parquet_module_imports_pyarrow() -> None:
+    users = {
+        path
+        for path, source in _sources()
+        if any(name.split(".")[0] == "pyarrow" for _, name in _imports(path, ast.parse(source)))
+    }
+    assert users == {"storage/parquet.py"}
+
+
+def test_only_the_storage_and_the_tools_write_market_data() -> None:
+    """Runs read it. (The interface itself only defines the methods.)"""
+    writes = {"write_bars", "write_ticks", "purge_source"}
+    writers = {
+        path
+        for path, source in _sources()
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in writes
+    }
+    assert writers
+    assert all(path.startswith(("storage/", "tools/")) for path in writers), writers

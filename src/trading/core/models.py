@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 
-from trading.core.events import ResolutionReject, ResolvedOrder
+from trading.core.events import BarEvent, ResolutionReject, ResolvedOrder
 from trading.core.types import (
     BrokerName,
     FeedState,
@@ -133,3 +133,13 @@ class Rejected:
 
 RiskDecision = Approved | Rejected
 ResolutionResult = ResolvedOrder | ResolutionReject
+
+
+@dataclass(frozen=True, slots=True)
+class StoredBar:
+    """A bar as the market data store keeps it. `sources` is every feed that went into it, which
+    includes `bar.source`. The store refuses a row where it does not.
+    """
+
+    bar: BarEvent
+    sources: frozenset[BrokerName]

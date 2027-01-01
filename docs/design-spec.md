@@ -241,7 +241,9 @@ A strategy that uses DeltaTarget with no GreeksProvider configured is refused at
 **Purpose:** durable records.
 
 - Raw tick journal: append-only files per day per feed, JSON lines. Bars that overlap a time the process was down are dropped. One file per exchange day and source. A half-written last line is skipped and cut off before appending; any other unreadable line stops the start.
-- Market data: Parquet partitioned by date, underlying and expiry, for ticks and bars, with strike and option type as real columns.
+- Market data: Parquet partitioned by date, underlying and expiry (options only), for ticks and bars, with strike and option type as real columns. Bars built from ticks and bars from the broker's history are separate datasets. Reached through MarketDataStore (core/interfaces.py). Timestamps are UTC nanoseconds, each bar stores start and end, prices and strikes are fixed-point (4 decimals); a value that does not fit is refused, never rounded, and refuses the whole write.
+- A write replaces the (underlying, expiry) partitions its rows fall in, all instruments and timeframes of them at once. It is atomic: new files are forced to disk, then a manifest per date is replaced. One writer at a time; only files the manifest names are read.
+- End-of-day compaction (tools/compact_eod): every journaled tick is stored and the 1m bars are built by the hub's own code. A bar is left out if it overlaps a time the process was down, or if the last tick of the day did not arrive at least (batch wait + bar grace) after its end. Stored rows are counted again. Journals are kept.
 - Operational data: SQLite to start (Postgres later) for orders, fills, positions, instrument master, run metadata.
 - Every record carries mode and run\_id. Backtest, paper and live never share a namespace.
 - Exception, shared market data: imported and compacted data lives in data/market/ (config value storage.market\_data), read-only for runs. A bar built from two sources records both, and purging a source removes every bar that includes it.

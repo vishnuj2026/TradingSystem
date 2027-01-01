@@ -31,6 +31,7 @@ def test_a_minimal_config_has_safe_defaults() -> None:
     assert config.strategies == ()
     assert config.storage.root == "data"
     assert config.storage.reference_db == "data/reference/instruments.sqlite"
+    assert config.storage.market_data == "data/market"
 
 
 def test_the_config_cannot_be_changed_after_loading() -> None:
