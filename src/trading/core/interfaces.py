@@ -50,6 +50,7 @@ from trading.core.models import (
     Session,
     StoredBar,
     TradingSession,
+    WriteCounts,
 )
 from trading.core.types import (
     BarDataset,
@@ -531,7 +532,8 @@ class MarketDataStore(ABC):
     compaction write, one at a time.
 
     A write is atomic: it all happens or nothing changes. A row that cannot be stored exactly is
-    refused, never rounded.
+    refused, never rounded. A write that would leave a partition with fewer rows than it has is
+    refused unless `allow_shrink` is given. There is one writer at a time.
     """
 
     @abstractmethod
@@ -541,7 +543,9 @@ class MarketDataStore(ABC):
         trade_date: date,
         bars: Sequence[StoredBar],
         instruments: Mapping[InstrumentId, InstrumentRecord],
-    ) -> None:
+        *,
+        allow_shrink: bool = False,
+    ) -> WriteCounts:
         """Replaces the partitions (underlying, expiry) that the bars fall in."""
 
     @abstractmethod
@@ -550,7 +554,9 @@ class MarketDataStore(ABC):
         trade_date: date,
         ticks: Iterable[TickEvent],
         instruments: Mapping[InstrumentId, InstrumentRecord],
-    ) -> None:
+        *,
+        allow_shrink: bool = False,
+    ) -> WriteCounts:
         """Replaces the partitions (underlying, expiry) that the ticks fall in."""
 
     @abstractmethod

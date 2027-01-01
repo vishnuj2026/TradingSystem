@@ -49,8 +49,18 @@ SessionFor = Callable[[InstrumentId, date], TradingSession | None]
 
 class MarketDataHub(MarketDataView):
     def __init__(
-        self, clock: Clock, bus: EventBus, settings: HubConfig, session_for: SessionFor
+        self,
+        clock: Clock,
+        bus: EventBus,
+        settings: HubConfig,
+        session_for: SessionFor,
+        *,
+        on_closed: Callable[[ClosedBar], None] | None = None,
     ) -> None:
+        """`on_closed` is given every closed bar the hub keeps, with its sources, in publish
+        order. Also while restoring, when nothing is published.
+        """
+        self._on_closed = on_closed
         self._clock = clock
         self._bus = bus
         self._session_for = session_for
@@ -220,11 +230,12 @@ class MarketDataHub(MarketDataView):
             self._close_at(min(_boundary_after(s, boundary) for s in waiting))
 
     def _publish(self, closed: Iterable[ClosedBar]) -> None:
-        bars = sorted(
-            (c.bar for c in closed),
-            key=lambda b: (b.end_ts, timeframe_length(b.timeframe), b.instrument_id),
+        ordered = sorted(
+            closed,
+            key=lambda c: (c.bar.end_ts, timeframe_length(c.bar.timeframe), c.bar.instrument_id),
         )
-        for bar in bars:
+        for item in ordered:
+            bar = item.bar
             if self._broken(bar):
                 continue
             kept = self._bars.get((bar.instrument_id, bar.timeframe))
@@ -232,6 +243,8 @@ class MarketDataHub(MarketDataView):
                 kept = deque(maxlen=self._bars_size)
                 self._bars[bar.instrument_id, bar.timeframe] = kept
             kept.append(bar)
+            if self._on_closed is not None:
+                self._on_closed(item)
             if not self._restoring:
                 self._bus.publish(bar)
 

@@ -7,7 +7,11 @@
 Only options have the expiry folder. A day's manifest names the files that hold its data, and
 nothing else is read. A write makes new files, forces them to disk and then replaces the manifest
 in one step, so a failure leaves the day as it was. Files the manifest does not name are deleted by
-the next write of that day. There is one writer at a time: the importer or the compaction.
+the next write of that day. A write that would leave a partition with fewer rows is refused unless
+the caller allows it.
+
+There is one writer at a time: `<root>/writer.lock` exists while a write or a purge runs. A writer
+that is killed leaves it behind, and it is removed by hand. Reading takes no lock.
 
 A value that does not fit its column is refused, never rounded, and a refused row refuses the whole
 write. Messages name the field or the file, never a value.
@@ -35,12 +39,13 @@ import pyarrow.parquet as pq
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.events import BarEvent, TickEvent
 from trading.core.interfaces import MarketDataStore
-from trading.core.models import InstrumentRecord, StoredBar
+from trading.core.models import InstrumentRecord, StoredBar, WriteCounts
 from trading.core.types import BarDataset, BrokerName, InstrumentId, InstrumentKind, Timeframe
 from trading.storage.sqlite import StorageError
 
 _BATCH_ROWS = 50_000  # held in memory at once, over all partitions
 _MANIFEST = "manifest.json"
+_LOCK = "writer.lock"
 _DAY_PREFIX = "trade_date="
 _PRICE_STEP = Decimal("0.0001")
 _PRICE_LIMIT = Decimal(10) ** 14
@@ -113,26 +118,60 @@ class ParquetMarketDataStore(MarketDataStore):
         trade_date: date,
         bars: Sequence[StoredBar],
         instruments: Instruments,
-    ) -> None:
+        *,
+        allow_shrink: bool = False,
+    ) -> WriteCounts:
         rows = _bar_rows(trade_date, bars, instruments)
-        self._write(self._bar_day(dataset, trade_date), "bars", _BARS, rows)
+        with self._one_writer():
+            day = self._bar_day(dataset, trade_date)
+            return self._write(day, "bars", _BARS, rows, allow_shrink)
 
     def write_ticks(
-        self, trade_date: date, ticks: Iterable[TickEvent], instruments: Instruments
-    ) -> None:
+        self,
+        trade_date: date,
+        ticks: Iterable[TickEvent],
+        instruments: Instruments,
+        *,
+        allow_shrink: bool = False,
+    ) -> WriteCounts:
         rows = (
             _tick_row(seq, trade_date, tick, instruments) for seq, tick in enumerate(ticks)
         )
-        self._write(self._tick_day(trade_date), "ticks", _TICKS, rows)
+        with self._one_writer():
+            return self._write(self._tick_day(trade_date), "ticks", _TICKS, rows, allow_shrink)
+
+    @contextmanager
+    def _one_writer(self) -> Iterator[None]:
+        lock = self._root / _LOCK
+        with _storage_errors(self._root):
+            self._root.mkdir(parents=True, exist_ok=True)
+            try:
+                lock.open("xb").close()  # fails if it exists
+            except FileExistsError:
+                raise StorageError(
+                    "another writer holds the market data, or one was killed. If none is running, "
+                    f"remove {lock} by hand"
+                ) from None
+        try:
+            yield
+        finally:
+            with _storage_errors(self._root):
+                lock.unlink(missing_ok=True)
 
     def _write(
-        self, day: Path, stem: str, schema: pa.Schema, rows: Iterable[tuple[str, Row]]
-    ) -> None:
+        self,
+        day: Path,
+        stem: str,
+        schema: pa.Schema,
+        rows: Iterable[tuple[str, Row]],
+        allow_shrink: bool,
+    ) -> WriteCounts:
         manifest = _manifest(day)
         written: dict[str, Path] = {}
         writers: dict[str, pq.ParquetWriter] = {}
         held: dict[str, list[Row]] = {}
-        count = 0
+        sizes: dict[str, int] = {}
+        count = replaced = 0
 
         def flush() -> None:
             for partition, kept in held.items():
@@ -148,6 +187,7 @@ class ParquetMarketDataStore(MarketDataStore):
             with _storage_errors(day):
                 for partition, row in rows:
                     held.setdefault(partition, []).append(row)
+                    sizes[partition] = sizes.get(partition, 0) + 1
                     count += 1
                     if count % self._batch_rows == 0:
                         flush()
@@ -155,6 +195,17 @@ class ParquetMarketDataStore(MarketDataStore):
                 for partition, writer in writers.items():
                     writer.close()
                     _sync(written[partition])
+                # Every partition is looked at before any of them changes.
+                for partition, size in sizes.items():
+                    if partition not in manifest:
+                        continue
+                    held_now = pq.read_metadata(day / partition / manifest[partition]).num_rows
+                    if size < held_now and not allow_shrink:
+                        raise StorageError(
+                            f"{day.name} {partition} would go from {held_now} to {size} rows; "
+                            "nothing was written (allow_shrink replaces it anyway)"
+                        )
+                    replaced += held_now
                 if written:
                     for partition, path in written.items():
                         manifest[partition] = path.name
@@ -169,6 +220,7 @@ class ParquetMarketDataStore(MarketDataStore):
             raise
         if written:
             _sweep(day, manifest, strict=False)
+        return WriteCounts(replaced=replaced, written=count)
 
     # --- Reading ----------------------------------------------------------------------------
 
@@ -210,9 +262,10 @@ class ParquetMarketDataStore(MarketDataStore):
     def purge_source(self, source: BrokerName) -> int:
         removed = 0
         tables = [self._root / "ticks", *(self._root / "bars" / d.value for d in BarDataset)]
-        for table in tables:
-            for day in sorted(table.glob(f"{_DAY_PREFIX}*")):
-                removed += self._purge_day(day, source)
+        with self._one_writer():
+            for table in tables:
+                for day in sorted(table.glob(f"{_DAY_PREFIX}*")):
+                    removed += self._purge_day(day, source)
         return removed
 
     def _purge_day(self, day: Path, source: BrokerName) -> int:

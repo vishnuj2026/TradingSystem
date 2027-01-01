@@ -17,7 +17,7 @@ from trading.core.models import InstrumentRecord
 from trading.core.types import BarDataset, BrokerName
 from trading.hub.journal import FileJournal
 from trading.storage.parquet import ParquetMarketDataStore
-from trading.storage.sqlite import SqliteInstrumentStore
+from trading.storage.sqlite import SqliteInstrumentStore, StorageError
 from trading.tools import compact_eod
 from trading.tools.compact_eod import CompactError, Report, compact
 
@@ -75,11 +75,16 @@ class Day:
             self.journal.append(item)
         self.journal.flush()
 
-    def compact(self, instruments: dict[str, InstrumentRecord] | None = None) -> Report:
+    def compact(
+        self, instruments: dict[str, InstrumentRecord] | None = None, *, shrink: bool = False
+    ) -> Report:
         return compact(
             self.journal, DAY, instruments or dict(INSTRUMENTS), self.calendar, self.store,
-            grace=timedelta(seconds=1),
+            grace=timedelta(seconds=1), allow_shrink=shrink,
         )
+
+    def stop_cleanly(self, ts: datetime) -> None:
+        FileJournal(self.journal_folder, Rig(ts).clock).mark_clean_stop()
 
     def bars(self) -> list[BarEvent]:
         return [s.bar for s in self.store.read_bars(BarDataset.BUILT, DAY, ids(), M1)]
@@ -148,7 +153,9 @@ def test_compacting_the_same_journal_twice_gives_the_same_data(day: Day) -> None
     count = len(files(day.market))
     second = day.compact()
 
-    assert second == first
+    assert (second.ticks, second.bars) == (first.ticks, first.bars)
+    assert (first.ticks_replaced, first.bars_replaced) == (0, 0)
+    assert (second.ticks_replaced, second.bars_replaced) == (10, 4)
     assert (day.bars(), list(day.store.read_ticks(DAY, ids()))) == data
     assert len(files(day.market)) == count
     assert (day.journal_folder / DAY.isoformat() / "alpha.jsonl").exists()  # never deleted
@@ -250,7 +257,99 @@ def test_the_command_reads_the_reference_database_and_prints_counts(
     assert compact_eod.main(argv) == 0
 
     out = capsys.readouterr().out
-    assert "ticks: 10" in out and "1m bars: 4" in out
+    assert "ticks: 10 stored, 0 replaced" in out and "1m bars: 4 stored, 0 replaced" in out
     assert (tmp_path / "made_here" / "bars" / "built").is_dir()
     assert compact_eod.main([*argv[:3], date(2031, 1, 7).isoformat(), *argv[4:]]) == 1
     assert "no ticks" in capsys.readouterr().out
+
+    # The journal of one source is gone: compacting again would lose rows.
+    (day.journal_folder / DAY.isoformat() / "beta.jsonl").unlink()
+    assert compact_eod.main(argv) == 1
+    assert "--allow-shrink" in capsys.readouterr().out
+    assert compact_eod.main([*argv, "--allow-shrink"]) == 0
+    assert "ticks: 9 stored, 10 replaced" in capsys.readouterr().out
+
+
+def test_a_clean_stop_shows_that_the_day_was_heard_to_the_marker(day: Day) -> None:
+    day.write([tick(SPOT, at(0, 1)), tick(SPOT, at(1, 5)), tick(SPOT, at(2, 0.5))])
+    assert day.compact().bars == 1  # no marker: a crash, as far as the journal can tell
+
+    day.stop_cleanly(at(3, 5))
+    report = day.compact()
+
+    assert [b.start_ts for b in day.bars()] == [at(0), at(1), at(2)]
+    assert report.bars_unfinished == 0
+
+
+def test_a_marker_earlier_than_the_last_tick_changes_nothing(day: Day) -> None:
+    day.write([tick(SPOT, at(0, 1)), tick(SPOT, at(1, 5)), tick(SPOT, at(2, 0.5))])
+    day.stop_cleanly(at(0, 30))  # an earlier run stopped cleanly; a later one crashed
+
+    assert day.compact().bars == 1
+
+
+def test_a_write_that_would_lose_rows_is_refused_until_allowed(day: Day) -> None:
+    day.write(a_morning())
+    day.stop_cleanly(at(10))
+    assert day.compact().bars == 5
+    (day.journal_folder / DAY.isoformat() / "_stop.jsonl").unlink()
+
+    with pytest.raises(CompactError, match="ticks written, bars not, run again"):
+        day.compact()
+
+    assert len(day.bars()) == 5
+    report = day.compact(shrink=True)
+    assert (report.bars, report.bars_replaced) == (4, 5)
+
+
+def test_a_failure_after_the_ticks_says_that_the_bars_are_missing(
+    day: Day, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    day.write(a_morning())
+
+    def full_disk(*_args: object, **_kwargs: object) -> None:
+        raise StorageError("market data in trade_date: OSError")
+
+    monkeypatch.setattr(ParquetMarketDataStore, "write_bars", full_disk)
+    with pytest.raises(CompactError, match="ticks written, bars not, run again.*OSError"):
+        day.compact()
+    assert len(list(day.store.read_ticks(DAY, ids()))) == 10
+
+
+def calendar_of(root: Path, name: str, **files: str) -> FileCalendar:
+    folder = root / name
+    folder.mkdir()
+    for exchange, extra in files.items():
+        text = SESSIONS.replace("exchange: NSE", f"exchange: {exchange}")
+        text = text.replace("holidays: []\n", extra)
+        (folder / f"sessions-{exchange}.yaml").write_text(text, encoding="utf-8")
+    return load_calendar(folder)
+
+
+def test_ticks_on_a_day_without_a_session_refuse_the_day(tmp_path: Path) -> None:
+    closed = "holidays: [2031-01-06]\n"
+    day = Day(tmp_path, calendar_of(tmp_path, "closed", NSE=closed))
+    day.write(a_morning())
+
+    with pytest.raises(CompactError, match="no session"):
+        day.compact()
+    assert not day.market.exists()
+
+
+def test_each_exchange_keeps_the_hours_of_its_cash_market_that_day(tmp_path: Path) -> None:
+    """NFO follows NSE and BFO follows BSE, special sessions included."""
+    nse = 'holidays: []\nspecial_sessions:\n  - {date: 2031-01-06, open: "09:15", close: "09:17"}\n'
+    bse = 'holidays: []\nspecial_sessions:\n  - {date: 2031-01-06, open: "09:16", close: "09:18"}\n'
+    day = Day(tmp_path, calendar_of(tmp_path, "special", NSE=nse, BSE=bse))
+    bfo = record("BCALL", exchange="BFO")
+    instruments = {**INSTRUMENTS, bfo.instrument_id: bfo}
+    day.write([tick(i, at(m, 1)) for m in range(4) for i in (CALL, bfo)])
+    day.stop_cleanly(at(10))
+
+    report = day.compact(instruments)
+
+    built = day.store.read_bars(BarDataset.BUILT, DAY, ids(CALL, bfo), M1)
+    assert [(s.bar.instrument_id, s.bar.start_ts) for s in built] == [
+        ("CALL", at(0)), ("BCALL", at(1)), ("CALL", at(1)), ("BCALL", at(2)),
+    ]
+    assert report.out_of_session_ticks == 4

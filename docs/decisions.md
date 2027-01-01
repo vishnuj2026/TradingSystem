@@ -397,6 +397,19 @@ Owner and architect. Where one of these changes the specification, the specifica
 74. Special session kinds (owner, 1 January 2027): regular, muhurat or dr_drill. A backtest leaves
     out muhurat and dr_drill days by default, with a config switch to include them (not built).
 
+75. **Writes, writers and clean stops (review of P2-4).**
+    - The hub takes an optional `on_closed` callback: every closed bar it keeps, with its sources.
+    - A market data write that would leave a partition with fewer rows is refused unless
+      `allow_shrink` is given. **Contract change:** `write_bars` and `write_ticks` take the keyword
+      and return `WriteCounts` (core/models.py).
+    - One writer, by `writer.lock` in the market data folder, held for each write or purge. A stale
+      lock is removed by hand.
+    - A run that finishes or is stopped writes `_stop.jsonl` after its last flush. A killed, failed
+      or crashed run does not. Compaction counts the day as heard to the later of the last tick and
+      the marker. **Needs human review:** a run that ends "cleanly" because its feed went silent
+      would mark a bar it did not hear to the end; a live feed (P6) must record that as a gap.
+    - Compaction refuses a day with ticks and no calendar session.
+
 ## Open decisions
 
 - Second broker (deferred; blocks P1-7).

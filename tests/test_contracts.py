@@ -11,7 +11,7 @@ import pytest
 
 from trading.core import interfaces
 from trading.core.events import BarEvent, OrderIntent, TickEvent
-from trading.core.models import Session, StoredBar
+from trading.core.models import Session, StoredBar, WriteCounts
 from trading.core.types import (
     AtmOffset,
     BarDataset,
@@ -231,8 +231,8 @@ def test_the_transport_offers_named_data_calls_only() -> None:
 
 def test_the_market_data_store_has_the_approved_methods() -> None:
     wanted = {
-        "write_bars": ["dataset", "trade_date", "bars", "instruments"],
-        "write_ticks": ["trade_date", "ticks", "instruments"],
+        "write_bars": ["dataset", "trade_date", "bars", "instruments", "allow_shrink"],
+        "write_ticks": ["trade_date", "ticks", "instruments", "allow_shrink"],
         "read_bars": ["dataset", "trade_date", "instrument_ids", "timeframe"],
         "read_ticks": ["trade_date", "instrument_ids"],
         "trade_dates": ["dataset"],
@@ -242,6 +242,11 @@ def test_the_market_data_store_has_the_approved_methods() -> None:
     for name, parameters in wanted.items():
         method = getattr(interfaces.MarketDataStore, name)
         assert list(inspect.signature(method).parameters)[1:] == parameters, name
+    for name in ("write_bars", "write_ticks"):  # shrinking is never the default
+        allow = inspect.signature(getattr(interfaces.MarketDataStore, name)).parameters
+        assert allow["allow_shrink"].default is False
+        assert allow["allow_shrink"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert [f.name for f in dataclasses.fields(WriteCounts)] == ["replaced", "written"]
 
 
 def test_stored_bars_name_their_dataset_and_are_immutable() -> None:

@@ -136,6 +136,14 @@ ResolutionResult = ResolvedOrder | ResolutionReject
 
 
 @dataclass(frozen=True, slots=True)
+class WriteCounts:
+    """What a market data write did, in rows, over the partitions it wrote."""
+
+    replaced: int  # the rows those partitions held before
+    written: int  # the rows they hold now
+
+
+@dataclass(frozen=True, slots=True)
 class StoredBar:
     """A bar as the market data store keeps it. `sources` is every feed that went into it, which
     includes `bar.source`. The store refuses a row where it does not.

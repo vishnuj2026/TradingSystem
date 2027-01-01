@@ -16,6 +16,7 @@ from trading.core.events import BarEvent, TickEvent
 from trading.core.interfaces import FeedAdapter, MarketDataView
 from trading.core.models import FeedHealth, TradingSession
 from trading.core.types import BrokerName, InstrumentId, Timeframe
+from trading.hub.bar_builder import ClosedBar
 from trading.hub.hub import MarketDataHub
 
 DAY = date(2027, 1, 4)
@@ -382,3 +383,27 @@ def test_late_ticks_stay_counted_after_the_day_changes() -> None:
     rig.bus.dispatch_pending()
     rig.send(tick(at(9, 15, 1, day=next_day)))
     assert rig.hub.late_ticks == 1
+
+
+# --- The closed-bar callback --------------------------------------------------------------
+
+
+def test_a_callback_gets_every_closed_bar_with_its_sources_in_publish_order() -> None:
+    rig = Rig()
+    closed: list[ClosedBar] = []
+    bus = InProcessEventBus(lambda _fault: None)
+    rig.hub = MarketDataHub(rig.clock, bus, HubConfig(), session_for, on_closed=closed.append)
+    published: list[BarEvent] = []
+    bus.subscribe(BarEvent, published.append, critical=True)
+
+    for one in (tick(at(9, 15, 1), B), tick(at(9, 15, 2), A, source="other")):
+        rig.clock.advance_to(one.recv_ts)
+        rig.hub.on_tick(one)
+    rig.clock.advance_to(at(9, 17))
+    bus.dispatch_pending()
+
+    assert [item.bar for item in closed] == published
+    assert [(item.bar.instrument_id, sorted(item.sources)) for item in closed] == [
+        (A, ["other"]),
+        (B, ["fake"]),
+    ]

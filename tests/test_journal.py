@@ -330,18 +330,34 @@ def a_timer(*durations_ms: float) -> Any:
     return iter(readings).__next__
 
 
+def test_the_slow_flush_warning_is_logged_at_most_once_a_minute(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = Rig()
+    journal = FileJournal(tmp_path, rig.clock, timer=a_timer(60, 70, 80, 90))
+    start = rig.clock.now()
+    with caplog.at_level(logging.WARNING):
+        for second in (0, 30, 59, 60):
+            rig.clock.advance_to(start + timedelta(seconds=second))
+            journal.append(tick(at(9, 15, second)))
+            journal.flush()
+    said = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert said == ["a journal flush took 60 ms", "a journal flush took 90 ms"]
+    assert journal.slow_flushes == 4  # the count stays exact
+
+
 def test_a_slow_flush_is_counted_and_logged_once(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    journal = FileJournal(tmp_path, Rig().clock, timer=a_timer(10, 50, 80, 60))
+    journal = FileJournal(tmp_path, Rig().clock, timer=a_timer(10, 50, 80))
     with caplog.at_level(logging.WARNING):
-        for second, many in enumerate((1, 1, 500, 1), 1):  # one line a flush, not a tick
+        for second, many in enumerate((1, 1, 500), 1):  # one line a flush, not a tick
             for _ in range(many):
                 journal.append(tick(at(9, 15, second)))
             journal.flush()
     said = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert said == ["a journal flush took 80 ms", "a journal flush took 60 ms"]
-    assert journal.slow_flushes == 2
+    assert said == ["a journal flush took 80 ms"]
+    assert journal.slow_flushes == 1
     assert journal.slowest_flush_ms == 80
 
 
@@ -625,3 +641,95 @@ def test_the_engine_fails_and_tells_the_owner_if_the_journal_cannot_be_written(
         built.start()
         assert built.status is RunStatus.FAILED
         assert len(notifier.messages) == 1
+
+
+# --- The clean-stop marker ------------------------------------------------------------------
+
+
+def test_the_clean_stop_marker_is_written_after_the_buffered_ticks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write, order = journal_module._write, []
+
+    def noted(path: Path, data: bytes) -> None:
+        order.append(path.name)
+        write(path, data)
+
+    monkeypatch.setattr(journal_module, "_write", noted)
+    rig = Rig()
+    journal = FileJournal(tmp_path, rig.clock)
+    assert journal.clean_stop(DAY) is None
+    journal.append(tick(at(9, 15, 1)))
+    journal.mark_clean_stop()
+
+    assert order == ["fake.jsonl", "_stop.jsonl"]
+    assert journal.clean_stop(DAY) == rig.clock.now()
+    assert list(journal.replay(DAY)) == [tick(at(9, 15, 1))]  # the marker is not a tick file
+    rig.clock.advance_to(rig.clock.now() + timedelta(minutes=5))
+    again = FileJournal(tmp_path, rig.clock)
+    again.mark_clean_stop()
+    assert again.clean_stop(DAY) == rig.clock.now()  # the latest one
+
+
+def test_a_half_written_marker_is_ignored_and_a_damaged_one_refused(tmp_path: Path) -> None:
+    journal = FileJournal(tmp_path, Rig().clock)
+    journal.mark_clean_stop()
+    path = next(tmp_path.rglob("_stop.jsonl"))
+    whole = path.read_bytes()
+    path.write_bytes(whole + b'{"ts": "20')
+    assert journal.clean_stop(DAY) == Rig().clock.now()
+    journal.mark_clean_stop()  # the half line is cut off first
+    assert journal.clean_stop(DAY) == Rig().clock.now()
+    path.write_bytes(b"rubbish\n")
+    with pytest.raises(JournalError, match="_stop.jsonl line 1"):
+        journal.clean_stop(DAY)
+
+
+def test_the_engine_marks_a_run_that_finished(tmp_path: Path) -> None:
+    ticks = fake_ticks(5)
+    built, _ = engine(tmp_path, ticks)
+    built.start()
+    assert built.tick_journal is not None
+    assert built.tick_journal.clean_stop(DAY) == built.clock.now()
+
+
+def test_the_engine_marks_a_run_that_was_stopped(tmp_path: Path) -> None:
+    built, _ = engine(tmp_path, fake_ticks(5))
+    built.bus.subscribe(TickEvent, lambda _tick: built.stop(), critical=False)
+    built.start()
+    assert built.status is RunStatus.STOPPED
+    assert built.tick_journal is not None
+    assert built.tick_journal.clean_stop(DAY) is not None
+
+
+def test_the_engine_does_not_mark_a_killed_or_failed_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    killed, _ = engine(tmp_path / "killed", fake_ticks(5))
+    killed.bus.subscribe(TickEvent, lambda _tick: killed.kill(), critical=False)
+    killed.start()
+    assert killed.status is RunStatus.KILLED
+    assert not list((tmp_path / "killed").rglob("_stop.jsonl"))
+
+    broken_disk(monkeypatch)
+    failed, _ = engine(tmp_path / "failed", fake_ticks(3))
+    failed.start()
+    assert failed.status is RunStatus.FAILED
+    assert not list((tmp_path / "failed").rglob("_stop.jsonl"))
+
+
+def test_a_marker_that_cannot_be_written_fails_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = journal_module._write
+
+    def refuse_marker(path: Path, data: bytes) -> None:
+        if path.name == "_stop.jsonl":
+            raise OSError("disk full")
+        write(path, data)
+
+    monkeypatch.setattr(journal_module, "_write", refuse_marker)
+    built, notifier = engine(tmp_path, fake_ticks(3))
+    built.start()
+    assert built.status is RunStatus.FAILED
+    assert len(notifier.messages) == 1

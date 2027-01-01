@@ -1,11 +1,16 @@
 """End of day: a day's journal becomes stored ticks and 1m bars (spec 5.14, card P2-4).
 
     python -m trading.tools.compact_eod --journal FOLDER --day YYYY-MM-DD [--config FILE]
+        [--allow-shrink]
 
 Every journaled tick is stored. The bars are built by the hub's own code, fed the ticks at the
 times they arrived, so that they are the bars a run saw. A bar is left out if it overlaps a time
-the process was down, or if the journal does not show that it was heard to its end: the last tick
-must have arrived the journal's batch wait and the bar grace after the bar's end (decision 71).
+the process was down, or if the journal does not show that it was heard to its end: the latest of
+the last tick's arrival and the clean-stop marker must be the journal's batch wait and the bar grace
+after the bar's end (decision 71). A day with ticks and no calendar session is refused.
+
+A partition is not replaced by a smaller one without --allow-shrink. If the bars cannot be written
+after the ticks were, the message says so: run again.
 
 Then the stored rows are counted again. The journal is not deleted. Printed: counts only.
 No credentials, no network.
@@ -15,7 +20,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -56,15 +61,8 @@ class Report:
     late_ticks: int  # in the store, in no bar
     out_of_session_ticks: int
     bad_price_ticks: int
-
-
-class _Recorder(MarketDataHub):
-    """The hub, keeping every bar it closes with its sources instead of serving it."""
-
-    closed: list[ClosedBar]
-
-    def _publish(self, closed: Iterable[ClosedBar]) -> None:
-        self.closed.extend(closed)
+    ticks_replaced: int  # rows the written partitions held before
+    bars_replaced: int
 
 
 def _storable(tick: TickEvent) -> bool:
@@ -87,16 +85,20 @@ def _build(
     day: date,
     sessions: Mapping[InstrumentId, TradingSession | None],
     grace: timedelta,
-) -> tuple[list[ClosedBar], datetime, _Recorder]:
+) -> tuple[list[ClosedBar], datetime, MarketDataHub]:
     """The bars of the day's ticks, and when the last tick arrived."""
     first = next(_ticks(journal, day))
     failures: list[BaseException] = []
     clock = _clock(first.recv_ts, failures)
     settings = HubConfig(bar_grace_ms=grace // timedelta(milliseconds=1))
-    hub = _Recorder(
-        clock, InProcessEventBus(lambda _fault: None), settings, lambda i, _day: sessions[i]
+    closed: list[ClosedBar] = []
+    hub = MarketDataHub(
+        clock,
+        InProcessEventBus(lambda _fault: None),  # nothing is subscribed, nothing dispatched
+        settings,
+        lambda i, _day: sessions[i],
+        on_closed=closed.append,
     )
-    hub.closed = []
     heard = first.recv_ts
     for tick in _ticks(journal, day):
         clock.advance_to(max(clock.now(), tick.recv_ts))
@@ -108,7 +110,7 @@ def _build(
     clock.advance_to(max([clock.now(), *(close + grace for close in closes)]))
     if failures:
         raise CompactError(f"a bar timer failed: {type(failures[0]).__name__}")
-    return hub.closed, heard, hub
+    return closed, heard, hub
 
 
 def compact(
@@ -119,6 +121,7 @@ def compact(
     store: MarketDataStore,
     *,
     grace: timedelta,
+    allow_shrink: bool = False,
 ) -> Report:
     """Store the day's ticks and 1m bars. Writes nothing if the journal cannot all be used."""
     found: set[InstrumentId] = set()
@@ -132,14 +135,23 @@ def compact(
     unknown = sum(1 for i in found if i not in instruments)
     if unknown:
         raise CompactError(f"{unknown} journaled instrument(s) are not in the reference database")
-    sessions: dict[InstrumentId, TradingSession | None] = {}
+    sessions: dict[InstrumentId, TradingSession] = {}
     for instrument_id in found:
         exchange = instruments[instrument_id].exchange
         if exchange not in SESSION_EXCHANGE:
             raise CompactError(f"no session hours are known for exchange {exchange}")
-        sessions[instrument_id] = calendar.session(SESSION_EXCHANGE[exchange], day)
+        session = calendar.session(SESSION_EXCHANGE[exchange], day)
+        if session is None:
+            raise CompactError(
+                f"ticks are journaled for {day}, but the calendar has no session for "
+                f"{SESSION_EXCHANGE[exchange]} that day"
+            )
+        sessions[instrument_id] = session
 
     closed, heard, hub = _build(journal, day, sessions, grace)
+    stopped = journal.clean_stop(day)
+    if stopped is not None:
+        heard = max(heard, stopped)
     gaps = journal.gaps(day)
     complete_to = heard - BATCH_WAIT - grace
     bars: list[StoredBar] = []
@@ -153,8 +165,18 @@ def compact(
         else:
             bars.append(StoredBar(bar, item.sources))
 
-    store.write_ticks(day, (t for t in _ticks(journal, day) if _storable(t)), instruments)
-    store.write_bars(BarDataset.BUILT, day, bars, instruments)
+    stored_ticks = store.write_ticks(
+        day,
+        (t for t in _ticks(journal, day) if _storable(t)),
+        instruments,
+        allow_shrink=allow_shrink,
+    )
+    try:
+        stored_bars = store.write_bars(
+            BarDataset.BUILT, day, bars, instruments, allow_shrink=allow_shrink
+        )
+    except StorageError as error:
+        raise CompactError(f"ticks written, bars not, run again: {error}") from None
 
     ticks_stored = sum(1 for _ in store.read_ticks(day, found))
     bars_stored = sum(
@@ -174,6 +196,8 @@ def compact(
         late_ticks=hub.late_ticks,
         out_of_session_ticks=hub.out_of_session_ticks,
         bad_price_ticks=hub.bad_price_ticks,
+        ticks_replaced=stored_ticks.replaced,
+        bars_replaced=stored_bars.replaced,
     )
 
 
@@ -190,8 +214,11 @@ def _instruments(store: InstrumentStore, names: Sequence[str], day: date) -> dic
 
 
 def _show(report: Report) -> None:
-    print(f"ticks: {report.ticks} stored, {report.unstorable_ticks} left out (price not a number)")
-    print(f"1m bars: {report.bars} stored")
+    print(
+        f"ticks: {report.ticks} stored, {report.ticks_replaced} replaced, "
+        f"{report.unstorable_ticks} left out (price not a number)"
+    )
+    print(f"1m bars: {report.bars} stored, {report.bars_replaced} replaced")
     print(f"bars left out: {report.bars_in_gaps} in a time the process was down, "
           f"{report.bars_unfinished} not shown to be complete")
     print(f"ticks in no bar: {report.late_ticks} late, "
@@ -204,6 +231,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--journal", type=Path, required=True, help="the journal folder")
     parser.add_argument("--day", type=date.fromisoformat, required=True)
     parser.add_argument("--config", type=Path, help="a run config, for the storage paths")
+    parser.add_argument(
+        "--allow-shrink", action="store_true", help="replace data even with fewer rows"
+    )
     args = parser.parse_args(argv)
     try:
         storage, hub, calendar_dir = StorageConfig(), HubConfig(), "config/calendars"
@@ -220,9 +250,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             load_calendar(REPOSITORY / calendar_dir),
             ParquetMarketDataStore(REPOSITORY / storage.market_data),
             grace=timedelta(milliseconds=hub.bar_grace_ms),
+            allow_shrink=args.allow_shrink,
         )
     except (CompactError, ConfigError, CalendarError, JournalError, StorageError) as error:
         print(f"error: {error}")
+        if "allow_shrink" in str(error):
+            print("to replace it with fewer rows, run again with --allow-shrink")
         return 1
     _show(report)
     return 0

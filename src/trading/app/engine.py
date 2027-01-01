@@ -143,6 +143,7 @@ class Engine:
             self._flush_journal()
         if self._running():
             self.status = RunStatus.FINISHED
+        self._mark_clean_stop()
 
     def stop(self) -> None:
         """Accept no more events. Does nothing if the run has already ended."""
@@ -171,6 +172,19 @@ class Engine:
         gap = self.hub.restore(ticks, self.tick_journal.gaps(day), now)
         if gap is not None:
             self.tick_journal.record_gap(*gap)
+
+    def _mark_clean_stop(self) -> None:
+        """Tells the compaction that the journal heard the day up to now. Only for a run that
+        finished or was stopped: after a kill or a fault the last bar is left to be dropped.
+        """
+        ended_cleanly = self.status in (RunStatus.FINISHED, RunStatus.STOPPED)
+        if self.tick_journal is None or not ended_cleanly:
+            return
+        try:
+            self.tick_journal.mark_clean_stop()
+        except JournalError as error:
+            self.bus.report_critical_failure(self.tick_journal, error, self.clock.now())
+            self._dispatch()
 
     def _flush_journal(self) -> None:
         if self.tick_journal is None:

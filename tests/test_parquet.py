@@ -15,7 +15,7 @@ import pytest
 from tests.test_history_parser import Tree, row
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.events import BarEvent, TickEvent
-from trading.core.models import InstrumentRecord, StoredBar
+from trading.core.models import InstrumentRecord, StoredBar, WriteCounts
 from trading.core.types import (
     BarDataset,
     BrokerName,
@@ -257,7 +257,7 @@ def test_a_second_write_replaces_its_partitions_and_leaves_the_others(
 ) -> None:
     store.write_bars(BUILT, DAY, [bar(SPOT, 0), bar(SPOT, 1), bar(CALL), bar(OTHER)], INSTRUMENTS)
 
-    store.write_bars(BUILT, DAY, [bar(SPOT, 2)], INSTRUMENTS)
+    store.write_bars(BUILT, DAY, [bar(SPOT, 2)], INSTRUMENTS, allow_shrink=True)
 
     assert bars(store) == [bar(CALL), bar(OTHER), bar(SPOT, 2)]
     assert len([p for p in files(root) if p.endswith(".parquet")]) == 3  # no old file stays
@@ -423,3 +423,70 @@ def test_a_purge_removes_every_row_that_includes_the_source_and_nothing_else(
         column = "sources" if "sources" in table.column_names else "source"
         assert "beta" not in str(table.column(column).to_pylist())
     assert store.purge_source(TWO) == 0
+
+
+# --- A write that would lose rows ------------------------------------------------------------
+
+
+def test_a_write_says_how_many_rows_it_replaced(store: ParquetMarketDataStore) -> None:
+    first = store.write_bars(BUILT, DAY, [bar(SPOT, 0), bar(OTHER, 0)], INSTRUMENTS)
+    again = store.write_bars(BUILT, DAY, [bar(SPOT, 0), bar(SPOT, 1)], INSTRUMENTS)
+    ticks = store.write_ticks(DAY, [tick(SPOT, 1)], INSTRUMENTS)
+
+    assert first == WriteCounts(replaced=0, written=2)
+    assert again == WriteCounts(replaced=1, written=2)  # only the partition written to
+    assert ticks == WriteCounts(replaced=0, written=1)
+
+
+def test_a_partition_is_never_made_smaller_without_being_asked(
+    store: ParquetMarketDataStore, root: Path
+) -> None:
+    store.write_bars(BUILT, DAY, [bar(SPOT, 0), bar(SPOT, 1), bar(CALL, 0)], INSTRUMENTS)
+    store.write_ticks(DAY, [tick(SPOT, 1), tick(SPOT, 2)], INSTRUMENTS)
+    before = files(root)
+
+    # The option's partition grows, the index's shrinks: nothing at all is changed.
+    smaller = [bar(SPOT, 0), bar(CALL, 0), bar(CALL, 1)]
+    with pytest.raises(StorageError, match="from 2 to 1 rows.*allow_shrink"):
+        store.write_bars(BUILT, DAY, smaller, INSTRUMENTS)
+    with pytest.raises(StorageError, match="from 2 to 1 rows"):
+        store.write_ticks(DAY, [tick(SPOT, 1)], INSTRUMENTS)
+    assert files(root) == before
+
+    counts = store.write_bars(BUILT, DAY, smaller, INSTRUMENTS, allow_shrink=True)
+    assert counts == WriteCounts(replaced=3, written=3)
+    assert store.write_ticks(DAY, [tick(SPOT, 1)], INSTRUMENTS, allow_shrink=True) == WriteCounts(
+        replaced=2, written=1
+    )
+    assert len(bars(store)) == 3
+
+
+# --- One writer -------------------------------------------------------------------------------
+
+
+def test_a_second_writer_is_refused_while_the_lock_is_there(
+    store: ParquetMarketDataStore, root: Path
+) -> None:
+    store.write_bars(BUILT, DAY, [bar(SPOT)], INSTRUMENTS)
+    assert not (root / "writer.lock").exists()  # released after a write
+    (root / "writer.lock").write_bytes(b"")  # left by a writer that was killed
+    before = files(root)
+
+    for write in (
+        lambda: store.write_bars(BUILT, DAY, [bar(SPOT), bar(SPOT, 1)], INSTRUMENTS),
+        lambda: store.write_ticks(DAY, [tick()], INSTRUMENTS),
+        lambda: store.purge_source(ONE),
+    ):
+        with pytest.raises(StorageError, match="remove .*writer.lock by hand"):
+            write()
+    assert files(root) == before  # a lock that is not ours stays
+    assert bars(store) == [bar(SPOT)]  # reading takes no lock
+
+
+def test_the_lock_is_released_when_a_write_fails(
+    store: ParquetMarketDataStore, root: Path
+) -> None:
+    store.write_ticks(DAY, [tick(SPOT, 1), tick(SPOT, 2)], INSTRUMENTS)
+    with pytest.raises(StorageError, match="rows"):
+        store.write_ticks(DAY, [tick(SPOT, 1)], INSTRUMENTS)
+    assert not (root / "writer.lock").exists()

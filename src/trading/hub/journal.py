@@ -9,13 +9,16 @@ at 1,000 records, on the clock's own timer. A crash loses at most the batch not 
 write that fails is a critical fault, after which this journal writes nothing more: the file may
 end in half a line, which only a restart deals with.
 
-Every flush is timed. One that takes over 50 ms is counted and warned of, once for that flush, and
-the slowest is kept. A duration is not a time of day, so it comes from `time.perf_counter`.
+Every flush is timed. One that takes over 50 ms is counted, and warned of at most once a minute,
+and the slowest is kept. A duration is not a time of day, so it comes from `time.perf_counter`.
 
 A last line without a newline is half-written: it is skipped and counted, and cut off before
 anything is appended after it. Any other line that cannot be read refuses the whole replay.
 
 `_gaps.jsonl` keeps the times the process was down, so that a second restart knows of the first.
+
+`_stop.jsonl` keeps the times a run stopped cleanly, each written after its last ticks were on disk:
+the day was heard until then. A run that crashes leaves none.
 """
 
 from __future__ import annotations
@@ -41,8 +44,10 @@ from trading.core.types import BrokerName, InstrumentId
 _BATCH = 1000
 BATCH_WAIT = timedelta(milliseconds=100)
 _SLOW_FLUSH_SECONDS = 0.05
+_SLOW_FLUSH_WARNING_EVERY = timedelta(minutes=1)
 _GAPS = "_gaps.jsonl"
-_SOURCE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # it names a file; never starts like _GAPS
+_STOP = "_stop.jsonl"
+_SOURCE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # it names a file; never starts with _
 _TAIL = 65536  # far longer than any line
 
 _TEXT = ("instrument_id", "source")
@@ -74,6 +79,7 @@ class FileJournal(Journal):
         self.skipped_lines = 0
         self.slow_flushes = 0
         self.slowest_flush_ms = 0
+        self._warned_slow_at: datetime | None = None
 
     # --- Writing ----------------------------------------------------------------------------
 
@@ -124,7 +130,10 @@ class FileJournal(Journal):
         self.slowest_flush_ms = max(self.slowest_flush_ms, took)
         if seconds > _SLOW_FLUSH_SECONDS:
             self.slow_flushes += 1
-            _log.warning("a journal flush took %d ms", took)
+            now, last = self._clock.now(), self._warned_slow_at
+            if last is None or now - last >= _SLOW_FLUSH_WARNING_EVERY:
+                self._warned_slow_at = now
+                _log.warning("a journal flush took %d ms", took)
 
     def _on_timer(self) -> None:
         self._timer = None
@@ -151,7 +160,7 @@ class FileJournal(Journal):
 
     def _files(self, day: date) -> list[Path]:
         found = sorted((self._folder / day.isoformat()).glob("*.jsonl"))
-        return [path for path in found if path.name != _GAPS]
+        return [path for path in found if path.name not in (_GAPS, _STOP)]
 
     def _records(self, path: Path) -> Iterator[tuple[int, TickEvent]]:
         for number, line in self._lines(path):
@@ -177,27 +186,48 @@ class FileJournal(Journal):
 
     def record_gap(self, start: datetime, end: datetime) -> None:
         """Written at once. Filed under the day of `end`, when the process came back."""
-        path = self._folder / end.astimezone(EXCHANGE_TZ).date().isoformat() / _GAPS
-        text = json.dumps({"from": _utc(start), "to": _utc(end)})
+        self._note(end, _GAPS, {"from": _utc(start), "to": _utc(end)})
+
+    def gaps(self, day: date) -> list[tuple[datetime, datetime]]:
+        return [(a, b) for a, b in self._notes(day, _GAPS, ("from", "to"))]
+
+    # --- Clean stops ------------------------------------------------------------------------
+
+    def mark_clean_stop(self) -> None:
+        """Flushes, then notes the time. For the end of a run that lost nothing."""
+        self.flush()
+        if self.failed:
+            raise JournalError("the journal failed: the run cannot be marked as stopped cleanly")
+        now = self._clock.now()
+        self._note(now, _STOP, {"ts": _utc(now)})
+
+    def clean_stop(self, day: date) -> datetime | None:
+        """The latest clean stop of the day, or None."""
+        return max((ts for (ts,) in self._notes(day, _STOP, ("ts",))), default=None)
+
+    # --- Notes beside the ticks -------------------------------------------------------------
+
+    def _note(self, filed_at: datetime, name: str, record: dict[str, str]) -> None:
+        path = self._folder / filed_at.astimezone(EXCHANGE_TZ).date().isoformat() / name
         try:
             if path.exists():
                 _cut_half_line(path, numbered=False)
-            _write(path, text.encode() + b"\n")
+            _write(path, json.dumps(record).encode() + b"\n")
         except OSError as error:
             raise JournalError(f"cannot write {path.name}: {type(error).__name__}") from None
 
-    def gaps(self, day: date) -> list[tuple[datetime, datetime]]:
-        path = self._folder / day.isoformat() / _GAPS
-        found: list[tuple[datetime, datetime]] = []
+    def _notes(
+        self, day: date, name: str, keys: tuple[str, ...]
+    ) -> Iterator[tuple[datetime, ...]]:
+        path = self._folder / day.isoformat() / name
         if not path.exists():
-            return found
+            return
         for number, line in self._lines(path):
             try:
                 record = json.loads(line)
-                found.append((_time(record["from"]), _time(record["to"])))
+                yield tuple(_time(record[key]) for key in keys)
             except (ValueError, KeyError, TypeError):
                 raise _damaged(path, number) from None
-        return found
 
 
 def _damaged(path: Path, number: int) -> JournalError:
