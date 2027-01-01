@@ -9,6 +9,17 @@ The data: 1-minute NIFTY options, January 2021 to May 2026, a zip of about 980 M
 third-party public Google Drive folder. Provenance and terms are unknown. It is a research dataset
 until this audit passes (decision 34). It is never committed to the repository.
 
+## Blocked by
+
+| Item | State | Blocks |
+|---|---|---|
+| The zip unpacked under `/data/` | **Waits on the owner:** say where it is. | Everything. |
+| Provenance and terms of the data | Unknown (decision 34). | Relying on it, not auditing it. |
+| Comparing with broker spot | P2-6 (**unverified** Zerodha history). | The parity and one-minute shift checks, which can use it. |
+
+Files to create (proposed): src/trading/tools/audit_options.py, tests/test_audit_options.py (made-up
+rows), and the report in docs/.
+
 ## Seen in one sample expiry folder, to be confirmed
 
 Recorded from the owner's report. None of it is checked across the data.
