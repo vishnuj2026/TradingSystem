@@ -1,6 +1,6 @@
 # P2-1: Bar builder
 
-Status: approved, 1 January 2027 (decision 58).
+Status: approved (decision 58); built 1 January 2027, in review.
 Needs: nothing new. `TickEvent` and `BarEvent` already exist in core/events.py, so the "models" half
 of the plan's P2-1 is done.
 

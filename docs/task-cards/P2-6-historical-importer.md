@@ -1,6 +1,6 @@
 # P2-6: Historical importer (NIFTY 1-minute, and India VIX)
 
-Status: approved with changes, 1 January 2027 (decisions 64 and 66). Step A is built first; step B
+Status: approved with changes, 1 January 2027 (decisions 64 and 66). Step A is built (in review); step B
 is not started.
 Needs: P2-4. Step A needs only what Phase 1 built.
 

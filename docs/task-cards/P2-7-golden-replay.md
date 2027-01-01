@@ -9,7 +9,7 @@ Goal: any change that alters the bars of a known day fails a test.
 
 | Item | State | Blocks |
 |---|---|---|
-| The plan says "one recorded day" | Decided (63). Broker data may not be committed (decision 51), and there is no recorder before P6. a made-up day is committed and runs in CI; later the owner may run the same check locally on a recorded day that is never committed. | The fixture. |
+| The plan says "one recorded day" | Decided (63). Broker data may not be committed (decision 51), and there is no recorder before P6. A made-up day is committed and runs in CI; later the owner may run the same check locally on a recorded day that is never committed. | The fixture. |
 | What a real day looks like (tick rate, gaps, late ticks) | **Unverified** (Zerodha) until something is recorded. The made-up day can only imitate what we expect. | Nothing; revisit after P6-3. |
 
 ## Design (proposed)
