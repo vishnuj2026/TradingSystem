@@ -8,11 +8,13 @@ counts and dates, never a price or the content of a file. Writing to the store w
 A candle is stamped with the start of its minute (decision 67). This is the one place where it
 becomes a BarEvent, which is stamped with its end, through `bar_end`.
 
-A day with anything wrong is refused as a whole. Missing minutes are counted and reported. The run
-fails if a day is refused, a calendar session has no candle, something cannot be read or an index
-has no file.
+A day with anything wrong is refused as a whole, and nothing is rounded or repaired. Missing minutes
+are counted and reported. The run fails if a day is refused, a calendar session has no candle,
+something cannot be read or an index has no file.
 
-For days the calendar does not cover, the regular hours 09:15 to 15:30 are assumed.
+Candles on a day the calendar calls non-trading, or outside its hours, are not wrong: they are kept
+and reported as "calendar missing a session" (decision 69). For days the calendar does not cover,
+the regular hours 09:15 to 15:30 are assumed.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -55,7 +57,7 @@ OFF_MINUTE = "a timestamp not on a whole minute"
 OUTSIDE = "outside the session"
 NOT_POSITIVE = "a price that is not positive"
 HIGH_LOW = "high or low does not contain open and close"
-NO_SESSION = "no session on that day in the calendar"
+_BLOCKS_SHOWN = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +66,9 @@ class DayCandles:
     candles: int  # as saved, whether or not the day is accepted
     bars: tuple[BarEvent, ...]  # empty if refused, or if bars are not kept
     refused: frozenset[str]  # the reasons
-    missing_minutes: int = 0  # of an accepted day
+    missing_minutes: int | None = 0  # of the calendar's session; None if it expected nothing
+    outside: tuple[datetime, ...] = ()  # starts of candles that no calendar session covers
+    off_minute: tuple[tuple[int, int], ...] = ()  # (second, microsecond) of each such candle
 
 
 @dataclass(slots=True)
@@ -116,8 +120,10 @@ def _count(value: object) -> int | None:
 
 def _stamp(value: object) -> datetime | None:
     if isinstance(value, str):
-        with contextlib.suppress(ValueError):
-            return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z").astimezone(EXCHANGE_TZ)
+        # The second form is read only so that a part of a second is reported as what it is.
+        for form in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"):
+            with contextlib.suppress(ValueError):
+                return datetime.strptime(value, form).astimezone(EXCHANGE_TZ)
     return None
 
 
@@ -128,8 +134,11 @@ def _day(
     session: TradingSession | None,
 ) -> DayCandles:
     """Validate one day's rows and, if all are good, make its bars."""
-    reasons: set[str] = set() if session else {NO_SESSION}
+    reasons: set[str] = set()
     bars: list[BarEvent] = []
+    outside: list[datetime] = []
+    off_minute: list[tuple[int, int]] = []
+    inside = 0
     previous: datetime | None = None
     for row in rows:
         if len(row) not in (6, 7):
@@ -147,8 +156,12 @@ def _day(
         previous = start
         if start.second or start.microsecond:
             reasons.add(OFF_MINUTE)
-        if session and not session.open <= start < session.close:
-            reasons.add(OUTSIDE)
+            off_minute.append((start.second, start.microsecond))
+        covered = session is not None and session.open <= start < session.close
+        if covered:
+            inside += 1
+        else:
+            outside.append(start)
         open_, high, low, close = prices
         if open_ is None or high is None or low is None or close is None:
             reasons.add(NO_FIT)
@@ -157,9 +170,12 @@ def _day(
             reasons.add(NOT_POSITIVE)
         if high < max(open_, low, close) or low > min(open_, high, close):
             reasons.add(HIGH_LOW)
-        if reasons or session is None:
+        if reasons:
             continue
-        end = bar_end(start, _ONE_MINUTE, session)
+        # A candle the calendar has no session for stands as its own minute.
+        around = session if covered else None
+        around = around or TradingSession(index.exchange, day, start, start + _MINUTE)
+        end = bar_end(start, _ONE_MINUTE, around)
         bars.append(
             BarEvent(
                 ts=end,
@@ -177,10 +193,18 @@ def _day(
                 is_backfill=True,
             )
         )
-    if reasons or session is None:
-        return DayCandles(day, len(rows), (), frozenset(reasons))
-    missing = (session.close - session.open) // _MINUTE - len(bars)
-    return DayCandles(day, len(rows), tuple(bars), frozenset(), missing)
+    missing: int | None = None
+    if session is not None and (inside or not outside):
+        missing = (session.close - session.open) // _MINUTE - inside
+    return DayCandles(
+        day,
+        len(rows),
+        () if reasons else tuple(bars),
+        frozenset(reasons),
+        missing,
+        tuple(outside),
+        tuple(off_minute),
+    )
 
 
 def _rows(path: Path) -> list[Any] | None:
@@ -222,9 +246,7 @@ def read_index(
         for day in sorted(d for d in pending if d < following):
             result = _day(day, pending.pop(day), index, _session(calendar, index.exchange, day))
             if not keep_bars:
-                result = DayCandles(
-                    day, result.candles, (), result.refused, result.missing_minutes
-                )
+                result = replace(result, bars=())
             history.days.append(result)
     history.covered_to = widest[0] if widest else None
     return history
@@ -239,6 +261,63 @@ def _dates(days: Sequence[date]) -> str:
 
 def _between(first: date, last: date) -> list[date]:
     return [first + n * _DAY for n in range((last - first).days + 1)]
+
+
+def _offsets(off_minute: Sequence[tuple[int, int]]) -> str:
+    """How candles are off the minute: by second, and by the part of a second."""
+    seconds = Counter(second for second, _ in off_minute)
+    text = "by second: " + ", ".join(f":{s:02d} {n}" for s, n in sorted(seconds.items()))
+    parts = Counter(micro for _, micro in off_minute if micro)
+    text += f"; with a part of a second: {sum(parts.values())}"
+    if parts:
+        common = ", ".join(f".{micro:06d} {n}" for micro, n in parts.most_common(10))
+        text += f" ({common})"
+    return text
+
+
+def _refused_runs(days: Sequence[DayCandles]) -> list[list[DayCandles]]:
+    """Refused days that follow each other among the days with candles, for the same reasons."""
+    runs: list[list[DayCandles]] = []
+    previous: frozenset[str] = frozenset()
+    for day in days:
+        if day.refused:
+            if day.refused == previous:
+                runs[-1].append(day)
+            else:
+                runs.append([day])
+        previous = day.refused
+    return runs
+
+
+def _blocks(starts: Sequence[datetime]) -> list[tuple[datetime, datetime, int]]:
+    """(first, last, candles) of each stretch without a missing minute."""
+    blocks: list[tuple[datetime, datetime, int]] = []
+    for start in sorted(starts):
+        if blocks:
+            first, last, count = blocks[-1]
+            if start.replace(second=0, microsecond=0) - last.replace(second=0, microsecond=0) <= (
+                _MINUTE
+            ):
+                blocks[-1] = (first, start, count + 1)
+                continue
+        blocks.append((start, start, 1))
+    return blocks
+
+
+def _missing_session(day: DayCandles) -> str:
+    blocks = _blocks(day.outside)
+    text = (
+        f"{day.day} {day.day:%A}, first {blocks[0][0]:%H:%M}, last {blocks[-1][1]:%H:%M}, "
+        f"{len(day.outside)} candles"
+    )
+    if len(day.outside) < day.candles:
+        text += f" (of {day.candles} that day)"
+    if len(blocks) > 1:
+        shown = ", ".join(f"{a:%H:%M}-{b:%H:%M} ({n})" for a, b, n in blocks[:_BLOCKS_SHOWN])
+        text += f", in blocks {shown}"
+        if len(blocks) > _BLOCKS_SHOWN:
+            text += f" and {len(blocks) - _BLOCKS_SHOWN} more"
+    return text
 
 
 def _report(
@@ -265,13 +344,23 @@ def _report(
     )
     say(f"days accepted: {len(accepted)}, candles: {sum(d.candles for d in accepted)}")
     say(f"days refused: {len(refused)}")
-    reasons = Counter(reason for d in refused for reason in d.refused)
-    for reason in sorted(reasons):
-        say(f"refused, {reason}: {_dates([d.day for d in refused if reason in d.refused])}")
+    for run_ in _refused_runs(days):
+        span = f"{run_[0].day} to {run_[-1].day}" if len(run_) > 1 else f"{run_[0].day}"
+        noun = "days" if len(run_) > 1 else "day"
+        text = f"refused {span} ({len(run_)} {noun}): {', '.join(sorted(run_[0].refused))}"
+        off = [offset for d in run_ for offset in d.off_minute]
+        if off:
+            total = sum(d.candles for d in run_)
+            text += f"; candles off the minute: {len(off)} of {total}, {_offsets(off)}"
+        say(text)
+    off = [offset for d in days for offset in d.off_minute]
+    if off:
+        say(f"candles off the minute, all days: {len(off)}, {_offsets(off)}")
     without = [d for d in _between(first, last) if d.weekday() < 5 and d not in with_candles]
     say(f"weekdays without candles between the first and last day: {len(without)}")
 
-    gaps = [d.missing_minutes for d in accepted]
+    counted = [d for d in accepted if d.missing_minutes is not None]
+    gaps = [d.missing_minutes for d in counted if d.missing_minutes is not None]
     text = (
         f"missing minutes on accepted days: {sum(gaps)} in all; "
         f"days complete: {sum(g == 0 for g in gaps)}, "
@@ -281,8 +370,9 @@ def _report(
         f"over 120: {sum(g > 120 for g in gaps)}"
     )
     if any(gaps):
-        worst = max(accepted, key=lambda d: d.missing_minutes)
-        text += f"; most: {worst.missing_minutes} on {worst.day}"
+        most = max(gaps)
+        worst = next(d for d in counted if d.missing_minutes == most)
+        text += f"; most: {most} on {worst.day}"
     say(text)
 
     say(f"overlapping or duplicate ranges between saved files: {len(history.overlaps)}")
@@ -297,12 +387,11 @@ def _report(
 
     source, start, stop = _covers(calendar, index.exchange)
     say(f"calendar: {index.exchange}, status: {source.status or 'not given'}")
-    closed = [
-        d
-        for d in sorted(with_candles)
-        if start <= d <= stop and calendar.session(index.exchange, d) is None
-    ]
-    say(f"from {start}, days with candles that the calendar calls non-trading: {_dates(closed)}")
+    special = [d for d in days if d.outside]
+    say(f"calendar missing a session: {len(special)} days")
+    for day in special:
+        assumed = "" if start <= day.day <= stop else " (no calendar: assumed hours)"
+        say(f"calendar missing a session: {_missing_session(day)}{assumed}")
     low, high = max(start, first), min(stop, history.covered_to)
     sessions = calendar.trading_days(index.exchange, low, high) if low <= high else ()
     absent = [d for d in sessions if d not in with_candles]

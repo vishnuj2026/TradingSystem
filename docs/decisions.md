@@ -354,9 +354,12 @@ Owner and architect. Where one of these changes the specification, the specifica
     its start, or that has none, and counts the warnings. The probe calls a range whole only if it
     starts and ends within 5 days. The session setup of the history command repeats the login
     command's on purpose.
-69. The history checker assumes 09:15 to 15:30 for days the calendar does not cover (before 2021),
-    and refuses a day the calendar calls non-trading even when it has candles. Proposed, for the
-    owner's review.
+69. The history checker assumes 09:15 to 15:30 for days the calendar does not cover (before 2021).
+    A day with candles on a day the calendar calls non-trading is **not** refused: it is reported
+    as "calendar missing a session" with date, weekday, first and last candle time and candle
+    count, never a price. The same holds for candles outside the calendar's hours. Off-minute and
+    high/low days stay refused: nothing is rounded, repaired or accepted. Amended by the owner,
+    1 January 2027.
 70. The market data hub (card P2-2), proposed for the owner's review. Bars that close together are
     published lower timeframe first, then by instrument id. Only a tick of the clock's day, inside
     its exchange's session and with a positive price, is served or built into bars; the others are

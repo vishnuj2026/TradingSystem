@@ -38,8 +38,9 @@ Two steps, as for the login command (decision 54). Agents never run either again
   `zerodha` as the broker-history dataset (`is_backfill` true), and print a report.
 
 Validation, refusing the whole day: unordered or duplicate timestamps; a timestamp off a whole
-minute or outside the session; a price that is not positive; high below open, close or low (and the
-reverse); a value that does not fit. Reported, not refused: missing minutes, by count. Reported and
+minute; a price that is not positive; high below open, close or low (and the
+reverse); a value that does not fit. Reported, not refused: missing minutes, by count; candles on a
+day or at a time the calendar has no session for ("calendar missing a session", decision 69). Reported and
 failing the run: a trading day with no data.
 
 **Step A results, 1 January 2027 (decision 67):** NIFTY50 1,107,423 candles and INDIAVIX 1,107,036
@@ -47,21 +48,28 @@ candles saved. A range other than the oldest whose first candle is more than 5 d
 or that has none, is warned of and counted (decision 68). The session setup of
 `tools/import_history.py` repeats that of `tools/login.py` on purpose; `preflight` is shared.
 
-**Step B check of the saved files, 1 January 2027** (`tools/history_parser.py`, nothing stored):
+**Step B check of the saved files, 1 January 2027** (`tools/history_parser.py`, nothing stored,
+with decision 69 as amended):
 
 | | NIFTY50 | INDIAVIX |
 |---|---|---|
 | Days with candles (2015-01-09 to 2026-12-31) | 2966 | 2965 |
-| Days accepted | 2851 | 2822 |
-| Refused: timestamp off a whole minute (2015-06-22 to 2015-11-13) | 100 | 100 |
-| Refused: high or low (2018-12-10 to 2019-01-22) | 0 | 28 |
-| Refused: calendar says no session | 10 | 10 |
-| Refused: outside the assumed hours (before 2021) | 6 | 6 |
+| Days accepted | 2866 | 2837 |
+| Refused: timestamps off a whole minute (2015-06-22 to 2015-11-13) | 100 | 100 |
+| Refused: high or low (2018-12-10 to 2019-01-02, 2019-01-08 to 2019-01-22) | 0 | 28 |
+| Days with a session the calendar is missing | 16 | 16 |
 | Calendar sessions with no candles (2024-01-22) | 1 | 1 |
 
-No saved ranges overlap. The 10 days without a session are 2021-11-04, 2022-10-24, 2023-11-12,
-2024-01-20, 2024-03-02, 2024-05-18, 2024-11-01, 2025-10-21, 2026-02-01 and 2026-11-08: the calendar
-files do not list them as sessions. Whether they should is for the owner.
+No saved ranges overlap. Of the off-minute candles (10,693 and 10,751), about 98.6% are at second
+:01 and about 1% at :02; none has a part of a second. The 16 days are 2015-11-11, 2016-10-30,
+2017-10-19, 2018-11-07, 2019-10-27, 2020-11-14, 2021-11-04, 2022-10-24, 2023-11-12, 2024-01-20,
+2024-03-02, 2024-05-18, 2024-11-01, 2025-10-21, 2026-02-01 and 2026-11-08 (2015-11-11 is also
+refused as off-minute). 2024-03-02 and 2024-05-18 have two blocks each, 09:15-09:59 and
+11:30-12:29.
+
+`special_sessions` in the calendar files can already hold a day with its own hours, weekend or
+holiday included, but only one open and close per date. Nothing is added until the owner has
+checked the dates against the circulars.
 
 **SENSEX** (`BSE:SENSEX`, added 1 January 2027 on the owner's word): checked against the BSE
 calendar. Its history has not been probed or fetched: everything verified above is about NIFTY 50

@@ -126,7 +126,9 @@ Offline, no login, writes nothing, about 2 minutes. Use any window:
 
     .venv\Scripts\python.exe -m trading.tools.history_parser
 
-It prints counts and dates only, and exits 1 if any day is refused, a calendar session has no
-candle, a file is not understood or an index has no file. A refused day is refused as a whole.
-For days the calendar does not cover it assumes 09:15 to 15:30 (decision 69), so a special session
-there is listed as "outside the session".
+It prints counts, dates and times only, and exits 1 if any day is refused, a calendar session has
+no candle, a file is not understood or an index has no file. A refused day is refused as a whole;
+refused days are listed in runs of dates with their reasons, and for off-minute days by how far off
+the timestamps are. Candles on a day the calendar calls non-trading, or outside its hours, are kept
+and listed as "calendar missing a session" with their times (decision 69). That alone does not fail
+the run. For days the calendar does not cover it assumes 09:15 to 15:30.
