@@ -513,6 +513,10 @@ Owner and architect. Where one of these changes the specification, the specifica
       slippage. LIMIT as the P5-8 card proposes.
     - STOP waits for a trigger price on `OrderIntent`, which v1 does not have.
     - A config value `fill_delay_bars`, default 0. Every strategy evaluation also runs at delay 1.
+89. **Boundary order and a failing feature engine** (owner, 2 January 2027). For card P3-5.
+    - The order of bars at one boundary (shorter timeframe first) is accepted and documented. v1
+      acts on the bars of its own signal timeframe.
+    - A failing feature engine closes the readiness gate and raises an alert.
 
 ## Open decisions
 

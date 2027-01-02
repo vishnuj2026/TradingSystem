@@ -9,7 +9,7 @@ Goal: strategies get each closed bar with the values that belong to it, the same
 
 | Item | State | Blocks |
 |---|---|---|
-| **Bars of one boundary arrive one at a time**, shorter timeframe first, then by instrument id (decision 70). At 09:20 the 1m bar is published before the 5m bar, so a strategy triggered by it sees the 09:15 value of the 5m series. | Owner to decide. Proposed: accept it and document it; v1's Supertrend reads one series. The other choice is to wait for all bars of a boundary, which needs a signal from the hub. | Strategies that read two series. |
+| **Bars of one boundary arrive one at a time**, shorter timeframe first, then by instrument id (decision 70). At 09:20 the 1m bar is published before the 5m bar, so a strategy triggered by it sees the 09:15 value of the 5m series. | **Decided (decision 89):** accepted and documented; v1 acts on the bars of its own signal timeframe. | Nothing. |
 
 ## Design (proposed)
 
@@ -33,5 +33,6 @@ Read first: design spec 5.6, core/events.py (`FeatureEvent`), decisions 59, 70 a
 - Golden replay: two runs give identical feature events, and they equal committed ones.
 - A 5m value does not change between 5m bars, and never comes from a forming bar.
 - A failing feature does not stop the hub or the journal.
+- A failing feature engine closes the readiness gate and raises an alert (decision 89).
 
 Done when: pytest, ruff and mypy are clean.
