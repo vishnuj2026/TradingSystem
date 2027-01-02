@@ -662,6 +662,22 @@ Owner and architect. Where one of these changes the specification, the specifica
         mapping is kept. The broker's limit is not to be guessed (card P5-3).
      3. After a feature failure a strategy's `on_fill` is silent, so the risk engine and order
         manager use the portfolio's positions, never anything a strategy remembers (card P5-2).
+109. **P4-2 as built** (2 January 2027), for the owner's review.
+     - The strategy type is `supertrend` (`strategies/supertrend/`). It keeps no state.
+     - A parameter the card did not have: `underlying` (`NIFTY`), the name the options of
+       `instrument` use. The link is data (`config/zerodha-index-links.yaml`), which a strategy
+       does not read, and nothing is worked out from the id.
+     - That `instrument` is an index cannot be checked without instrument data: only the
+       `EXCHANGE:SYMBOL` form is, and the run must include it.
+     - "A bar end of the timeframe" is counted from the 09:15 open, with 15:30 also one. The hours
+       are constants of the strategy.
+     - An exit asks for the configured `lots`, not "the held lots": a position counts units and a
+       strategy has no lot size. They differ only if fewer lots than configured are held (a partial
+       fill, with `lots` above 1), and then the order manager must refuse or reduce the exit
+       (card P5-3). Giving strategies the held lots would be a contract change.
+     - While a position stays held, an exit is asked again on every later bar, each with its own
+       intent id. The order manager must not send past flat (decision 27).
+     - The example config holds the strategy commented out: it needs stored history of NIFTY50.
 
 ## Open decisions
 

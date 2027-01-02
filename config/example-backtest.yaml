@@ -12,3 +12,21 @@ strategies: []
 # lot_size_policy:
 #   policy: fixed
 #   values: {NIFTY: 65, SENSEX: 20}
+# The Supertrend reference strategy (design spec 5.8). To run it, replace `strategies: []` above
+# with these lines. It needs stored 1-minute bars of the instrument, which this example has not.
+# strategies:
+#   - id: supertrend-nifty
+#     type: supertrend
+#     params:
+#       instrument: "NSE:NIFTY50"
+#       underlying: NIFTY  # the name its options use
+#       timeframe: 5m
+#       period: 10
+#       multiplier: 3
+#       lots: 1
+#       expiry_rule: weekly_nearest
+#       strike_rule: ATM
+#       trade_both_sides: true
+#       entry_cutoff: "14:45"  # the times need their quotes
+#       exit_time: "15:15"
+#       bars_after_gap: 2

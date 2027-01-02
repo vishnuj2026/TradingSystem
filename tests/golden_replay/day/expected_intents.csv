@@ -1,0 +1,6 @@
+# MADE-UP DATA for the golden replay: no broker or exchange data. See README.md.
+end_ts,intent_id,side,lots
+2027-01-04T10:30:00+05:30,"trend|2027-01-04T05:00:00+00:00|entry|BUY,NIFTY,OPT,PE,weekly_nearest,atm:0",BUY,1
+2027-01-04T12:15:00+05:30,"trend|2027-01-04T06:45:00+00:00|entry|BUY,NIFTY,OPT,CE,weekly_nearest,atm:0",BUY,1
+2027-01-04T13:00:00+05:30,"trend|2027-01-04T07:30:00+00:00|entry|BUY,NIFTY,OPT,PE,weekly_nearest,atm:0",BUY,1
+2027-01-04T13:25:00+05:30,"trend|2027-01-04T07:55:00+00:00|entry|BUY,NIFTY,OPT,CE,weekly_nearest,atm:0",BUY,1

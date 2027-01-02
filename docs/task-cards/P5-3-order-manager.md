@@ -23,6 +23,9 @@ signed position, not by the order's side.
   rejects any other order that does not reduce exposure, **including orders approved or queued
   before the failure**.
 - Exits never go past flat, counting working exit quantity (decision 27).
+- A strategy's exit asks for its configured lots, not the lots held, and is asked again on every
+  later bar while the position stays (decision 109). Decide here whether an exit for more than is
+  held is reduced or refused; refused leaves a partly filled position to the safety net.
 - Flatten orders use held instrument ids and need no feature, strategy or resolver.
 - The reduce-only state must survive a restart, as the kill switch does.
 

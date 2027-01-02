@@ -14,13 +14,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.golden_replay.day import features, generate, reference
+from tests.golden_replay.day import features, generate, intents, reference
 
 from trading.app.engine import Engine, RunStatus, build_engine
 from trading.app.fakes import FakeNotifier
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.config import RunConfig
-from trading.core.events import BarEvent, FeatureEvent, FeatureValue, SystemAlert, TickEvent
+from trading.core.events import (
+    BarEvent,
+    FeatureEvent,
+    FeatureValue,
+    OrderIntent,
+    SystemAlert,
+    TickEvent,
+)
 from trading.core.types import Need, Severity, Timeframe, feature_key
 from trading.features.library.sma import Sma
 from trading.hub.journal import FileJournal
@@ -67,7 +74,8 @@ def replay(
 
 
 def test_the_fixture_says_it_is_made_up() -> None:
-    for name in ("ticks.csv", "expected_bars.csv", "expected_features.csv"):
+    names = ("ticks.csv", "expected_bars.csv", "expected_features.csv", "expected_intents.csv")
+    for name in names:
         first = (FOLDER / name).read_bytes().split(b"\n", 1)[0]
         assert first.startswith(b"# MADE-UP DATA")
     assert "made up" in (FOLDER / "README.md").read_text(encoding="utf-8")
@@ -239,3 +247,45 @@ def test_a_failing_feature_engine_fails_the_run_but_not_the_hub_or_the_journal(
     assert sum(isinstance(e, TickEvent) for e in journaled) == len(ticks)
     [alert] = [a for a in alerts if a.severity is Severity.CRITICAL]
     assert list(notifier.messages) == [alert.message]
+
+
+# --- The strategy (card P4-2) ------------------------------------------------------------------
+
+
+def with_strategy(ticks: list[TickEvent]) -> list[reference.Row]:
+    """The intents of one replay, with an empty portfolio: nothing fills."""
+    params = {
+        "instrument": SPOT, "underlying": "NIFTY", "timeframe": intents.TIMEFRAME,
+        "period": 3, "multiplier": 2, "lots": 1, "expiry_rule": "weekly_nearest",
+        "strike_rule": "ATM", "trade_both_sides": True,
+        "entry_cutoff": intents.CUTOFF.strftime("%H:%M"), "exit_time": "15:15",
+        "bars_after_gap": intents.BARS_AFTER_GAP,
+    }
+    config = RunConfig.model_validate(
+        {
+            "mode": "backtest",
+            "feed": {"name": "replay"},
+            "broker": {"name": "simulated"},
+            "features": {"warmup_bars": 1},
+            "strategies": [{"id": "trend", "type": "supertrend", "params": params}],
+        }
+    )
+    built = build_engine(config, ticks=ticks)
+    asked: list[OrderIntent] = []
+    built.bus.subscribe(OrderIntent, asked.append, critical=True)
+    built.start()
+    assert built.status is RunStatus.FINISHED
+    return [
+        (i.ts.astimezone(EXCHANGE_TZ).isoformat(), i.intent_id, i.side.value, str(i.lots))
+        for i in asked
+    ]
+
+
+def test_the_expected_intents_are_the_independent_calculation() -> None:
+    assert intents.expected_csv(FOLDER) == (FOLDER / "expected_intents.csv").read_bytes()
+
+
+def test_two_replays_give_the_committed_intents(ticks: list[TickEvent]) -> None:
+    first = with_strategy(ticks)
+    assert with_strategy(ticks) == first
+    assert intents.intents_csv(first) == (FOLDER / "expected_intents.csv").read_bytes()

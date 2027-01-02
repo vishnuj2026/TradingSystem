@@ -1,8 +1,8 @@
 # P4-2: Supertrend reference strategy (long options)
 
-Status: **DRAFT**, 2 January 2027. Its four open points are decided (decision 105); the card is
-not yet approved to build. Nothing is built.
-Needs: P4-1, including its open point 4.
+Status: **built, for review** (approved 2 January 2027, decisions 105 and 108; as built,
+decision 109).
+Needs: P4-1.
 
 Goal: the reference strategy of design spec 5.8, which **buys** options on the Supertrend of
 NIFTY50, as a plug-in that only returns intents.

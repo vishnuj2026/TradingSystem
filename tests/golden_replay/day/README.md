@@ -7,14 +7,16 @@ expiry and the strikes are invented. The date, 4 January 2027, is a normal sessi
 - `reference.py` works the bars out on its own, without `trading.hub`.
 - `features.py` writes `expected_features.csv` from those bars and `tests/features_reference.py`,
   without the feature library or engine: `... -m tests.golden_replay.day.features`.
+- `intents.py` writes `expected_intents.csv` from those features, applying the strategy's rules
+  without the strategy: `... -m tests.golden_replay.day.intents`.
 - `../test_day.py` replays `ticks.csv` through the engine and compares.
 
 Regenerate from the repository root:
 
     .venv\Scripts\python.exe -m tests.golden_replay.day.generate
 
-A changed `expected_bars.csv` or `expected_features.csv` means the bars or feature values of a
-known day changed. Say why in the commit.
+A changed `expected_bars.csv`, `expected_features.csv` or `expected_intents.csv` means the bars,
+feature values or intents of a known day changed. Say why in the commit.
 
 Four instruments: NIFTY spot and three options. The awkward cases:
 
