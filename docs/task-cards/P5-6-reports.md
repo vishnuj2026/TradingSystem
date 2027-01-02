@@ -21,7 +21,9 @@ Requirements:
   price, slippage, costs and PnL.
 - PnL in index points per lot, with rupees at the fixed lot as a second column (decision 102),
   both before and after costs.
-- Slippage is run as a grid of values, and all are reported side by side (decision 113).
+- Slippage is run as a grid of values, and all are reported side by side (decision 113). The
+  report names the unit: premium points (the option's price) per side, not index points, and
+  labels the values as assumptions (decisions 115 and 116).
 - **Entries where the ATM strike chosen was not the nearest listed strike** (decision 114):
   their number, and how many at each distance in points. Nearest listed: of the listed strikes
   of that expiry and side, the one closest to spot, the lower of a tie. The resolver counts it

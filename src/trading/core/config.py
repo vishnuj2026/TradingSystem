@@ -115,7 +115,8 @@ class SimulatorConfig(_Model):
     the run, not facts of an exchange.
     """
 
-    # Index points of premium against the order, per instrument class.
+    # Against the order, per side and instrument class. For options in premium points (points of
+    # the option's price), not index points.
     slippage_points: dict[InstrumentKind, Annotated[Amount, Field(ge=0)]] = Field(min_length=1)
     capital: Annotated[Amount, Field(gt=0)]  # what buys are checked against
     # Underlying name to the most units one order may have.

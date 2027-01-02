@@ -30,7 +30,8 @@ Requirements:
 - The refusals for short strategies below.
 - **A subscription takes effect at once** (decision 113): a contract chosen during the day gets
   the bars that end after the subscription time, and none ending at or before it.
-- Slippage is run as a grid of values, and all are reported (decision 113).
+- Slippage is run as a grid, 0.5, 1 and 2 **premium points** per side (points of the option's
+  price, not of the index; decisions 113, 115 and 116), and all are reported.
 - **The maximum wait of an entry for a fill is chosen here** (decision 114; proposed 2 minutes).
   Beyond it the order is cancelled and counted as a skipped entry (card P5-4).
 - **ATM not the nearest listed strike** (decision 114): the resolver keeps a counter of entries
@@ -58,7 +59,7 @@ means:
   that bar's open price.
 - A minute with no bar: the order waits for the next one. An order not filled when the session
   closes is cancelled; nothing fills on a later day.
-- Slippage is a config value per instrument class. Its value is not chosen.
+- Slippage is a config value per instrument class, in premium points (decision 116).
 - When a bar carries `last_bid` and `last_ask` (our own recorded option bars, not broker history),
   the spread can replace the assumed slippage. Which applies is recorded in the run's report.
 - The report labels a bar-based run: fills are assumed from 1m bars.
@@ -74,7 +75,7 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
 
 ## The option data's limits (A-1; decisions 97 to 102)
 
-- **No bid or ask.** Slippage is therefore an assumption, and its value is not chosen.
+- **No bid or ask.** Slippage is therefore an assumption: the grid above, in premium points.
 - **Every backtest report is labelled approximate**, whatever its bars, and says that results on
   the option history are research only and never the only basis for live money (decision 97).
 - **Unpriceable exits** (decision 99, **human review** when built): a held contract with no row at

@@ -1,6 +1,6 @@
 # P5-4: Simulated broker
 
-Status: **draft approved by the owner, 2 January 2027** (decision 113). **Built as a draft, not reviewed.**
+Status: **draft approved by the owner, 2 January 2027** (decision 113). **Built as a draft (46ce035), approved as a draft with changes.**
 Needs: P5-1, and the cost table: `docs/cost-table-nifty-options.md` (decision 115). Nothing
 about rates, slippage or margin is guessed.
 
@@ -20,7 +20,8 @@ Requirements:
 - Fills as the table of card P5-8 (decision 88): never on the signal bar; MARKET at the next 1m
   open with slippage; LIMIT on trade-through; STOP refused; `fill_delay_bars`; unfilled at the
   session close is cancelled.
-- Slippage per instrument class, from config; prices rounded to the tick against the order.
+- Slippage per instrument class, from config, in **premium points** (points of the option's price,
+  not of the index; decision 116); prices rounded to the tick against the order.
 - **Costs** (decision 115): `config/costs.yaml`, made from `docs/cost-table-nifty-options.md`.
   One row per date, each with its from-date, its source and whether it is verified; rates are
   strings. A date before the first row is a refusal. Rows from 2026-03-01 are verified against
@@ -29,8 +30,8 @@ Requirements:
   whole rupees, the other lines to paise, as on the contract notes.
 - Rejects: no bar or quote, freeze quantity exceeded, not enough margin, and a client tag longer
   than 20 characters or with anything but letters and digits (decision 113).
-- Slippage is run as a grid, 0.5, 1 and 2 index points per side, and every value's result is
-  reported (decisions 113 and 115). The values are assumptions, and are labelled so.
+- Slippage is run as a grid, 0.5, 1 and 2 premium points per side, and every value's result is
+  reported (decisions 113, 115 and 116). The values are assumptions, and are labelled so.
 - **Lot size** (decision 115): an M5 backtest trades a fixed 65 units a lot for every expiry,
   labelled a research assumption, unless the owner decides otherwise.
 - Signed positions: a sell may open a short (decision 106). The refusal of short strategies in a
@@ -86,7 +87,7 @@ Human review: the fill rules, the settle step and the cost table, since they dec
 
 Open, for the owner:
 1. (Answered by decision 115: the cost table.)
-2. (Answered by decision 115: slippage 0.5, 1 and 2 points.)
+2. (Answered by decisions 115 and 116: slippage 0.5, 1 and 2 premium points.)
 3. Margin: proposed for v1, premium plus costs against a config capital for a buy; no model for a
    short, and the report says margin was not checked for it.
 4. (Answered by decision 115: intrinsic value from the stored spot.)

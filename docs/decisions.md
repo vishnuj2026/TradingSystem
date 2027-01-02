@@ -783,6 +783,10 @@ Owner and architect. Where one of these changes the specification, the specifica
      5. **M5 lot:** a backtest trades a fixed 65 units a lot for every expiry, labelled a research
         assumption, unless the owner decides otherwise.
 
+116. **Slippage is in premium points** (owner, 2 January 2027). This corrects the unit in
+     decision 115 item 3, which said index points: slippage is in points of the option's price
+     (premium points), not of the index. The values stay 0.5, 1 and 2 per side.
+
 ## Open decisions
 
 - Second broker (deferred; blocks P1-7).

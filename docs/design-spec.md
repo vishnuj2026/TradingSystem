@@ -229,7 +229,7 @@ A strategy that uses DeltaTarget with no GreeksProvider configured is refused at
 
 - Fill price: next available price after the signal, or bid/ask when quotes exist. Never the same bar that produced the signal.
 - Limit orders fill only when price trades through. Stops trigger on price crossing.
-- Slippage and spread model, configurable per instrument class.
+- Slippage and spread model, configurable per instrument class. For options it is in premium points (the option's price), not index points (decision 116).
 - Cost model: brokerage, STT, exchange charges, GST, stamp duty, loaded from a versioned table because rates change.
 - Rejections for no quote and freeze-quantity breach, and for a client tag that is longer than 20 characters or not alphanumeric (decision 113). A simple margin check.
 - Slippage is run as a grid of values and all are reported (decision 113).

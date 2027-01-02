@@ -12,7 +12,8 @@ P5-8. An order fills whole or not at all: there is no volume model.
 - An entry that has no fill within `entry_wait_seconds` of the end of the signal bar is
   cancelled. Every order is cancelled at the close of its session, and when the data ends.
 
-Bars say nothing of bid and ask here, so slippage stands for the spread.
+Bars say nothing of bid and ask here, so slippage stands for the spread. It is in premium points:
+points of the option's price, not of the index.
 
 Margin: a buy that opens or adds to a long needs its premium and costs from the capital. What is
 free is the capital, plus what was realised, less the premium held long and what working buys
