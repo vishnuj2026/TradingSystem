@@ -1,6 +1,7 @@
 # P5-8: Backtest runner
 
-Status: **DRAFT**, not approved and not complete. Written early, on 2 January 2027, to hold the
+Status: **DRAFT**, not complete. Its limits and fill rule were approved on 2 January 2027
+(decisions 88 and 104). Written early, on 2 January 2027, to hold the
 fill rule below (owner's instruction). The rest is drafted before Phase 5 starts. Nothing is built.
 Needs: P5-1 to P5-6.
 
@@ -53,8 +54,10 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
   unpriceable is flagged. An entry with no row at the decision time is skipped and counted. A
   strategy that can leave the data's window is refused at startup.
   - Intrinsic value is a lower bound for a **long** option only. For a short one it understates
-    the cost of buying back, so PnL would be too high: v1 must refuse a short-option strategy, or
-    decide another rule.
+    the cost of buying back, so PnL would be too high. **In a bar replay the backtester refuses a
+    strategy that sells to open**, until the owner chooses a rule for short exits (decision 104).
+    Proposed for when the card is completed: the first SELL intent that would open or enlarge a
+    short position ends the run as FAILED.
   - This replaces "the order waits for the next one" below only for exits; how long an exit waits
     before it is unpriceable is decided with this card.
 - **PnL** is in index points per lot, with rupees at the fixed policy lot in a second column

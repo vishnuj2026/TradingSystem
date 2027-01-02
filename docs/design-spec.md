@@ -247,7 +247,7 @@ A strategy that uses DeltaTarget with no GreeksProvider configured is refused at
 - Operational data: SQLite to start (Postgres later) for orders, fills, positions, instrument master, run metadata.
 - Every record carries mode and run\_id. Backtest, paper and live never share a namespace.
 - Exception, shared market data: imported and compacted data lives in data/market/ (config value storage.market\_data), read-only for runs. A bar built from two sources records both, and purging a source removes every bar that includes it.
-- Exception, reference data only: instruments live in one shared database outside the run folders (config value storage.reference\_db), without mode or run\_id. Runs open it read-only; only the daily refresh writes it. A backtest records the snapshot id in its manifest.
+- Exception, reference data only: instruments live in one shared database outside the run folders (config value storage.reference\_db), without mode or run\_id. Runs open it read-only; only the daily refresh writes it. A backtest records the snapshot id in its manifest; one on the option history records a dataset id instead (section 8).
 - Retention: compress or archive journals after compaction.
 - Market data from a broker or vendor: every stored tick and candle carries its source (for example zerodha), so that one source can be purged. Stored data stays private, is never committed to git and is never redistributed. Live feeds are reached only through FeedAdapter, so that another vendor can replace one without changing the profiles or the engine.
 
@@ -390,6 +390,7 @@ Nothing imports tools. The tools follow the same lint rules as every other packa
 - Parameter studies use separate in-sample and out-of-sample periods. Each run records its config, data version and code version.
 - Results from modelled (not recorded) option prices are labelled approximate.
 - Special sessions (decision 74): by default a backtest leaves out Muhurat sessions and disaster-recovery drill days (5% price bands and no intraday products at brokers), with a config switch to include them. The switch is not built yet; the calendar gives each session its kind (decision 77).
+- Option strikes in a bar replay (decision 104, card D-1): a strike of one expiry and side is a candidate at time t once a bar of it has closed by t on that day. An ATM choice farther than 100 points from spot is skipped, and the run reports the entries skipped for it. PremiumTarget is refused. A run on the option history records a dataset id, a SHA-256 over the source files' names, sizes and contents, in place of an instrument snapshot id.
 
 ## 9. Failure handling and safety
 

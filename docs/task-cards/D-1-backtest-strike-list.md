@@ -1,7 +1,7 @@
 # D-1: Design: strike list and data set id of a historical backtest
 
-Status: **note written 2 January 2027; not approved.** A design note only: **no code** (decision
-41). Once approved, the rule goes into `decisions.md` and design spec 8.
+Status: **approved by the owner, 2 January 2027** (decision 104). A design note only: **no code**
+(decision 41). The rule is in `decisions.md` and design spec 8.
 Needs: A-1 (done, decisions 96 to 101).
 
 Goal: a written rule for what strikes a backtest of a past date can choose from, and what its
@@ -19,20 +19,20 @@ manifest records.
 
 ## The choice
 
-| | 1. Every strike with a file for the expiry | 2. Strikes with a closed bar that day by time t (**proposed**) | 3. A list built from a spacing rule |
+| | 1. Every strike with a file for the expiry | 2. Strikes with a closed bar that day by time t (**chosen**) | 3. A list built from a spacing rule |
 |---|---|---|---|
 | Look-ahead | **Yes:** a strike is there because spot moved to it, perhaps days later | None from later rows. One bias stays, below | None |
 | List size | Wide and stable | Small at 09:15, grows through the day | As chosen |
 | A chosen strike has a price | Often not | Yes, at least once today | Often not |
 | Needs | Nothing | Nothing | The spacing history, which is not held; the spec says never to assume a spacing |
 
-**Proposed rule.** At decision time t, a strike of one expiry and side is a candidate if it has a
+**The rule.** At decision time t, a strike of one expiry and side is a candidate if it has a
 bar that has **closed** by t on that day. Bars are stamped with their start, so this means a stamp
 of t less one minute or earlier. A stamp of t would be a bar that is still forming.
 
 **A variation to consider (2b):** also count strikes that traded on the previous trading day. It is
 still without look-ahead and gives a full list at the open, but it offers strikes that may have no
-price today, which are then skipped (decision 99). Not proposed: rule 2 is simpler.
+price today, which are then skipped (decision 99). Not chosen: rule 2 is simpler.
 
 **The bias that stays.** The data's makers chose which strikes to include from where spot went,
 possibly over the whole day. A strike that traded early can be missing altogether because spot
@@ -44,11 +44,11 @@ to 2023, and the report says so.
 "No price" here means: no closed bar by t today (for choosing), or no row at the minute a fill is
 due (decision 99).
 
-| Rule in the intent | Behaviour (proposed) | The other way, and its cost |
+| Rule in the intent | Behaviour | The other way, and its cost |
 |---|---|---|
-| `AtmOffset(0)` | The candidate nearest to spot. If it is farther from spot than a maximum in points, set in config (**value not chosen**), the entry is skipped and counted. | No maximum: a hole near the money silently trades a different contract. |
+| `AtmOffset(0)` | The candidate nearest to spot. If it is farther from spot than **100 points**, fixed, the entry is skipped, and the run reports the entries skipped for this (decision 104). | No maximum: a hole near the money silently trades a different contract. |
 | `AtmOffset(n)` | n places through the candidates. A run counts the entries where a strike that appeared on an earlier day of the expiry lay between ATM and the chosen one without being a candidate. | Skip those entries: safer, and loses trades mainly away from the money. |
-| `PremiumTarget` | **Refused at startup** in a bar replay: it needs a bid/ask mid, the data has none, and the contract says a mid is never the last traded price. | Use the last closed bar's close as a stand-in, only for candidates with a bar in the last minute, and label the run. It needs the owner's decision and a spec change. |
+| `PremiumTarget` | **Refused** in a bar replay (decision 104): it needs a bid/ask mid, the data has none, and the contract says a mid is never the last traded price. | The last closed bar's close as a stand-in: not chosen. |
 | `AbsoluteStrike` | Used if it is a candidate; otherwise skipped and counted. | none |
 | Exit of a held contract | Never re-chosen. Decision 99: "unpriceable", closed at intrinsic value from the stored spot, counted, reported both ways, flagged above 1%. | none |
 
@@ -57,16 +57,15 @@ live and in a backtest.
 
 ## What the manifest records (instead of a snapshot id)
 
-- `dataset_id`: SHA-256 over the sorted list of `file name` and `size in bytes` of the source zips.
-  Names without folders, so that moving the folder changes nothing.
+- `dataset_id`: SHA-256 over the source zips in name order: each file's name, size in bytes and
+  **contents** (decision 104). Names without folders, so that moving the folder changes nothing.
 - `excluded`: the files left out (decision 98).
 - `row_rules`: the version of the row rules (decision 100).
 - `strike_rule`: its name and version, and the ATM maximum.
 - `calendar` and `code` versions.
 
-A list of names and sizes does not notice a file changed in place at the same size. Hashing the
-contents would (about 1 GB, read once by the importer). **Suggested: hash the contents.** The
-owner's wording was the list and sizes, so that is what is written above.
+Hashing the contents notices a file changed in place at the same size. The importer reads about
+1 GB once for it.
 
 If the run reads the store and not the zips, the importer writes `dataset_id`, `excluded` and
 `row_rules` next to what it imports, and the runner copies them (card P5-7).
@@ -80,9 +79,7 @@ If the run reads the store and not the zips, the importer writes `dataset_id`, `
 The note states the rule, how hindsight is avoided, what the manifest records and how ATM and
 premium-target selection behave when a strike has no price. The owner approves it.
 
-## For the owner to decide
+## Decided (decision 104)
 
-1. Rule 2, or 2b.
-2. The ATM maximum distance.
-3. `PremiumTarget` refused (proposed), or the close as a stand-in.
-4. The manifest hash: names and sizes, or contents.
+Rule 2; ATM maximum 100 points; `PremiumTarget` refused in a bar replay; the manifest hash covers
+file contents, names and sizes.

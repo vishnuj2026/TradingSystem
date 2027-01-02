@@ -585,8 +585,8 @@ Owner and architect. Where one of these changes the specification, the specifica
      the fixed policy lot as a second column. Before 2024 the next expiry has no data on the day of
      an expiry, so a backtest reports the days where the expiry-day rule could not be tested.
 
-103. **P3-4 and P3-5 as built** (2 January 2027). Choices made while building, **not yet
-     confirmed by the owner**:
+103. **P3-4 and P3-5 as built** (2 January 2027). Choices made while building (confirmed
+     by the owner, decision 104):
      - A feature is ready after the larger of its own warm-up and `features.warmup_bars` bars of
        its series. Another feature on the same series does not delay it.
      - The stored history is passed to `build_engine` by its caller (the store and the dataset,
@@ -597,6 +597,24 @@ Owner and architect. Where one of these changes the specification, the specifica
      - A failing feature stops all features for the rest of the run, including any a future exit
        rule would use. The run goes on, and a backtest ends FAILED.
      - Connecting a strategy to its gate is card P4-1.
+104. **Review of P3-4, P3-5, D-1, P5-7 and P5-8** (owner, 2 January 2027). All approved.
+     1. Decision 103 is confirmed as built.
+     2. **D-1:** rule 2 (a strike is a candidate once a bar of it has closed by t on that day).
+        The ATM maximum distance is 100 points, fixed now, and the run reports the entries skipped
+        because of it. `PremiumTarget` is refused in a bar replay. The dataset id hashes the files'
+        contents as well as their names and sizes.
+     3. **P5-7:** approved. A new `BarDataset.OPTION_HISTORY` and source tag `optionhistory`.
+        `InstrumentRecord` gets a real field `synthesised: bool = False` (contract change; the card
+        lists every file and test it touches, before building). The zips' spot files are not
+        imported. The first step is one weekly zip, with time and size measured, before the rest.
+     4. **P5-8:** in a bar replay the backtester refuses a strategy that sells to open, until the
+        owner chooses a rule for short exits.
+     5. **A feature-engine failure with an open position** (**human review**): in paper and live the
+        account must go reduce-only, with a way to flatten or a protective stop that does not
+        depend on features. With no open position the kill switch is enough. Cards P4-1, P5-2 and
+        P5-3.
+     6. Every series a strategy trades on needs at least one feature, so that `bars_since_gap`
+        exists for it (card P4-1). This narrows the third point of decision 103.
 
 ## Open decisions
 
@@ -606,8 +624,6 @@ Owner and architect. Where one of these changes the specification, the specifica
 - Live risk budget: maximum daily loss and lot cap.
 - Team size and weekly time available.
 - Zerodha's written answer on terms 2a, 4b and 2e (decision 51; blocks nothing).
-- Data-phase design (from decision 41): where a historical backtest gets its strike list, and what
-  its manifest records as the snapshot id when it reads no snapshot.
 
 ## Compliance checks to do before going live
 
