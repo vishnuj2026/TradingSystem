@@ -102,6 +102,9 @@ class SupertrendLong(PluginStrategy[SupertrendParams]):
     def build_needs(self, params: SupertrendParams) -> Sequence[Need]:
         return (Need(self._instrument, Timeframe(params.timeframe), (self._label,)),)
 
+    def underlyings(self) -> Sequence[str]:
+        return (self.params.underlying,)
+
     def on_bar(
         self, bar: BarEvent, features: Mapping[str, Mapping[str, FeatureValue]], ctx: Context
     ) -> Sequence[OrderIntent]:

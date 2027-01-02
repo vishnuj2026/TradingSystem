@@ -12,6 +12,11 @@ strategies: []
 # lot_size_policy:
 #   policy: fixed
 #   values: {NIFTY: 65, SENSEX: 20}
+# How an intent becomes a contract (design spec 5.9). The age limit is for a replay of 1m bars.
+resolver:
+  spot_instruments: {NIFTY: "NSE:NIFTY50"}  # an underlying with no entry is refused
+  next_expiry_below_days: 0  # calendar days left; 1 would skip the expiry day
+  spot_max_age_seconds: 120
 # The Supertrend reference strategy (design spec 5.8). To run it, replace `strategies: []` above
 # with these lines. It needs stored 1-minute bars of the instrument, which this example has not.
 # strategies:

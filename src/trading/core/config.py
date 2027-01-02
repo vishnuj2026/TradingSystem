@@ -83,6 +83,16 @@ class LotSizePolicy(_Model):
     values: dict[Name, Annotated[int, Field(strict=True, gt=0)]] = Field(min_length=1)
 
 
+class ResolverConfig(_Model):
+    """Contract resolver (card P5-1, decision 113). No value has a default."""
+
+    # Underlying name to the instrument whose price is its spot, e.g. NIFTY: NSE:NIFTY50.
+    spot_instruments: dict[Name, Name] = Field(min_length=1)
+    # With fewer calendar days than this left to the expiry, an entry takes the next one.
+    next_expiry_below_days: Annotated[int, Field(strict=True, ge=0)]
+    spot_max_age_seconds: Annotated[int, Field(strict=True, gt=0)]
+
+
 class RunConfig(_Model):
     mode: Mode
     feed: FeedConfig
@@ -93,6 +103,7 @@ class RunConfig(_Model):
     features: FeatureConfig = FeatureConfig()
     strategies: tuple[StrategyConfig, ...] = ()
     lot_size_policy: LotSizePolicy | None = None  # None: lot sizes come from instrument data
+    resolver: ResolverConfig | None = None  # required when intents are to be resolved
 
     @model_validator(mode="before")
     @classmethod

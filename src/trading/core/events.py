@@ -122,7 +122,7 @@ class ResolvedOrder(Event):
     instrument_id: InstrumentId
     quantity: int  # lots * lot_size, in units
     lot_size: int
-    client_tag: str  # derived from strategy_id and intent_id
+    client_tag: str  # a hash of intent_id (execution/tags.py)
     spot_at_resolution: Decimal | None = None
     matched_value: Decimal | None = None  # premium or delta that a target rule matched
 

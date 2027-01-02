@@ -8,7 +8,8 @@ import logging
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -28,25 +29,36 @@ from trading.core.events import (
     BarEvent,
     Event,
     FeatureEvent,
+    FeatureValue,
     KillSwitchTriggered,
+    OrderIntent,
+    ResolutionReject,
+    ResolvedOrder,
     SystemAlert,
     TickEvent,
 )
+from trading.core.interfaces import Context
 from trading.core.log_setup import configure_logging
-from trading.core.models import InstrumentRecord, StoredBar
+from trading.core.models import InstrumentRecord, InstrumentSnapshot, StoredBar
 from trading.core.types import (
+    AtmOffset,
     BarDataset,
     BrokerName,
+    InstrumentId,
     InstrumentKind,
+    InstrumentSpec,
     Mode,
     Need,
+    OptionType,
     Severity,
+    Side,
     Timeframe,
     cash_id,
     feature_key,
 )
 from trading.storage.parquet import ParquetMarketDataStore
 from trading.storage.sqlite import SqliteInstrumentStore
+from trading.strategies.base import PluginStrategy, StrategyParams
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "config" / "example-backtest.yaml"
@@ -751,3 +763,124 @@ def test_a_restart_mid_day_marks_the_first_bar_after_the_hole(tmp_path: Path) ->
     for timeframe, key in ((M1, FAST), (M5, SLOW)):
         since = [e.values[key]["bars_since_gap"] for e in events if e.bar.timeframe == timeframe]
         assert len(since) >= 2 and since == list(range(len(since)))
+
+
+
+# --- the resolver in the engine (card P5-1) ---
+
+NIFTY = cash_id("NSE", "NIFTY50")
+EXPIRY = date(2026, 1, 6)
+DAY = date(2026, 1, 5)
+RESOLVER = {
+    "spot_instruments": {"NIFTY": "NSE:NIFTY50"},
+    "next_expiry_below_days": 0,
+    "spot_max_age_seconds": 120,
+}
+
+
+class Buyer(PluginStrategy[StrategyParams]):
+    """Asks for the ATM call on every 1m bar of the index."""
+
+    type_name = "buyer"
+    params_model = StrategyParams
+
+    def build_needs(self, params: StrategyParams) -> Sequence[Need]:
+        return (Need(NIFTY, Timeframe("1m"), ("sma(2)",)),)
+
+    def underlyings(self) -> Sequence[str]:
+        return ("NIFTY",)
+
+    def on_bar(
+        self, bar: BarEvent, features: Mapping[str, Mapping[str, FeatureValue]], ctx: Context
+    ) -> Sequence[OrderIntent]:
+        spec = InstrumentSpec(
+            underlying="NIFTY",
+            kind=InstrumentKind.OPT,
+            expiry_rule="weekly_nearest",
+            strike_rule=AtmOffset(0),
+            opt_type=OptionType.CE,
+        )
+        return (self.entry(bar, Side.BUY, spec, 2),)
+
+
+def option_data() -> InstrumentSnapshot:
+    records = [record("NSE:NIFTY50", "NIFTY", InstrumentKind.IDX)]
+    records += [
+        record(
+            f"NFO:NIFTY:{strike}CE", "NIFTY", InstrumentKind.OPT, expiry=EXPIRY,
+            strike=str(strike), opt=OptionType.CE, exchange="NFO",
+        )
+        for strike in (20450, 20500, 20550)
+    ]
+    known = tuple(replace(r, valid_from=date(2025, 1, 1)) for r in records)
+    return InstrumentSnapshot("made-up", moment(DAY, 8, 0), known)
+
+
+def resolving(data: InstrumentSnapshot | None, **changes: Any) -> Engine:
+    """An engine with one Buyer on made-up ticks of the index."""
+    settings: dict[str, Any] = {
+        "calendar_dir": CALENDARS,
+        "strategies": [{"id": "b1", "type": "buyer"}],
+        "resolver": RESOLVER,
+        "features": {"warmup_bars": 2},  # no stored history here
+        **changes,
+    }
+    ticks = [replace(t, instrument_id=NIFTY) for t in minute_ticks(moment(DAY, 10, 0), 6)]
+    return build_engine(
+        config(**settings),
+        ticks=ticks,
+        strategy_types={"buyer": Buyer},
+        instrument_data=data,
+        first_bar_end=lambda _instrument, day: moment(day, 9, 16),
+    )
+
+
+def test_an_intent_is_resolved_and_published() -> None:
+    engine = resolving(option_data())
+    engine.start()
+    assert engine.status is RunStatus.FINISHED
+    assert recorded(engine, ResolutionReject) == []
+    orders = [e for e in recorded(engine, ResolvedOrder) if isinstance(e, ResolvedOrder)]
+    assert len(orders) == len(recorded(engine, OrderIntent)) > 0
+    assert {o.instrument_id for o in orders} == {InstrumentId("NFO:NIFTY:20500CE")}
+    assert {(o.quantity, o.lot_size) for o in orders} == {(2, 1)}
+
+
+def test_the_run_can_state_the_lot_size() -> None:
+    policy = {"policy": "fixed", "values": {"NIFTY": 65}}
+    engine = resolving(option_data(), lot_size_policy=policy)
+    engine.start()
+    orders = [e for e in recorded(engine, ResolvedOrder) if isinstance(e, ResolvedOrder)]
+    assert {(o.quantity, o.lot_size) for o in orders} == {(130, 65)}
+
+
+def test_without_instrument_data_nothing_is_resolved() -> None:
+    engine = resolving(None, resolver=None)
+    engine.start()
+    assert recorded(engine, OrderIntent) != []
+    assert recorded(engine, ResolvedOrder) == recorded(engine, ResolutionReject) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"resolver": None}, "resolver"),
+        ({"resolver": {**RESOLVER, "spot_instruments": {"BANKNIFTY": "NSE:NIFTY50"}}}, "NIFTY"),
+        (
+            {"resolver": {**RESOLVER, "spot_instruments": {"NIFTY": "NSE:OTHER"}}},
+            "not among the instruments",
+        ),
+        ({"lot_size_policy": {"policy": "fixed", "values": {"SENSEX": 20}}}, "lot size"),
+    ],
+)
+def test_a_run_that_could_not_resolve_is_refused_at_startup(
+    changes: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ProfileError, match=message):
+        resolving(option_data(), **changes)
+
+
+def test_instrument_data_needs_the_first_bar_ends() -> None:
+    with pytest.raises(ProfileError, match="first_bar_end"):
+        build_engine(config(calendar_dir=CALENDARS, resolver=RESOLVER),
+                     instrument_data=option_data())

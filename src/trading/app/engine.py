@@ -15,6 +15,10 @@ reset_fault() here: a backtest with a fault ends FAILED (decision 21). A failing
 fault of the bus: the run goes on, so that ticks are still journaled, the owner is told at once,
 and a backtest ends FAILED.
 
+With instrument data, each OrderIntent goes to the contract resolver (card P5-1) and comes back
+on the bus as a ResolvedOrder or a ResolutionReject. Nothing acts on either yet. A run with no
+instrument data resolves nothing.
+
 Strategies are built and checked before anything runs (card P4-1). One that fails is disabled;
 the run goes on to the end and is marked FAILED.
 """
@@ -23,7 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -58,18 +62,21 @@ from trading.core.events import (
     FeatureEvent,
     FillEvent,
     KillSwitchTriggered,
+    OrderIntent,
     SystemAlert,
     TickEvent,
 )
 from trading.core.interfaces import (
     Calendar,
     Clock,
+    ContractResolver,
     InstrumentError,
     MarketDataStore,
+    MarketDataView,
     PortfolioView,
 )
 from trading.core.log_setup import make_run_id
-from trading.core.models import TradingSession
+from trading.core.models import InstrumentSnapshot, TradingSession
 from trading.core.types import (
     BarDataset,
     InstrumentId,
@@ -80,6 +87,7 @@ from trading.core.types import (
     Severity,
     Timeframe,
 )
+from trading.execution.resolver import FirstBarEnd, Resolver, TradedStrikes
 from trading.features.base import FeatureError
 from trading.features.engine import FeatureEngine, SessionFor
 from trading.features.registry import FeatureRegistry
@@ -87,6 +95,7 @@ from trading.feeds.replay import ReplayError, ReplayFeed, ReplaySource, tick_eve
 from trading.hub.bar_builder import MINUTE_BARS, BarBuilder, bar_end
 from trading.hub.hub import MarketDataHub
 from trading.hub.journal import FileJournal, JournalError
+from trading.instruments.master import SnapshotInstrumentMaster
 from trading.storage.sqlite import SqliteInstrumentStore, StorageError
 from trading.strategies.base import PluginStrategy, StrategyError
 from trading.strategies.loader import StrategyTypes, discover, load
@@ -136,6 +145,7 @@ class Engine:
         strategies: Sequence[PluginStrategy[Any]],
         portfolio: PortfolioView,
         option_type_of: OptionTypeOf,
+        resolver_for: Callable[[MarketDataView], ContractResolver] | None,
     ) -> None:
         self.run_id = run_id
         self.log_file = log_file
@@ -202,6 +212,7 @@ class Engine:
                 )
                 for strategy in strategies
             )
+        self.resolver = None if resolver_for is None else resolver_for(self.hub)
         self.feed = ReplayFeed(
             source,
             self.clock,
@@ -226,6 +237,8 @@ class Engine:
             self.bus.subscribe(FeatureEvent, runner.gate, critical=False)
             self.bus.subscribe(TickEvent, runner.on_tick, critical=False)
             self.bus.subscribe(FillEvent, runner.on_fill, critical=False)
+        if self.resolver is not None:
+            self.bus.subscribe(OrderIntent, self._on_intent, critical=False)
 
     def start(self) -> None:
         """Run to the end of the data, or until stopped, killed or failed."""
@@ -405,6 +418,10 @@ class Engine:
         )
         self.clock.call_at(now + _HEARTBEAT, self._heartbeat)
 
+    def _on_intent(self, intent: OrderIntent) -> None:
+        assert self.resolver is not None
+        self.bus.publish(self.resolver.resolve(intent, self.clock.now()))
+
     def _on_features_failed(self, message: str) -> None:
         self._notify_once(self.features, message)
 
@@ -470,6 +487,8 @@ def build_engine(
     strategy_types: StrategyTypes | None = None,
     portfolio: PortfolioView | None = None,
     option_type_of: OptionTypeOf | None = None,
+    instrument_data: InstrumentSnapshot | None = None,
+    first_bar_end: FirstBarEnd | None = None,
 ) -> Engine:
     """Check the profile, then build the engine for it. Raises ProfileError and builds nothing.
 
@@ -485,6 +504,10 @@ def build_engine(
     The strategies are those of `config`, of the types in `strategy_types` (default: the ones in
     trading.strategies). `portfolio` defaults to an empty one, and `option_type_of`, which says
     whether an instrument is a CE or a PE, to one that knows no instrument.
+
+    `instrument_data` is what intents are resolved against; without it none is. A backtest
+    replays bars, so it also takes `first_bar_end`, the end of a contract's first 1m bar of a
+    day: only a contract that has traded by then may be chosen (card D-1).
     """
     check_profile(config, confirm_live=confirm_live)
     if config.mode is not Mode.BACKTEST:
@@ -503,6 +526,13 @@ def build_engine(
     elif ticks is not None or not instruments:
         raise ProfileError("a replay source takes the instruments to subscribe, and no ticks")
     strategies = _load_strategies(config, strategy_types, frozenset(instruments))
+    resolver_for = None
+    if instrument_data is not None:
+        if first_bar_end is None:
+            raise ProfileError("a backtest with instrument data needs first_bar_end")
+        resolver_for = _resolver_for(
+            config, calendar, instrument_data, first_bar_end, strategies, frozenset(instruments)
+        )
     needs = (*needs, *(need for strategy in strategies for need in strategy.needs))
     try:
         registry = FeatureRegistry(needs) if needs else None
@@ -526,6 +556,47 @@ def build_engine(
         strategies=strategies,
         portfolio=EmptyPortfolio() if portfolio is None else portfolio,
         option_type_of=_no_option_type if option_type_of is None else option_type_of,
+        resolver_for=resolver_for,
+    )
+
+
+def _resolver_for(
+    config: RunConfig,
+    calendar: Calendar,
+    data: InstrumentSnapshot,
+    first_bar_end: FirstBarEnd,
+    strategies: Sequence[PluginStrategy[Any]],
+    instruments: frozenset[InstrumentId],
+) -> Callable[[MarketDataView], ContractResolver]:
+    """Refuse a run that could never resolve a strategy's entry, then say how to build the
+    resolver once there is a hub.
+    """
+    refuse = f"{config.mode} cannot start:"
+    settings = config.resolver
+    if settings is None:
+        raise ProfileError(f"{refuse} intents are resolved, and there is no resolver section")
+    policy = config.lot_size_policy
+    for strategy in strategies:
+        for underlying in strategy.underlyings():
+            spot = settings.spot_instruments.get(underlying)
+            if spot is None:
+                raise ProfileError(f"{refuse} {underlying} has no entry in spot_instruments")
+            if spot not in instruments:
+                raise ProfileError(
+                    f"{refuse} the spot instrument of {underlying} is not among the "
+                    "instruments of this run"
+                )
+            if policy is not None and underlying not in policy.values:
+                raise ProfileError(f"{refuse} the lot size policy has no lot for {underlying}")
+    master = SnapshotInstrumentMaster(data)
+    return lambda market: Resolver(
+        master=master,
+        calendar=calendar,
+        market=market,
+        candidates=TradedStrikes(master, first_bar_end),
+        settings=settings,
+        records=data.records,
+        fixed_lots=None if policy is None else policy.values,
     )
 
 

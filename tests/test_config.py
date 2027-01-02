@@ -201,3 +201,34 @@ def test_the_warm_up_length_has_a_default_and_can_be_set() -> None:
 def test_an_impossible_feature_setting_is_refused(line: str) -> None:
     with pytest.raises(ConfigError, match="features"):
         parse_config(MINIMAL + f"features:\n  {line}\n")
+
+RESOLVER = """
+resolver:
+  spot_instruments: {NIFTY: "NSE:NIFTY50"}
+  next_expiry_below_days: 0
+  spot_max_age_seconds: 120
+"""
+
+
+def test_the_resolver_settings_are_read_and_are_optional() -> None:
+    assert parse_config(MINIMAL).resolver is None
+    resolver = parse_config(MINIMAL + RESOLVER).resolver
+    assert resolver is not None
+    assert resolver.spot_instruments == {"NIFTY": "NSE:NIFTY50"}
+    assert (resolver.next_expiry_below_days, resolver.spot_max_age_seconds) == (0, 120)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('{NIFTY: "NSE:NIFTY50"}', "{}"),
+        ('{NIFTY: "NSE:NIFTY50"}', '{NIFTY: ""}'),
+        ("next_expiry_below_days: 0", "next_expiry_below_days: -1"),
+        ("next_expiry_below_days: 0", "next_expiry_below_days: 1.0"),
+        ("spot_max_age_seconds: 120", "spot_max_age_seconds: 0"),
+        ("  next_expiry_below_days: 0\n", ""),
+    ],
+)
+def test_an_impossible_resolver_setting_is_refused(old: str, new: str) -> None:
+    with pytest.raises(ConfigError, match="resolver"):
+        parse_config(MINIMAL + RESOLVER.replace(old, new))

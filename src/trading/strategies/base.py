@@ -102,6 +102,12 @@ class PluginStrategy(Strategy, Generic[P]):
     def build_needs(self, params: P) -> Sequence[Need]:
         """The bars and features asked for, from the parameters."""
 
+    def underlyings(self) -> Sequence[str]:
+        """The underlyings its entries may name, so that a run which cannot resolve them is
+        refused at startup. An entry naming another is rejected by the resolver.
+        """
+        return ()
+
     def entry(self, bar: BarEvent, side: Side, spec: InstrumentSpec, lots: int) -> OrderIntent:
         """New exposure, decided on `bar`."""
         return OrderIntent(
