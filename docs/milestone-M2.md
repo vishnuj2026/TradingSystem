@@ -1,8 +1,8 @@
 # Milestone M2 checklist (Phase 2)
 
-**M2 is not yet declared met.** Its three checks pass locally on made-up data, and the work up to
-21cb0e1 is reviewed and approved. CI has not run the commits after 73994a4. This is a snapshot of
-2 January 2027.
+**M2 is not yet declared met.** Its three checks pass locally and in CI, on made-up data, and the
+work is reviewed and approved. CI is green on 63aeb3e, on Linux and Python 3.11 too. This is a
+snapshot of 2 January 2027.
 
 M2 (implementation plan): "replaying a stored day twice gives identical bars; a restart from the
 journal gives identical state; the importer rejects bad data in tests."
@@ -25,11 +25,10 @@ push. Results were read from GitHub's public API on 2 January. Job logs were not
 | bf1a3b7 | P2-3 journal; a later head than P2-1 and P2-2 | passed, all four jobs |
 | 2b17c5a | P2-4 store and compaction; after the P2-3 review changes | passed, all four jobs |
 | 73994a4 | P2-6 step B store; the last pushed commit | passed, all four jobs |
-| c273588 to 21cb0e1 | calendar kinds and pauses, history rule, BSE calendar, P6-1 card, P2-5, P2-7, this file | **not pushed, not run** |
-| 0285926, 040f21f and later | BSE sessions verified, hub tick grace and bar delay, documents | **not pushed, not run** |
+| 63aeb3e | holds everything after 73994a4: calendar kinds and pauses, BSE calendar, P2-5, P2-7, the hub tick grace (040f21f) and Phase 3 | passed, all four jobs |
 
-So P2-5 and P2-7 have **never run on Linux or on Python 3.11**. The M2 replay check asks for both
-Windows and Linux (card P2-7); only Windows is done.
+So P2-5 and P2-7 have run on Linux and on Python 3.11, and the M2 replay check (card P2-7: Windows
+and Linux) is done on both. Commits after 63aeb3e are not pushed and have not run.
 
 Locally, on Windows with Python 3.12, at 040f21f: 1673 tests passed with the gitleaks binary, ruff
 and mypy clean.
@@ -38,9 +37,9 @@ and mypy clean.
 
 | Item | Status | Commit or card | How it is checked |
 |---|---|---|---|
-| Replaying a stored day twice gives identical bars | **done locally** | P2-5 (9a3285c), P2-7 (4b5f390) | `golden_replay/test_day.py`: ticks of a made-up day against committed expected bars, and two replays in the same order. `test_replay.py::test_two_replays_of_a_stored_day_give_identical_bars_in_identical_order`: stored 1m bars from Parquet |
-| A restart from the journal gives identical state | **done locally**, with the amendment above | P2-3 (bf1a3b7, 37ee180), P2-7 | `golden_replay/test_day.py::test_a_restart_in_the_middle_gives_the_same_bars_outside_the_outage`; `test_journal.py::test_a_restart_after_any_tick_loses_only_the_bars_around_it`, `test_the_engine_restarts_from_its_journal`, `test_a_process_killed_in_the_middle_of_a_write_is_restored` |
-| The importer rejects bad data in tests | **done** (the checks of 73994a4 passed CI; the rule of 4d43e4b is local only) | P2-6 step B (b0c5d02, 31982b6, 73994a4, 4d43e4b) | `test_history_parser.py::test_bad_data_refuses_the_whole_day`, `test_one_bad_candle_takes_the_good_ones_of_its_day_with_it`; `test_history_store.py::test_refused_days_known_or_new_are_not_written` |
+| Replaying a stored day twice gives identical bars | **done** | P2-5 (9a3285c), P2-7 (4b5f390) | `golden_replay/test_day.py`: ticks of a made-up day against committed expected bars, and two replays in the same order. `test_replay.py::test_two_replays_of_a_stored_day_give_identical_bars_in_identical_order`: stored 1m bars from Parquet |
+| A restart from the journal gives identical state | **done**, with the amendment above | P2-3 (bf1a3b7, 37ee180), P2-7 | `golden_replay/test_day.py::test_a_restart_in_the_middle_gives_the_same_bars_outside_the_outage`; `test_journal.py::test_a_restart_after_any_tick_loses_only_the_bars_around_it`, `test_the_engine_restarts_from_its_journal`, `test_a_process_killed_in_the_middle_of_a_write_is_restored` |
+| The importer rejects bad data in tests | **done** | P2-6 step B (b0c5d02, 31982b6, 73994a4, 4d43e4b) | `test_history_parser.py::test_bad_data_refuses_the_whole_day`, `test_one_bad_candle_takes_the_good_ones_of_its_day_with_it`; `test_history_store.py::test_refused_days_known_or_new_are_not_written` |
 
 **Not checked:** no real stored day has been replayed. The backtest takes its days from the code
 that calls it; no command or config field selects them yet (decision 80).
@@ -50,7 +49,7 @@ that calls it; no command or config field selects them yet (decision 80).
 | Task | Status | Commit | How it is checked |
 |---|---|---|---|
 | P2-1 bar builder | reviewed and approved by the architect | 5f08266, c273588 | `test_bar_builder.py` |
-| P2-2 hub, with `on_bar` | reviewed and approved by the architect; 040f21f **for review** | b3d47b1, 9a3285c, 040f21f | `test_hub.py` |
+| P2-2 hub, with `on_bar` | reviewed and approved by the architect | b3d47b1, 9a3285c, 040f21f | `test_hub.py` |
 | P2-3 journal | done, approved | bf1a3b7, 37ee180 | `test_journal.py` |
 | P2-4 Parquet and compaction | done, approved | 2b17c5a, 78e4283 | `test_parquet.py`, `test_compact_eod.py` |
 | P2-5 replay feed | approved | 9a3285c | `test_replay.py` |
@@ -82,8 +81,7 @@ no other file is there; the row counts equal the bars above. Nothing under `data
 
 Nothing here logs in or calls Zerodha.
 
-1. Push when ready, and check that all four CI jobs pass. M2 should not be declared before that.
-2. Decide whether M2 is met, and which commit gets the tag `m2`.
+1. Decide whether M2 is met, and which commit gets the tag `m2`.
 
 ## Not done, or carried forward
 
@@ -106,4 +104,4 @@ Nothing here logs in or calls Zerodha.
 
 ## Tag
 
-None yet. The owner chooses the commit after CI.
+None yet. The owner chooses the commit.
