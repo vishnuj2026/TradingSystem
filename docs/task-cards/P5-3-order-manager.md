@@ -7,7 +7,7 @@ Needs: P5-1, P5-2.
 Scope: P5-3 in docs/implementation-plan.md, design spec 5.11, decisions 23, 25 and 27. All of it is
 **human review**.
 
-Selling to open must not be ruled out (decision 105): reducing exposure is judged against the
+Selling to open must not be ruled out (decision 106): reducing exposure is judged against the
 signed position, not by the order's side.
 
 ## A feature-engine failure with an open position (decision 104 item 5)
@@ -22,5 +22,6 @@ signed position, not by the order's side.
 ## Open
 
 - How the state is set and cleared, and by whom.
-- The same state for a disabled strategy's position (card P4-1, open point 1).
+- The same state for a disabled strategy's position (decision 105); per strategy or per account
+  is decided in P5-2.
 - Marking an order as an exit may need a contract change (decision 27).

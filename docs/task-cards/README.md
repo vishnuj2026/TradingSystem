@@ -60,14 +60,15 @@ docs/milestone-M3.md and is not yet declared met; nor is M2.
 | 5 | P3-5 FeatureEvent and slower timeframes | P3-3, P3-4 | built, approved | none |
 ## Phase 4 blockers
 
-As of 2 January 2027. All three cards are drafts; nothing is built. M4: the signal list matches an
-independent calculation exactly, and a broken strategy is disabled without stopping the engine.
+As of 2 January 2027 (decision 105). M4: the signal list matches an independent calculation
+exactly, the owner has compared flip times with the chart, and a broken strategy is disabled without
+stopping the engine.
 
 | Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
 |---|---|---|---|---|
-| 1 | P4-1 strategy base, context, loader | Phase 3 (done) | none unverified blocks it | approve the card and the `on_resume` contract change; open points 1 to 5 (disabled strategy with a position, backtest status, timers, CE or PE of a held contract, `bars_since_gap`) |
-| 2 | P4-2 Supertrend strategy | P4-1 and its open point 4 | **unverified:** the chart's ATR seeding and band; the broker's auto-square-off time | approve; entry only on a flip; expiry-day rule; Muhurat in paper and live; exit time on a bar end |
-| 3 | P4-3 signal run and check | P4-1, P4-2, stored history | **unverified:** that both calculations read the spec as the owner's chart does | approve; run it; compare some flips with the chart |
+| 1 | P4-1 strategy base, context, loader | Phase 3 (done) | none unverified blocks it | approved |
+| 2 | P4-2 Supertrend strategy | P4-1 | **unverified:** the chart's ATR seeding and band; the broker's auto-square-off time | approve to build |
+| 3 | P4-3 signal run and check | P4-1, P4-2, stored history | **unverified:** that both calculations read the spec as the owner's chart does | approved; run it; compare flips with the chart |
 
 **Human review in Phase 4:** missing-bar handling, restart and the resume step, exits and their
 instrument ids, intent ids, and what happens to an open position when features or a strategy fail.

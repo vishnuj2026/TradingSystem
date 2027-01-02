@@ -615,7 +615,26 @@ Owner and architect. Where one of these changes the specification, the specifica
         P5-3.
      6. Every series a strategy trades on needs at least one feature, so that `bars_since_gap`
         exists for it (card P4-1). This narrows the third point of decision 103.
-105. **The short-premium strategy, and selling to open** (owner, 2 January 2027). The owner's
+105. **Review of the short-premium file and the Phase 4 cards** (owner, 2 January 2027). All
+     approved.
+     1. **P4-1** is approved, with `Strategy.on_resume` (default does nothing) and a read-only
+        `Context.option_type(instrument_id)` (contract changes). A disabled strategy with a position
+        gets the same reduce-only and flatten rule as a feature failure (per strategy or per account
+        is decided in P5-2). A backtest with a disabled strategy runs to the end and is marked
+        FAILED. No timers in v1. The `bars_since_gap` output is enough.
+     2. **`intent_id`** is built from the strategy id, the signal bar's end, the purpose, and the
+        held instrument id (exits) or the side (entries), so that two exits on one bar differ.
+     3. **P4-2:** enter only on a bar with `flipped`; the expiry-day rule is in the resolver (P5-1);
+        Muhurat and drill days in paper and live need a rule before P6-2; an exit time that is not
+        a bar end is refused.
+     4. **P4-3** is approved. The stand-in book gives each entry a deterministic made-up instrument
+        id. `run_signals` also prints the date and time of each flip (times only) for a list of days
+        the owner gives, so that the owner compares them with the chart. M4 needs this as well as
+        the equal lists.
+     5. **P5-8:** a strategy that declares it sells to open is refused at startup; the first sell
+        that would open a short ends the run as FAILED, as a backstop. The new dataset value is
+        `option_history`, the source tag `optionhistory`.
+106. **The short-premium strategy, and selling to open** (owner, 2 January 2027). The owner's
      short-premium Supertrend strategy is **not scheduled**, to be built after M5
      (`docs/strategies/short-premium-supertrend.md`). **No Phase 4 or 5 contract may rule out
      selling to open.** The refusal of decision 104.4 is a check in the backtest runner only, to be

@@ -1,6 +1,6 @@
 # P4-3: Signal-only run, checked against an independent calculation
 
-Status: **DRAFT**, 2 January 2027. Not approved. Nothing is built.
+Status: **approved by the owner, 2 January 2027** (decision 105). Nothing is built.
 Needs: P4-1, P4-2.
 
 Goal: every signal of the strategy over stored NIFTY50 history equals a separate calculation, with
@@ -22,7 +22,10 @@ Requirements:
   time, both sides, holes).
 - Because there are no orders, a stand-in book in the tool treats every intent as filled at once and
   is the strategy's `PortfolioView`. Quantity is signed (BUY adds, SELL subtracts), so that a short
-  is not ruled out (decision 105). No price is taken from it.
+  is not ruled out (decision 106). No price is taken from it. Each entry gets a made-up
+  instrument id that is the same in every run, and the book answers `option_type` for it.
+- For a list of days the owner gives, it also prints the date and time of each flip: times only,
+  no prices. The owner compares them with the chart.
 - Prints counts, and the date and time of each difference. No price. Writes the signal list under
   `data/` only (private, not committed).
 - Exit code 0 only if the two lists are equal: times, side, option type, entry or exit.
@@ -33,7 +36,7 @@ Acceptance tests (must pass):
 - Nothing is printed or logged that holds a price.
 
 Done when: pytest, ruff and mypy are clean; the owner's run over stored history reports no
-difference (M4).
+difference, and the owner has compared the flip times with the chart (M4 needs both).
 
 ## Needs first
 

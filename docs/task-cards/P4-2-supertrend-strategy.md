@@ -1,13 +1,14 @@
 # P4-2: Supertrend reference strategy (long options)
 
-Status: **DRAFT**, 2 January 2027. Not approved. Nothing is built.
+Status: **DRAFT**, 2 January 2027. Its four open points are decided (decision 105); the card is
+not yet approved to build. Nothing is built.
 Needs: P4-1, including its open point 4.
 
 Goal: the reference strategy of design spec 5.8, which **buys** options on the Supertrend of
 NIFTY50, as a plug-in that only returns intents.
 
 This is not the owner's short-premium strategy (`docs/strategies/short-premium-supertrend.md`, not
-scheduled). Nothing here may stop that one from being added later (decision 105).
+scheduled). Nothing here may stop that one from being added later (decision 106).
 
 Read first: CLAUDE.md; design spec 5.7, 5.8 and 5.9; card P4-1; decisions 25, 27, 74, 85, 87, 93
 and 104; `features/library/supertrend.py`; `core/types.py` (`InstrumentSpec`, `AtmOffset`).
@@ -82,7 +83,7 @@ Done when: pytest, ruff and mypy are clean, and the summary lists anything needi
 
 ## Needs first
 
-P4-1, and its open point 4 (telling a held CE from a PE).
+P4-1.
 
 ## Unverified
 
@@ -98,13 +99,11 @@ P4-1, and its open point 4 (telling a held CE from a PE).
 - `PortfolioView` shows positions, not working orders. Until an order fills, the strategy does not
   see it; the order manager must refuse a second order that would go past flat (P5-3).
 
-## Open, for the owner
+## Decided (decision 105)
 
-1. **A flip while entries wait, or a refused entry.** Rule 3 above proposes that it is not chased.
-   Comparing `trend` for entries would re-enter on every bar after a rejected order.
-2. **Expiry-day rule** ("below a configured days to expiry, use the next expiry"). A strategy has no
-   calendar. Proposed: the resolver does it (P5-1), with the number in its config.
-3. **Muhurat and drill days.** A strategy cannot know the session's kind. A backtest leaves them out
-   (decision 74); paper and live need a rule before P6-2.
-4. **An exit time that is not a bar end** would act up to one bar late. Proposed: refuse it (the
-   table above).
+1. Entry only on a bar with `flipped`: a flip lost in a hole or a waiting time is not chased.
+2. The expiry-day rule ("below a configured days to expiry, use the next expiry") is the
+   resolver's (P5-1), with the number in its config.
+3. A strategy cannot know the session's kind. A backtest leaves Muhurat and drill days out
+   (decision 74); paper and live need a rule **before P6-2**.
+4. An exit time that is not a bar end is refused at startup.

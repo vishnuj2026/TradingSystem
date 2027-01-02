@@ -62,7 +62,7 @@ Found by searching `src` and `tests` for `InstrumentRecord(` and `BarDataset` on
 | File | Change |
 |---|---|
 | `core/models.py` | `InstrumentRecord.synthesised: bool = False`, the last field (**contract**) |
-| `core/types.py` | `BarDataset.OPTION_HISTORY = "option_history"` (**contract**; the value is proposed here) |
+| `core/types.py` | `BarDataset.OPTION_HISTORY = "option_history"` (**contract**; value decided, decision 105) |
 | `storage/sqlite.py` | `save` refuses a synthesised record, so no column and no schema change |
 | `tools/import_option_history.py` | new |
 | `tests/test_contracts.py` | the list of `BarDataset` values; the default of `synthesised` |
