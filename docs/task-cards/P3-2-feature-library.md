@@ -10,9 +10,9 @@ matters is Supertrend(10,3) on 5-minute NIFTY 50 spot bars.
 
 | Item | State | Blocks |
 |---|---|---|
-| Which reference "matches" for M3 | Owner to choose. Proposed: a calculation in `tests/` that does not import the library (CI), plus the owner comparing some dates by eye with the chart they trade from. | M3. |
+| Which reference "matches" for M3 | **Decided (decision 85):** a calculation in `tests/` that does not import the library, a worked example, and the owner comparing flip times (not values) with their chart after the first week. | Nothing. |
 | How that chart seeds its ATR and starts its trend | **Unverified.** Platforms may differ, and so may their values. | Agreement with the chart, not the code. |
-| The trend before the first flip (the spec does not say) | Owner to decide. Proposed: on the first bar with an ATR, up if the close is above hl2, else down; `flipped` false. | Supertrend. |
+| The trend before the first flip (the spec does not say) | **Decided (decision 85):** on the first bar with an ATR, up if the close is above hl2, else down; `flipped` false. | Nothing. |
 | A new dependency (such as TA-Lib) as the reference | Proposed: none. | Nothing. |
 
 ## Design (proposed)

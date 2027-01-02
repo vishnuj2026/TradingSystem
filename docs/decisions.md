@@ -487,6 +487,13 @@ Owner and architect. Where one of these changes the specification, the specifica
       the parameters of what it needs: `supertrend(10,3)` returns `("atr(10)",)`. The default is
       `()`. `update()` gets the outputs of those features in `deps`, keyed by the same labels.
     - Build P3-1, P3-2 and P3-3, then stop for review. Not P3-4 or P3-5.
+85. **M3 reference** (owner, 2 January 2027).
+    - An independent calculation in `tests/` that does not import the library, and a worked
+      Supertrend example checked by hand and committed as numbers.
+    - The trend starts on the first bar with an ATR: up if the close is above hl2, else down;
+      `flipped` is false.
+    - The owner compares flip times, not values, with their chart after the first week. The
+      chart's ATR method is still unknown.
 
 ## Open decisions
 
