@@ -42,6 +42,26 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
 - P5-2: quote sanity checks (no quote, wide spread).
 - P5-5: marking open positions.
 
+## The option data's limits (A-1; decisions 97 to 102)
+
+- **No bid or ask.** Slippage is therefore an assumption, and its value is not chosen.
+- **Every backtest report is labelled approximate**, whatever its bars, and says that results on
+  the option history are research only and never the only basis for live money (decision 97).
+- **Unpriceable exits** (decision 99, **human review** when built): a held contract with no row at
+  an exit minute is never given an invented price. It is closed at intrinsic value from the stored
+  spot, counted, and results are reported with and without such trades. A run with more than 1%
+  unpriceable is flagged. An entry with no row at the decision time is skipped and counted. A
+  strategy that can leave the data's window is refused at startup.
+  - Intrinsic value is a lower bound for a **long** option only. For a short one it understates
+    the cost of buying back, so PnL would be too high: v1 must refuse a short-option strategy, or
+    decide another rule.
+  - This replaces "the order waits for the next one" below only for exits; how long an exit waits
+    before it is unpriceable is decided with this card.
+- **PnL** is in index points per lot, with rupees at the fixed policy lot in a second column
+  (decision 102).
+- Before 2024 the next expiry has no data on an expiry day: the report lists the days on which the
+  expiry-day rule could not be tested (decision 102).
+
 ## Open
 
 - **Option prices.** Stored history holds NIFTY50, INDIAVIX and SENSEX only, no option bars. An
