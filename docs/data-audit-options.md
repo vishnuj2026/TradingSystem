@@ -127,9 +127,30 @@ Differences from `expiry-NIFTY.yaml` (verified for 2027 only). No calendar file 
 | 2023-06-28 | 2023-06-29 | no |
 
 In seven of the eight the named day is a holiday with no data, so the file name carries the
-unshifted Thursday and the calendar is consistent with the data. **2021-11-03 or 11-04 cannot be
-decided from this data** and needs an exchange circular. The calendar also expects nothing on
+unshifted Thursday and the calendar is consistent with the data. For 2021-11-03 or 11-04 the owner decided that the calendar is right (decision 101); see below. The calendar also expects nothing on
 2025-09-25 or 2025-12-24.
+
+### What the 20211104 zip holds on 2021-11-04
+
+Read on 2 January 2027, after the owner's decision 101. Counts, strikes and times only.
+
+| | |
+|---|---|
+| Option rows dated 2021-11-04 | 2,279, every one with volume above zero |
+| Files | 43: 22 CE, strikes 17400 to 18450; 21 PE, strikes 17400 to 18400; step 50 |
+| Times | 18:15 to 19:15, 61 minutes: the Muhurat session |
+| Rows per file | 5 to 61, median 60 |
+| Spot rows | 61, the same span |
+| Ticker | the contract named 04NOV21, as on the four days before |
+
+The zip covers 2021-10-29 to 2021-11-04. The next week's zip (20211111) starts on 2021-11-08 and
+has nothing on the 4th. The monthly zip 20211125 has 1,887 of the same strikes and minutes, none of
+them identical, so these rows are not a copy of it.
+
+**Inferred, not checked:** the contract that expired on Wednesday the 3rd could not trade on the
+4th, so these are most likely the 11 November contract's first session, filed under 04NOV21. Under
+the row rules (decision 100) they are dropped, as rows after their contract's expiry. The 11
+November contract then has no data for that evening, which no backtest uses (decision 86).
 
 ## 5. Units
 
