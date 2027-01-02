@@ -36,10 +36,17 @@ from trading.core.events import BarEvent, TickEvent
 from trading.core.interfaces import Clock, EventBus, FeedAdapter, MarketDataView, TimerHandle
 from trading.core.models import TradingSession
 from trading.core.types import InstrumentId, Timeframe
-from trading.hub.bar_builder import MINUTE_BARS, BarBuilder, ClosedBar, timeframe_length
+from trading.hub.bar_builder import (
+    MINUTE_BARS,
+    BarBuilder,
+    ClosedBar,
+    bar_end,
+    timeframe_length,
+)
 from trading.hub.journal import BATCH_WAIT
 
 _MINUTE = timedelta(minutes=1)
+_SHORTEST_DELAY = timedelta(microseconds=1)
 T = TypeVar("T")
 
 # The hours an instrument keeps on a day, or None if its exchange is closed. It raises rather
@@ -87,12 +94,20 @@ class MarketDataHub(MarketDataView):
 
         self.out_of_session_ticks = 0
         self.bad_price_ticks = 0
+        self.out_of_session_bars = 0
+        self.bad_price_bars = 0
         self._late_before_today = 0
+        self._late_bars_before_today = 0
 
     @property
     def late_ticks(self) -> int:
         """Ticks left out of bars because their bar had closed (decision 58)."""
         return self._late_before_today + sum(b.late_ticks for b in self._builders.values())
+
+    @property
+    def late_bars(self) -> int:
+        """Bars given to on_bar for a minute that was already held or closed."""
+        return self._late_bars_before_today + sum(b.late_bars for b in self._builders.values())
 
     # --- Needs ------------------------------------------------------------------------------
 
@@ -200,7 +215,40 @@ class MarketDataHub(MarketDataView):
             closed for s, b in self._builders.items() for closed in b.close_due(s.close)
         )
         self._late_before_today = self.late_ticks
+        self._late_bars_before_today = self.late_bars
         self._builders.clear()
+
+    # --- Bars as input ----------------------------------------------------------------------
+
+    @property
+    def bar_delay(self) -> timedelta:
+        """How long after its end a bar given to on_bar is published."""
+        return max(self._grace, _SHORTEST_DELAY)
+
+    def on_bar(self, bar: BarEvent) -> None:
+        """A finished 1m bar from a feed that has no ticks (stored history).
+
+        It is published like a bar built from ticks, after the boundary timer, and the higher
+        timeframes are built from it. It gives no latest tick, so no price for `latest` or `mid`.
+        """
+        if bar.timeframe != MINUTE_BARS:
+            raise ValueError("the hub takes 1m bars only")
+        prices = (bar.open, bar.high, bar.low, bar.close)
+        if not all(price.is_finite() and price > 0 for price in prices):
+            self.bad_price_bars += 1
+            return
+        day = bar.start_ts.astimezone(EXCHANGE_TZ).date()
+        session = None
+        if day == self._clock.now().astimezone(EXCHANGE_TZ).date():
+            session = self._session_for(bar.instrument_id, day)
+        if session is None or not _is_minute_of(session, bar):
+            self.out_of_session_bars += 1
+            return
+        # The other bars of this minute must arrive before it is closed, even with no grace.
+        self._grace = self.bar_delay
+        builder = self._builder(session)
+        self._publish(builder.on_bar(bar))
+        self._close_at(bar.end_ts)
 
     # --- The boundary timer -----------------------------------------------------------------
 
@@ -281,6 +329,13 @@ class MarketDataHub(MarketDataView):
         if not 0 < bid <= ask:
             return None
         return (bid + ask) / 2
+
+
+def _is_minute_of(session: TradingSession, bar: BarEvent) -> bool:
+    try:
+        return bar.end_ts == bar_end(bar.start_ts, MINUTE_BARS, session)
+    except ValueError:
+        return False
 
 
 def _boundary_after(session: TradingSession, ts: datetime) -> datetime:

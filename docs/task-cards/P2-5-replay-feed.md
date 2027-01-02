@@ -1,6 +1,6 @@
 # P2-5: ReplayFeed driving SimClock
 
-Status: approved, 1 January 2027 (decision 62). Not started.
+Status: approved, 1 January 2027 (decision 62). Built 2 January 2027 (decision 80); not yet reviewed.
 Needs: P2-2, P2-3, P2-4.
 
 Goal: a stored day replays through the same pipeline, and does so identically every time.

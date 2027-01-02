@@ -437,6 +437,23 @@ Owner and architect. Where one of these changes the specification, the specifica
     SENSEX 2022-08-09 has 4 candles on a holiday; they are not stored.
 79. **A silent live feed is a gap** (owner, 2 January 2027). It must be recorded as a gap in the
     journal before a clean stop can be trusted (decision 75). Written into draft card P6-1.
+80. **P2-5 as built** (2 January 2027). Choices made while building the approved design:
+    - Recorded ticks of one instant keep their stored (arrival) order; they are not re-sorted by
+      instrument id, which would differ from the live-style run. Stored bars of one instant come by
+      instrument id.
+    - A bar replay publishes a 1m bar after the bar grace (at least one microsecond), so that all
+      the bars of one minute close together, lower timeframe first. The timers run that long past
+      the last bar of the data. A tick replay stops at the last tick, as before, and leaves its
+      last bar forming.
+    - The engine gives stored bars to the hub by a direct call, not over the bus, where the hub
+      itself publishes bars. A failure there fails the run like any critical handler.
+    - A bar from two sources reaches the hub with its last source only; this matters for purging
+      and compaction, which do not read from a replay.
+    - The backtest takes a replay source and an instrument list from its caller. No config field
+      names days or datasets yet, so the command line still runs the fake ticks.
+    - Sessions come from the calendar (2021 on), so a replay of stored history before 2021 fails.
+    - Not done: an instrument subscribed during a day is delivered from the next day. Strikes
+      added as spot moves will need more than this.
 
 ## Open decisions
 

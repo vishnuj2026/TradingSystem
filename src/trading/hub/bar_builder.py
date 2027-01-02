@@ -87,6 +87,7 @@ class _Forming:
     ask: Decimal | None
     source: BrokerName | None
     sources: set[BrokerName] = field(default_factory=set)
+    is_backfill: bool = False  # True if any part of it came from broker history
 
     def add(self, later: _Forming) -> None:
         self.high = max(self.high, later.high)
@@ -101,6 +102,7 @@ class _Forming:
             self.ask = later.ask
         self.source = later.source
         self.sources |= later.sources
+        self.is_backfill = self.is_backfill or later.is_backfill
 
     def closed(self, instrument_id: InstrumentId, timeframe: Timeframe) -> ClosedBar:
         bar = BarEvent(
@@ -118,6 +120,7 @@ class _Forming:
             last_bid=self.bid,
             last_ask=self.ask,
             source=self.source,
+            is_backfill=self.is_backfill,
         )
         return ClosedBar(bar, frozenset(self.sources))
 
@@ -141,6 +144,7 @@ class BarBuilder:
         self.late_ticks = 0
         self.out_of_session_ticks = 0
         self.bad_price_ticks = 0
+        self.late_bars = 0
 
     @property
     def open_bars(self) -> int:
@@ -185,6 +189,40 @@ class BarBuilder:
             self._minutes[instrument] = single
         else:
             forming.add(single)
+        return closed
+
+    def on_bar(self, bar: BarEvent) -> tuple[ClosedBar, ...]:
+        """Take a finished 1m bar of the session. It is closed by close_due, like any other.
+
+        Returns the bars of this instrument that it closes. A bar of a minute that is already
+        held or closed is counted and dropped.
+        """
+        instrument = bar.instrument_id
+        forming = self._minutes.get(instrument)
+        if forming is not None:
+            oldest = forming.end
+        else:
+            oldest = self._closed_to.get(instrument, self._session.open)
+        if bar.start_ts < max(oldest, self._timer_to):
+            self.late_bars += 1
+            return ()
+        closed = self._close(bar.start_ts, (instrument,))
+        start, end = _window(bar.start_ts, _MINUTE, self._session)
+        self._minutes[instrument] = _Forming(
+            start,
+            end,
+            bar.open,
+            bar.high,
+            bar.low,
+            bar.close,
+            bar.volume,
+            bar.open_interest,
+            bar.last_bid,
+            bar.last_ask,
+            bar.source,
+            set() if bar.source is None else {bar.source},
+            bar.is_backfill,
+        )
         return closed
 
     def close_due(self, through: datetime) -> tuple[ClosedBar, ...]:

@@ -1,8 +1,8 @@
 """The composition root (spec section 5.1). The only place that knows the run profile.
 
-Phase 0 builds one thing: a backtest of the toy loop, where a fake tick source drives a SimClock.
-The source is also the replay driver: it moves the clock from timer to timer between ticks, so a
-timer fires at its simulated time and before a later tick.
+One thing is built so far: a backtest with no real strategy. A ReplayFeed drives the SimClock, so
+that a timer fires at its simulated time and before a later event. It replays ticks (fake ones by
+default, or recorded days) through the bus, or stored 1m bars into the hub.
 
 With a journal folder, ticks are journaled, and start() first restores the hub from what the
 folder holds for today, before any strategy sees a tick.
@@ -42,17 +42,17 @@ from trading.core.bus import Fault, InProcessEventBus
 from trading.core.calendar import CalendarError, load_calendar
 from trading.core.clock import EXCHANGE_TZ, RealClock, SimClock
 from trading.core.config import HubConfig, RunConfig
-from trading.core.errors import SafeMessageError
-from trading.core.events import Event, KillSwitchTriggered, SystemAlert, TickEvent
+from trading.core.events import BarEvent, Event, KillSwitchTriggered, SystemAlert, TickEvent
 from trading.core.interfaces import Calendar, Clock
 from trading.core.log_setup import make_run_id
 from trading.core.models import TradingSession
 from trading.core.types import InstrumentId, Mode, Severity
+from trading.feeds.replay import ReplayError, ReplayFeed, ReplaySource, tick_events
+from trading.hub.bar_builder import MINUTE_BARS
 from trading.hub.hub import MarketDataHub
 from trading.hub.journal import FileJournal, JournalError
 from trading.storage.sqlite import SqliteInstrumentStore, StorageError
 
-MAX_TIMERS_WITHOUT_PROGRESS = 1000
 _HEARTBEAT = timedelta(seconds=5)
 _TOY_TICKS = 30
 _KILL_SOURCE = object()  # the kill switch, among the things the owner is told about
@@ -75,10 +75,6 @@ class RunStatus(StrEnum):
     FAILED = "FAILED"  # a critical fault or an error
 
 
-class ReplayError(SafeMessageError, RuntimeError):
-    """The replay cannot go on."""
-
-
 class Engine:
     """Build one with build_engine()."""
 
@@ -87,7 +83,8 @@ class Engine:
         *,
         run_id: str,
         log_file: Path | None,
-        ticks: Sequence[TickEvent],
+        source: ReplaySource,
+        instruments: Sequence[InstrumentId],
         notifier: Notifier,
         calendar: Calendar,
         hub_settings: HubConfig,
@@ -97,14 +94,17 @@ class Engine:
         self.run_id = run_id
         self.log_file = log_file
         self.status = RunStatus.NOT_STARTED
-        self._ticks = ticks
+        self._instruments = tuple(instruments)
         self._notifier = notifier
         self._notified: list[object] = []  # what the owner has already been told about
 
         self.bus = InProcessEventBus(self._on_fault)
-        first = ticks[0].ts if ticks else FAKE_START
+        if resume_at is None:
+            # The clock starts where the data starts; this reads the first event and no more.
+            first = next(source(frozenset(self._instruments)), None)
+            resume_at = FAKE_START if first is None else first[0]
         self.clock = SimClock(
-            first if resume_at is None else resume_at,
+            resume_at,
             self.bus.report_critical_failure,
             lambda: self.bus.faulted,
             self._on_reporter_failed,
@@ -115,6 +115,15 @@ class Engine:
             return calendar.session(REPLAY_EXCHANGE, day)
 
         self.hub = MarketDataHub(self.clock, self.bus, hub_settings, session_for)
+        for instrument in self._instruments:
+            self.hub.register_need(instrument, MINUTE_BARS)
+        self.feed = ReplayFeed(
+            source,
+            self.clock,
+            dispatch=self._dispatch,
+            running=self._running,
+            bar_delay=lambda: self.hub.bar_delay,
+        )
         self.strategy = ToyStrategy()
         self.tick_journal = None if journal_dir is None else FileJournal(journal_dir, self.clock)
 
@@ -135,7 +144,7 @@ class Engine:
         self.clock.call_at(self.clock.now() + _HEARTBEAT, self._heartbeat)
         try:
             self._restore()
-            self._replay()
+            asyncio.run(self._replay())
         except Exception:
             self.status = RunStatus.FAILED
             raise
@@ -195,32 +204,27 @@ class Engine:
             self.bus.report_critical_failure(self.tick_journal, error, self.clock.now())
             self._dispatch()
 
-    def _replay(self) -> None:
-        for tick in self._ticks:
-            self._run_timers_until(tick.ts)
-            if not self._running():
-                return
-            self.clock.advance_to(tick.ts)
-            self.bus.publish(tick)
-            self._dispatch()
-        self._run_timers_until(self.clock.now())  # those registered for the last tick's time
+    async def _replay(self) -> None:
+        await self.feed.connect()
+        await self.hub.subscribe(self.feed)
+        events = self.feed.events()
+        try:
+            async for event in events:
+                self._deliver(event)
+        finally:
+            await events.aclose()
+            await self.feed.close()
 
-    def _run_timers_until(self, limit: datetime) -> None:
-        reached = self.clock.now()
-        fired_before = self.clock.timers_fired
-        while self._running():
-            due = self.clock.next_due()
-            if due is None or due > limit:
-                return
-            if due > reached:
-                reached, fired_before = due, self.clock.timers_fired
-            self.clock.advance_to(due)
-            self._dispatch()
-            if self.clock.timers_fired - fired_before > MAX_TIMERS_WITHOUT_PROGRESS:
-                raise ReplayError(
-                    f"more than {MAX_TIMERS_WITHOUT_PROGRESS} timers fired "
-                    "without the time moving"
-                )
+    def _deliver(self, event: TickEvent | BarEvent) -> None:
+        """A tick goes on the bus. A stored bar goes to the hub, which publishes it in its turn."""
+        if isinstance(event, TickEvent):
+            self.bus.publish(event)
+        else:
+            try:
+                self.hub.on_bar(event)
+            except Exception as error:  # the hub is critical, however it is called
+                self.bus.report_critical_failure(self.hub, error, self.clock.now())
+        self._dispatch()
 
     def _dispatch(self) -> None:
         # After an unreportable failure the bus does not know it should hold non-critical
@@ -272,15 +276,19 @@ def build_engine(
     confirm_live: bool = False,
     notifier: Notifier | None = None,
     ticks: Sequence[TickEvent] | None = None,
+    source: ReplaySource | None = None,
+    instruments: Sequence[InstrumentId] = (),
     wall_clock: Clock | None = None,
     journal_dir: Path | None = None,
     resume_at: datetime | None = None,
 ) -> Engine:
     """Check the profile, then build the engine for it. Raises ProfileError and builds nothing.
 
-    `notifier` and `ticks` default to the Phase 0 fakes; `wall_clock`, which says what today is,
-    to the real clock. Without `journal_dir` nothing is written. `resume_at` is when a restarted
-    run came back, if that is not the time of its first tick.
+    The data of a backtest is a replay `source` and the `instruments` to subscribe, or `ticks`
+    held in memory, whose instruments are all subscribed. `notifier` and `ticks` default to the
+    Phase 0 fakes; `wall_clock`, which says what today is, to the real clock. Without
+    `journal_dir` nothing is written. `resume_at` is when a restarted run came back, if that is not
+    the time of its first event.
     """
     check_profile(config, confirm_live=confirm_live)
     if config.mode is not Mode.BACKTEST:
@@ -294,11 +302,18 @@ def build_engine(
         calendar = load_calendar(Path(config.calendar_dir))
     except CalendarError as error:
         raise ProfileError(f"{config.mode} cannot start: {error}") from None
+    if source is None:
+        given = fake_ticks(_TOY_TICKS) if ticks is None else ticks
+        source = tick_events(given)
+        instruments = tuple(dict.fromkeys(t.instrument_id for t in given))
+    elif ticks is not None or not instruments:
+        raise ProfileError("a replay source takes the instruments to subscribe, and no ticks")
     run_id = _new_run_id(config.mode)
     return Engine(
         run_id=run_id,
         log_file=log_file_path(config, run_id),
-        ticks=fake_ticks(_TOY_TICKS) if ticks is None else ticks,
+        source=source,
+        instruments=instruments,
         notifier=FakeNotifier() if notifier is None else notifier,
         calendar=calendar,
         hub_settings=config.hub,
