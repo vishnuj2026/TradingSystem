@@ -41,6 +41,8 @@ Requirements:
 - **ATM not the nearest listed strike** (decision 114): the resolver keeps a counter of entries
   resolved by AtmOffset whose ATM is not the nearest listed strike, by distance. The runner
   writes it with the run's records for the report (card P5-6). No contract change.
+- **M5 trades a fixed 65 units a lot for every expiry** (owner, 2 January 2027). It is a research
+  assumption, not the lot of the day: the manifest records it and every report labels it.
 - Each run starts with an empty portfolio: its fills are scoped to its `run_id` (card P5-5).
 
 ## Fills on stored bars
@@ -96,7 +98,7 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
     may assume a long position (decision 106).
   - This replaces "the order waits for the next one" below only for exits; how long an exit waits
     before it is unpriceable is decided with this card.
-- **PnL** is in index points per lot, with rupees at the fixed policy lot in a second column
+- **PnL** is in premium points per lot (decision 116), with rupees at the fixed policy lot in a second column
   (decision 102).
 - Before 2024 the next expiry has no data on an expiry day: the report lists the days on which the
   expiry-day rule could not be tested (decision 102).
