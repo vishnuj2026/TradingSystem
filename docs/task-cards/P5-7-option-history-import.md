@@ -5,6 +5,9 @@ Needs: A-1 (done; decisions 96 to 101), D-1 (approved).
 Purpose: put the owner's option data into the market data store, for **research only** (decision
 97).
 
+**Order of work (decision 113):** step 1 (one weekly zip, time and size measured) is built right
+after P5-1. The import for M5 is the **2024 expiries only**.
+
 ## Rules that are already decided
 
 - Read only: the source folder is never written to, and the zips are streamed, not extracted. The

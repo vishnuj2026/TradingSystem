@@ -1,6 +1,6 @@
 # P5-2: Risk engine and kill switch
 
-Status: **DRAFT**, for the owner. Nothing is built.
+Status: **draft approved by the owner, 2 January 2027** (decision 113). Nothing is built.
 Needs: P5-1 (ResolvedOrder), P5-5 (positions and day PnL), P5-4 (a broker to test against). The
 safety net and the flatten path send through P5-3; they are built with it.
 
@@ -41,6 +41,10 @@ Requirements:
   counts as working and alerts the owner (decision 27).
 - Critical subscribers. A failure in a check rejects the order; it never passes it.
 
+Decided for v1, long only (decision 113):
+- A feature-engine failure with a position: flatten at once, for the whole account.
+- A disabled strategy: its own positions are flattened at once.
+
 Acceptance tests (with the fake clock and fake broker):
 - Each check passes just inside its limit and rejects just outside.
 - Killed: an entry is rejected, a reducing order passes, and a restart is still killed.
@@ -55,14 +59,13 @@ auto-square-off time; Zerodha stop orders. None is guessed; each is a config val
 Human review: **all of it.**
 
 Open, for the owner:
-1. On a fault: flatten at once, or stay reduce-only until told.
-2. A disabled strategy or a feature failure: that strategy only, or the whole account.
-3. A protective stop at the broker would survive a dead process, but `OrderIntent` has no trigger
+1. A fault of a feed or broker: whether it flattens at once too.
+2. A protective stop at the broker would survive a dead process, but `OrderIntent` has no trigger
    price (decision 88) and stop orders are not studied.
-4. The values: max order size, position limits, daily loss, order rate, trading window.
-5. How the operator triggers and clears the kill switch in v1 (proposed: a command that writes to
+3. The values: max order size, position limits, daily loss, order rate, trading window.
+4. How the operator triggers and clears the kill switch in v1 (proposed: a command that writes to
    the run's database).
-6. Slicing is named in spec 5.10 (risk) and in plan P5-3 (order manager). Proposed: risk slices,
+5. Slicing is named in spec 5.10 (risk) and in plan P5-3 (order manager). Proposed: risk slices,
    because `Approved.orders` carries the children; the order manager only sends them.
 
 Done when: pytest, ruff and mypy are clean, and the summary lists anything needing human review.

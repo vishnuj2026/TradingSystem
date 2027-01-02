@@ -28,6 +28,7 @@ write code that relies on it.
 | Terms | https://kite.trade/terms/ |
 | Product | https://zerodha.com/products/api/ |
 | Lib | https://github.com/zerodha/pykiteconnect, `master`: `kiteconnect/connect.py` and `ticker.py` (code, not documentation; the branch moves) |
+| Forum | Replies by Zerodha staff on the Kite Connect forum, as reported by the owner on 2 January 2027 (not 30 December). **Not the official docs**; no link is recorded, and no page was read here |
 
 ## Read this first: two clauses in the terms
 
@@ -263,6 +264,16 @@ still has the methods.
 
 The client library `kiteconnect` contains every method above and does its own networking. Using it
 in the market-data path would bypass the allow-list.
+
+## Orders: tag and market protection (decision 113)
+
+Neither point is from the official docs, and neither is **verified against the current docs**.
+
+- **Order tag** (Forum): at most 20 characters, alphanumeric. Our rule is narrower: uppercase
+  letters and digits only, derived from the `intent_id` by a hash, the same in backtest and live.
+- **Market protection** (Forum): market orders need market protection. A value of 0 is rejected,
+  and omitting it applies no default. `OrderIntent` has no such field. The live order adapter
+  (P6) must decide how it is set, and check it against the docs first.
 
 ## Secret formats and scanning
 

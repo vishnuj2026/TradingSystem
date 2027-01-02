@@ -715,6 +715,39 @@ Owner and architect. Where one of these changes the specification, the specifica
      - Every path that runs a strategy (backtest, paper, live) supplies the `option_type` lookup,
        including for synthesised option-history records (card P5-5). Without it a strategy that
        holds anything is disabled.
+113. **Phase 5 open points** (owner, 2 January 2027). The Phase 5 cards (61da488, 3e4624d,
+     20e55e0, d19db6c) are approved as drafts.
+     1. **Bars of a contract chosen during the day:** a subscription takes effect at once; only
+        bars ending after it are delivered. Tests: no bar ending at or before the subscription time
+        is delivered; two runs are equal (card P5-8).
+     2. **Order tag:** at most 20 characters, uppercase letters and digits only, derived from the
+        `intent_id` by a hash; the children of a slice get a tag from the `intent_id` and an index;
+        the mapping is kept and survives a restart. The same rule in backtest and live; the
+        simulated broker rejects a longer or non-alphanumeric tag. The source is Zerodha staff
+        replies on the Kite forum, **not the official docs** (adapter notes).
+        - Also in the adapter notes: a forum reply says market orders need market protection (0 is
+          rejected, omitting it applies no default). `OrderIntent` has no such field; the live
+          adapter (P6) must decide it. **Not verified against the current docs.**
+     3. **Candidate strikes in a bar replay** come from a provider passed to the resolver's
+        constructor, defined in `execution/resolver.py`. No change to `core/interfaces.py`.
+     4. **Spot link:** a config map `spot_instruments`, for example `NIFTY: NSE:NIFTY50`. An
+        underlying with no entry is refused at startup.
+     5. **Cost rates, slippage and margin are not guessed.** The architect researches the cost
+        table, with dates and sources; P5-4 waits for it. Slippage is run as a grid of values, and
+        all are reported.
+     6. Per card:
+        - **P5-1:** a tie goes to the lower strike. Days to expiry are calendar days; the example
+          value is 0 (second case 1). The spot age limit is 120 seconds in the example config for
+          a bar replay.
+        - **P5-5:** average cost. `day_pnl` is realised plus the unrealised change since the day's
+          first mark, net of fees. A leftover position is possible and is flagged.
+        - **P5-2:** for v1 (long only), flatten at once on a feature failure with a position; a
+          disabled strategy's own positions are flattened; a feature-engine failure covers the
+          whole account.
+        - **P5-3:** a clipped exit that is not whole lots sends the units held (**unverified** with
+          the broker; the safety net alerts on a reject).
+     7. P5-7 step 1 (one weekly zip, time and size measured) is built right after P5-1, and the M5
+        import is the 2024 expiries only.
 
 ## Open decisions
 

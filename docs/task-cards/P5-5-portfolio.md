@@ -1,6 +1,6 @@
 # P5-5: Portfolio and PnL
 
-Status: **DRAFT**, for the owner. Nothing is built.
+Status: **draft approved by the owner, 2 January 2027** (decision 113). Nothing is built.
 Needs: P5-1 (the fields of a ResolvedOrder), P5-4 (fills and fees in a backtest). The position
 bookkeeping itself can be built and tested first, on made-up FillEvents.
 
@@ -35,6 +35,11 @@ Requirements:
     it holds anything. A run with strategies and no lookup is refused at startup.
 - Marking in a bar replay uses the last closed 1m bar (decision 80).
 
+Decided (decision 113):
+- Realised PnL by average cost.
+- `day_pnl` is realised plus the change in unrealised since the day's first mark, net of fees.
+- A position left over from an earlier day is possible, and is flagged.
+
 Acceptance tests (must pass):
 - Buys, partial sells, a flip through flat and a short: quantity, average price and realised PnL
   match hand-worked values, with fees.
@@ -52,12 +57,5 @@ Unverified:
 Human review: **yes** for the fill bookkeeping, restart and reload, and the keys, since risk and
 the order manager size every exit from these positions. Reconciliation with the broker is not in
 this card and needs its own, with human review, before live.
-
-Open, for the owner:
-- Average cost (proposed) or first in, first out, for realised PnL.
-- What `day_pnl` means: realised plus unrealised change since the day's first mark, net of fees
-  (proposed), or realised only. The max daily loss limit (P5-2) reads it.
-- Whether a position left over from an earlier day is possible in v1. Strategies exit intraday, but
-  a failed exit would leave one.
 
 Done when: pytest, ruff and mypy are clean, and the summary lists anything needing human review.

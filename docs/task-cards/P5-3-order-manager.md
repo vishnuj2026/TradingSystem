@@ -1,6 +1,6 @@
 # P5-3: Order manager
 
-Status: **DRAFT**, for the owner. Nothing is built.
+Status: **draft approved by the owner, 2 January 2027** (decision 113). Nothing is built.
 Needs: P5-1, P5-2, P5-4 (a broker), P5-5 (positions).
 
 Goal: own each order from approval to its end, once and only once, and never take a position past
@@ -26,10 +26,10 @@ Requirements:
 ## Order tags (decision 108)
 
 - The `intent_id` is **not** the broker's order tag. It is long and readable.
-- The tag is derived from it: short, and within the length and characters the broker allows. The
-  adapter notes must confirm that limit **before this is built**; it is not guessed. **They do not
-  yet.**
-- Child orders of a slice need tags of their own.
+- The tag is a hash of it: at most 20 characters, A to Z and 0 to 9 only (decision 113;
+  execution/tags.py from P5-1). The same rule in backtest and live. The limit is from Zerodha staff
+  replies on the Kite forum, **not the official docs** (adapter notes).
+- A child order of a slice gets its tag from the `intent_id` and an index.
 - The mapping between tag and `intent_id` is kept, and survives a restart.
 
 ## Exits
@@ -40,6 +40,8 @@ Requirements:
   and is asked again on every later bar while the position stays (decision 109), so a partly
   filled position is closed by the strategy itself. Where nothing is left after the working exits,
   nothing is sent.
+- A clipped exit that is not a whole number of lots sends the units held (decision 113;
+  **unverified** that the broker accepts it). The safety net alerts on a reject.
 - Held quantity is that of the strategy, instrument and broker, from the portfolio.
 
 ## A feature-engine failure with an open position (decision 104 item 5)
@@ -58,20 +60,16 @@ Acceptance tests (with the fake broker and fake clock):
 - Reduce-only rejects a queued entry and passes a flatten.
 - The same run twice gives the same orders and tags.
 
-Unverified: the tag limit; Zerodha's order statuses, update stream, modify and cancel behaviour.
+Unverified: the tag limit (forum only); odd-lot exits; Zerodha's order statuses, update stream, modify and cancel behaviour.
 The adapter itself is not in this card (paper and live come later).
 
 Human review: **all of it.**
 
 Open, for the owner:
-1. The tag limit: supply the broker's documented value for the adapter notes, or approve a
-   provisional tag for backtest only, refused by any real adapter.
-2. How the async broker runs in a replay so that two runs are identical. Proposed: handlers queue
+1. How the async broker runs in a replay so that two runs are identical. Proposed: handlers queue
    requests, and the engine awaits them in order after each dispatch.
-3. A clipped exit whose quantity is not a whole number of lots (a partial fill inside a lot):
-   send the units held (proposed) or wait for the safety net.
-4. How the reduce-only state is set and cleared, and by whom (with P5-2).
-5. Marking an order as an exit: the intent's `instrument_id` is the present mark. A field on the
+2. How the reduce-only state is set and cleared, and by whom (with P5-2).
+3. Marking an order as an exit: the intent's `instrument_id` is the present mark. A field on the
    order would be a contract change (decision 27).
 
 Done when: pytest, ruff and mypy are clean, and the summary lists anything needing human review.

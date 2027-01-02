@@ -1,6 +1,6 @@
 # P5-6: Backtest reports
 
-Status: **DRAFT**, for the owner. Nothing is built.
+Status: **draft approved by the owner, 2 January 2027** (decision 113). Nothing is built.
 Needs: P5-5; the stored orders of P5-3. It can be built on made-up records first.
 
 Goal: a report from which the owner can check each trade by hand and see what the numbers do not
@@ -21,6 +21,7 @@ Requirements:
   price, slippage, costs and PnL.
 - PnL in index points per lot, with rupees at the fixed lot as a second column (decision 102),
   both before and after costs.
+- Slippage is run as a grid of values, and all are reported side by side (decision 113).
 - Labelled **approximate**; option history results say research only. Fills assumed from 1m bars.
 - Counts: entries skipped by reason; unpriceable exits, results with and without them, flagged
   above 1% (decision 99); days the expiry-day rule could not be tested; disabled strategies and a

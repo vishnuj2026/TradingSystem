@@ -1,7 +1,7 @@
 # P5-8: Backtest runner
 
 Status: **DRAFT**, for the owner. Its limits and fill rule were approved on 2 January 2027
-(decisions 88 and 104); the rest is not. Nothing is built.
+(decisions 88 and 104), and the draft on 2 January 2027 (decision 113). Nothing is built.
 Needs: P5-1 to P5-6, and P5-7 for a run on the option history.
 
 Goal: one command that runs the whole pipeline over stored days, the same way every time, and
@@ -28,6 +28,9 @@ Requirements:
   lot size policy, calendar and code versions.
 - A run with a disabled strategy goes to the end and is marked FAILED (decision 105).
 - The refusals for short strategies below.
+- **A subscription takes effect at once** (decision 113): a contract chosen during the day gets
+  the bars that end after the subscription time, and none ending at or before it.
+- Slippage is run as a grid of values, and all are reported (decision 113).
 
 ## Fills on stored bars
 
@@ -92,10 +95,11 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
 - A golden replay: one made-up day gives identical bars, features, intents, orders, fills and
   report twice.
 - A bar replay: never a fill on the signal bar; a contract chosen mid-day fills on its next bar.
+- No bar ending at or before the subscription time is delivered, and two such runs are equal.
 - The left-out days, the holdout refusal, the short-strategy refusal and the FAILED mark.
 - The manifest holds every field above.
 
-Milestone M5 is the owner's run: 6 to 12 months of the Supertrend with costs and the full report,
+Milestone M5 is the owner's run: 6 to 12 months within 2024 (only its expiries are imported) of the Supertrend with costs and the full report,
 at least 10 trades hand-checked against the raw data. Agents do not run it on the stored data.
 
 Unverified: the option data's provenance and terms; run time and memory over many days (card
@@ -105,14 +109,10 @@ Human review: the fills, unpriceable exits and the refusals.
 
 ## Open, for the owner
 
-1. **Bars of a contract chosen during the day.** Today the replay delivers a new subscription only
-   from the next day (decision 80), so a new entry could not fill. Proposed: a subscription takes
-   effect at once, delivering only bars that end after it. The other ways are to subscribe every
-   candidate from the start (large) or to let the simulated broker read the store.
-2. How long an exit waits for a bar before it is unpriceable (decision 99).
-3. Which 6 to 12 months M5 uses (proposed: within 2024, inside the develop years).
-4. Option prices come from P5-7 only; modelled prices are not planned. Without it only made-up
+1. How long an exit waits for a bar before it is unpriceable (decision 99).
+2. Which months of 2024 M5 uses (6 to 12).
+3. Option prices come from P5-7 only; modelled prices are not planned. Without it only made-up
    data can be run.
-5. `OrderIntent` has `limit_price` but no trigger price, so a STOP cannot be expressed in v1.
+4. `OrderIntent` has `limit_price` but no trigger price, so a STOP cannot be expressed in v1.
 
 Done when: pytest, ruff and mypy are clean, and the summary lists anything needing human review.
