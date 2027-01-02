@@ -40,7 +40,8 @@ been tried on the real account. Build order: P2-6 step A, then P2-1.
 | any | A-1 data audit | draft, may run any time | none | provenance and terms unknown | where the data is |
 | later | D-1 strike list design | draft, waits for A-1 | A-1 | **unverified:** no past instrument dumps | choose the rule |
 
-P4-1 has an early DRAFT card, holding only the rule about missing bars (decision 71).
+P4-1 has an early DRAFT card, holding only the rule about missing bars (decision 71). P6-1 has one
+too, holding the rule that a silent live feed is a gap in the journal (decision 79).
 
 Decision 32 (c) is not needed by any Phase 2 card. It is due before P6-1 wires a live feed, which
 the plan pulls forward to follow Phase 2.

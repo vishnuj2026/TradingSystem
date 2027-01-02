@@ -435,6 +435,8 @@ Owner and architect. Where one of these changes the specification, the specifica
     BSE 2021 to 2026 sessions are marked as checked against SENSEX 1-minute history on 2 January
     2027. The holidays are still copied from NSE and no BSE notice has been read. Known issue:
     SENSEX 2022-08-09 has 4 candles on a holiday; they are not stored.
+79. **A silent live feed is a gap** (owner, 2 January 2027). It must be recorded as a gap in the
+    journal before a clean stop can be trusted (decision 75). Written into draft card P6-1.
 
 ## Open decisions
 
