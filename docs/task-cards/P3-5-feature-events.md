@@ -1,6 +1,6 @@
 # P3-5: FeatureEvent, slower timeframes and startup checks
 
-Status: **DRAFT**, not approved. Nothing is built.
+Status: approved by the owner, 2 January 2027; built (decision 103). **Awaits review.**
 Needs: P3-3, P3-4.
 
 Goal: strategies get each closed bar with the values that belong to it, the same in every run.

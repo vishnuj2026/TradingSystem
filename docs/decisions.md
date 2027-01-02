@@ -585,6 +585,19 @@ Owner and architect. Where one of these changes the specification, the specifica
      the fixed policy lot as a second column. Before 2024 the next expiry has no data on the day of
      an expiry, so a backtest reports the days where the expiry-day rule could not be tested.
 
+103. **P3-4 and P3-5 as built** (2 January 2027). Choices made while building, **not yet
+     confirmed by the owner**:
+     - A feature is ready after the larger of its own warm-up and `features.warmup_bars` bars of
+       its series. Another feature on the same series does not delay it.
+     - The stored history is passed to `build_engine` by its caller (the store and the dataset,
+       default `broker_history`). No command passes it yet.
+     - A need with bars and no features is allowed; there is then nowhere to carry
+       `bars_since_gap`.
+     - `close_gate` has no caller, since nothing calls `reset_fault`.
+     - A failing feature stops all features for the rest of the run, including any a future exit
+       rule would use. The run goes on, and a backtest ends FAILED.
+     - Connecting a strategy to its gate is card P4-1.
+
 ## Open decisions
 
 - Second broker (deferred; blocks P1-7).

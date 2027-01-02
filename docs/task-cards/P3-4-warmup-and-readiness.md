@@ -1,6 +1,6 @@
 # P3-4: Warm-up, the readiness gate and missing bars
 
-Status: **DRAFT**, not approved. Nothing is built.
+Status: approved by the owner, 2 January 2027; built (decision 103). **Awaits review.**
 Needs: P3-1 to P3-3, P2-5.
 
 Goal: a strategy gets no value that is not warm, and is told when bars are missing.
