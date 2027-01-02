@@ -493,7 +493,7 @@ Owner and architect. Where one of these changes the specification, the specifica
     - The trend starts on the first bar with an ATR: up if the close is above hl2, else down;
       `flipped` is false.
     - The owner compares flip times, not values, with their chart after the first week. The
-      chart's ATR method is still unknown.
+      chart's ATR method is still unknown. (Since checked on four days: decision 111.)
 86. **Warm-up** (owner, 2 January 2027).
     - A series is warmed with the larger of `warmup()` and a config value, default 500 bars.
     - Startup refuses a warm-up longer than the hub's `closed_bars`.
@@ -531,8 +531,8 @@ Owner and architect. Where one of these changes the specification, the specifica
       their value is defined, which is earlier than ready.
     - The true range of the very first bar is high minus low, and is part of the ATR's seed.
     - The close is compared with the final band of the same bar, not of the bar before. Charting
-      scripts differ in this, which can move a flip by a bar; how the owner's chart does it is
-      unknown.
+      scripts differ in this, which can move a flip by a bar. **Verified** against the owner's
+      chart on four days (decision 111).
     - The reference in `tests/features_reference.py` works in exact fractions, so it agrees with the
       library within 1e-15, not digit for digit. Trend and flips agree exactly. The two forms of
       the library agree exactly.
@@ -694,6 +694,17 @@ Owner and architect. Where one of these changes the specification, the specifica
      - The printed flip times are the separate calculation's. Flips are not themselves compared: the
        exit code rests on the two signal lists.
      - The signals are written to `data/signals/signals.csv`, replacing the last run's.
+111. **Supertrend checked against the owner's chart** (owner, 2 January 2027; the owner's message
+     numbers it 109, which was already taken).
+     - Supertrend(10,3) on 5m NIFTY was checked against the owner's chart on 10, 14, 28 and 30
+       December 2026.
+     - The architect's independent calculation (Wilder ATR seeded with the mean of the first 10
+       true ranges, the close compared with the same bar's final band, stored Zerodha 1m bars built
+       into 5m bars) gave the flips the owner's chart shows, within the labelling of the candle.
+     - A simple-average ATR fit worse.
+     - How the chart seeds its ATR and which band it compares is therefore **verified on those four
+       days**, and on no others.
+     - M4 still needs `run_signals` to match the separate calculation over the stored history.
 
 ## Open decisions
 

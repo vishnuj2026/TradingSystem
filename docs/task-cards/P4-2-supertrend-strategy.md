@@ -87,8 +87,8 @@ P4-1.
 
 ## Unverified
 
-- The chart's ATR seeding and which band it compares (decision 85): flip times are not checked
-  against the owner's chart.
+- The chart's ATR seeding and which band it compares (decision 85): **verified on 10, 14, 28 and
+  30 December 2026** (decision 111), not on other days.
 - The broker's auto-square-off time, against 15:15 (and the safety net's 15:20).
 - Volume and timing of live index bars (P6).
 

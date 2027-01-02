@@ -11,7 +11,7 @@ matters is Supertrend(10,3) on 5-minute NIFTY 50 spot bars.
 | Item | State | Blocks |
 |---|---|---|
 | Which reference "matches" for M3 | **Decided (decision 85):** a calculation in `tests/` that does not import the library, a worked example, and the owner comparing flip times (not values) with their chart after the first week. | Nothing. |
-| How that chart seeds its ATR and starts its trend | **Unverified.** Platforms may differ, and so may their values. | Agreement with the chart, not the code. |
+| How that chart seeds its ATR and which band it compares | **Verified on 10, 14, 28 and 30 December 2026** (decision 111): Wilder, seeded with the mean of the first 10 true ranges; the same bar's final band. Other days are not checked. | Nothing on those four days. |
 | The trend before the first flip (the spec does not say) | **Decided (decision 85):** on the first bar with an ATR, up if the close is above hl2, else down; `flipped` false. | Nothing. |
 | A new dependency (such as TA-Lib) as the reference | Proposed: none. | Nothing. |
 

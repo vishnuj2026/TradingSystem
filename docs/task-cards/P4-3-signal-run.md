@@ -44,6 +44,9 @@ P4-1, P4-2, the stored history on the owner's machine, and a calendar for the da
 
 ## Unverified
 
+- The chart comparison was made on four days, with the architect's calculation (decision 111).
+  M4 still needs `run_signals` to match the separate calculation over the stored history.
+
 - Both calculations are written here, from the same reading of the spec. Agreement does not show
   that the reading matches the owner's chart (decision 85).
 - How long a run over years takes: `read_bars` reads a whole day and filters.

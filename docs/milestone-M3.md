@@ -53,11 +53,13 @@ counts are the owner's, and no agent ran it).
 - Warm-up: with 50 bars the Supertrend trend differs on 5 of 18,675 bars; with 100, 200 and 500
   bars, on none.
 
-This is **one stored year, compared with itself**, not with the owner's chart.
+This is **one stored year, compared with itself**, not with the owner's chart (for four days
+checked against the chart, see decision 111).
 
 ## What is unverified
 
-- **The owner's chart:** how it seeds ATR and which band it compares (decision 85).
+- **The owner's chart:** how it seeds ATR and which band it compares (decision 85) is **verified
+  on 10, 14, 28 and 30 December 2026** (decision 111). No other day has been checked.
 - **Live volume:** index ticks may carry none; no v1 feature uses volume. Live bars have not been
   compared with broker history (decision 91).
 - **In the engine:** no command passes stored history to a run, no strategy is connected to a gate,

@@ -54,7 +54,7 @@ docs/milestone-M3.md and is not yet declared met; nor is M2.
 | Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
 |---|---|---|---|---|
 | 1 | P3-1 feature base | M2 | built, approved | none |
-| 2 | P3-2 SMA, EMA, ATR, Supertrend | P3-1 | built, approved. **Unverified:** how the owner's chart seeds ATR and which band it compares; volume of live index ticks | compare flip times with the chart after the first week (decision 85) |
+| 2 | P3-2 SMA, EMA, ATR, Supertrend | P3-1 | built, approved. **Verified on four days:** how the owner's chart seeds ATR and which band it compares (decision 111). **Unverified:** volume of live index ticks | compare flip times with the chart after the first week (decision 85) |
 | 3 | P3-3 registry | P3-1, P3-2 | built, approved | none |
 | 4 | P3-4 warm-up, readiness, missing bars | P3-1 to P3-3, P2-5 | built, approved. **Not measured:** how many warm-up bars are enough (check_features reports it) | run check_features |
 | 5 | P3-5 FeatureEvent and slower timeframes | P3-3, P3-4 | built, approved | none |
@@ -67,8 +67,8 @@ stopping the engine.
 | Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
 |---|---|---|---|---|
 | 1 | P4-1 strategy base, context, loader | Phase 3 (done) | none unverified blocks it | approved (decisions 107 and 108) |
-| 2 | P4-2 Supertrend strategy | P4-1 | **unverified:** the chart's ATR seeding and band; the broker's auto-square-off time | built; review it (decision 109) |
-| 3 | P4-3 signal run and check | P4-1, P4-2, stored history | **unverified:** that both calculations read the spec as the owner's chart does | built; review it (decision 110), run it, compare flips with the chart |
+| 2 | P4-2 Supertrend strategy | P4-1 | **unverified:** the broker's auto-square-off time (the chart's ATR seeding and band: verified on four days, decision 111) | built; review it (decision 109) |
+| 3 | P4-3 signal run and check | P4-1, P4-2, stored history | **unverified:** that both calculations read the spec as the owner's chart does | built; review it (decision 110), run it (four days of flips already match the chart, decision 111) |
 
 **Human review in Phase 4:** missing-bar handling, restart and the resume step, exits and their
 instrument ids, intent ids, and what happens to an open position when features or a strategy fail.
