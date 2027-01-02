@@ -4,8 +4,8 @@
 
 Offline: no login, no credentials, no network. Reads the saved responses, checks each day as
 `history_parser` does and writes every accepted day to the BROKER_HISTORY dataset, one write a day
-and index. A refused day is not written, whether its refusal is known or new. A day with candles
-the calendar has no session for is accepted and written (decision 69).
+and index. A refused day is not written, whether its refusal is known or new. Nor is a day the
+calendar does not explain (decision 69).
 
 Storing again replaces the same days with the same bars. A day that would get fewer rows than it
 has stops the run, unless --allow-shrink is given. The stored data is private (decision 51).
@@ -41,7 +41,7 @@ class _Counts:
     days: int = 0
     bars: int = 0
     replaced: int = 0
-    outside: int = 0  # days written with candles outside the calendar's sessions
+    unexplained: int = 0  # days not written: the calendar does not explain them
     known: int = 0  # days refused
     new: int = 0
 
@@ -104,8 +104,8 @@ def run(argv: Sequence[str], *, root: Path, show: Callable[[str], None]) -> int:
                 f"(known: {counts.known}, new: {counts.new})"
             )
             show(
-                f"{index.name}: days written with candles outside the calendar's sessions: "
-                f"{counts.outside}"
+                f"{index.name}: days not written (the calendar does not explain them): "
+                f"{counts.unexplained}"
             )
             if history.unreadable_files or history.unplaced_candles:
                 show(
@@ -145,6 +145,9 @@ def _writer(
             else:
                 counts.new += 1
             return
+        if day.outside:
+            counts.unexplained += 1
+            return
         bars = [StoredBar(bar, frozenset({BROKER})) for bar in day.bars]
         try:
             done = store.write_bars(
@@ -159,6 +162,5 @@ def _writer(
         counts.days += 1
         counts.bars += done.written
         counts.replaced += done.replaced
-        counts.outside += bool(day.outside)
 
     return write

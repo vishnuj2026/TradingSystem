@@ -39,9 +39,9 @@ Two steps, as for the login command (decision 54). Agents never run either again
 
 Validation, refusing the whole day: unordered or duplicate timestamps; a timestamp off a whole
 minute; a price that is not positive; high below open, close or low (and the
-reverse); a value that does not fit. Reported, not refused: missing minutes, by count; candles on a
-day or at a time the calendar has no session for ("calendar missing a session", decision 69). Reported and
-failing the run: a trading day with no data.
+reverse); a value that does not fit. Reported, not refused: missing minutes, by count. Not stored,
+and reported by date with candle count and first and last time: a day the calendar does not explain
+(decision 69). Reported and failing the run: a trading day with no data.
 
 **Step A results, 1 January 2027 (decision 67):** NIFTY50 1,107,423 candles and INDIAVIX 1,107,036
 candles saved. A range other than the oldest whose first candle is more than 5 days after its start,
@@ -66,6 +66,10 @@ No saved ranges overlap. Of the off-minute candles (10,693 and 10,751), about 98
 2024-03-02, 2024-05-18, 2024-11-01, 2025-10-21, 2026-02-01 and 2026-11-08 (2015-11-11 is also
 refused as off-minute). 2024-03-02 and 2024-05-18 have two blocks each, 09:15-09:59 and
 11:30-12:29.
+
+**Check of 2 January 2027**, with decision 69 amended again (a day is stored only if the calendar
+explains it) and the special sessions in the NSE calendar: accepted NIFTY50 2859, INDIAVIX 2830,
+SENSEX 2170 days; not explained 8, 8 and 15.
 
 **Since that check (decision 73):** 2024-01-22 and the one-window special sessions are in the NSE
 calendar, and the checker lists the refused ranges above as known: it fails only on a new refused

@@ -101,15 +101,18 @@ def test_refused_days_known_or_new_are_not_written(tree: Stored) -> None:
     assert "INDIAVIX: days not written (refused): 1 (known: 1, new: 0)" in out
 
 
-def test_a_day_the_calendar_has_no_session_for_is_written_and_counted(tree: Stored) -> None:
+def test_a_day_the_calendar_does_not_explain_is_not_written(tree: Stored) -> None:
     tree.save_all()
     tree.save([row(HOLIDAY, "09:15")], HOLIDAY, HOLIDAY)
+    tree.save([row(TUE, "09:15"), row(TUE, "15:30")], TUE, TUE)  # one candle too late
 
     code, out = tree.store_them()
 
     assert code == 0, out
-    assert len(tree.bars(HOLIDAY)) == 1
-    assert "NIFTY50: days written with candles outside the calendar's sessions: 1" in out
+    assert tree.bars(HOLIDAY) == [] and tree.bars(TUE) == []
+    assert len(tree.bars(MON)) == 2
+    assert "NIFTY50: days written: 1, bars: 2, replaced: 0" in out
+    assert "NIFTY50: days not written (the calendar does not explain them): 2" in out
 
 
 def test_storing_again_changes_nothing(tree: Stored) -> None:

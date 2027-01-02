@@ -13,9 +13,10 @@ are counted and reported. Refused days in the ranges of KNOWN_REFUSED, for the r
 are reported apart from new ones. The run fails if a new day is refused, a calendar session has no
 candle, something cannot be read or an index has no file.
 
-Candles on a day the calendar calls non-trading, or outside its hours, are not wrong: they are kept
-and reported as "calendar missing a session" (decision 69). For days the calendar does not cover,
-the regular hours 09:15 to 15:30 are assumed.
+A day is stored only if the calendar explains it (decision 69): within the calendar's years a
+session or a listed special session, before them a weekday 09:15 to 15:30, and after them nothing.
+A day with any candle outside that has no bars at all; it is reported by date, with its candle
+count and first and last time, and does not by itself fail the run.
 """
 
 from __future__ import annotations
@@ -58,7 +59,6 @@ OFF_MINUTE = "a timestamp not on a whole minute"
 OUTSIDE = "outside the session"
 NOT_POSITIVE = "a price that is not positive"
 HIGH_LOW = "high or low does not contain open and close"
-_BLOCKS_SHOWN = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,11 +82,13 @@ KNOWN_REFUSED = (
 class DayCandles:
     day: date
     candles: int  # as saved, whether or not the day is accepted
-    bars: tuple[BarEvent, ...]  # empty if refused, or if bars are not kept
+    bars: tuple[BarEvent, ...]  # empty if refused or unexplained, or if bars are not kept
     refused: frozenset[str]  # the reasons
     missing_minutes: int | None = 0  # of the calendar's session; None if it expected nothing
-    outside: tuple[datetime, ...] = ()  # starts of candles that no calendar session covers
+    outside: tuple[datetime, ...] = ()  # starts the calendar does not explain; any bars the day
     off_minute: tuple[tuple[int, int], ...] = ()  # (second, microsecond) of each such candle
+    first: datetime | None = None  # the earliest and latest start that could be read
+    last: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -111,6 +113,8 @@ def _session(calendar: FileCalendar, exchange: str, day: date) -> TradingSession
     _, first, last = _covers(calendar, exchange)
     if first <= day <= last:
         return calendar.session(exchange, day)
+    if day > last or day.weekday() >= 5:
+        return None
     return TradingSession(
         exchange,
         day,
@@ -155,6 +159,7 @@ def _day(
     reasons: set[str] = set()
     bars: list[BarEvent] = []
     outside: list[datetime] = []
+    starts: list[datetime] = []
     off_minute: list[tuple[int, int]] = []
     inside = 0
     previous: datetime | None = None
@@ -172,11 +177,12 @@ def _day(
         if previous is not None and start <= previous:
             reasons.add(UNORDERED)
         previous = start
+        starts.append(start)
         if start.second or start.microsecond:
             reasons.add(OFF_MINUTE)
             off_minute.append((start.second, start.microsecond))
-        covered = session is not None and session.window_at(start) is not None
-        if covered:
+        covering = session if session is not None and session.window_at(start) else None
+        if covering:
             inside += 1
         else:
             outside.append(start)
@@ -188,12 +194,9 @@ def _day(
             reasons.add(NOT_POSITIVE)
         if high < max(open_, low, close) or low > min(open_, high, close):
             reasons.add(HIGH_LOW)
-        if reasons:
+        if reasons or covering is None:
             continue
-        # A candle the calendar has no session for stands as its own minute.
-        around = session if covered else None
-        around = around or TradingSession(index.exchange, day, start, start + _MINUTE)
-        end = bar_end(start, _ONE_MINUTE, around)
+        end = bar_end(start, _ONE_MINUTE, covering)
         bars.append(
             BarEvent(
                 ts=end,
@@ -218,11 +221,13 @@ def _day(
     return DayCandles(
         day,
         len(rows),
-        () if reasons else tuple(bars),
+        () if reasons or outside else tuple(bars),
         frozenset(reasons),
         missing,
         tuple(outside),
         tuple(off_minute),
+        min(starts, default=None),
+        max(starts, default=None),
     )
 
 
@@ -327,34 +332,14 @@ def _refused_runs(index: Index, days: Sequence[DayCandles]) -> list[list[DayCand
     return runs
 
 
-def _blocks(starts: Sequence[datetime]) -> list[tuple[datetime, datetime, int]]:
-    """(first, last, candles) of each stretch without a missing minute."""
-    blocks: list[tuple[datetime, datetime, int]] = []
-    for start in sorted(starts):
-        if blocks:
-            first, last, count = blocks[-1]
-            if start.replace(second=0, microsecond=0) - last.replace(second=0, microsecond=0) <= (
-                _MINUTE
-            ):
-                blocks[-1] = (first, start, count + 1)
-                continue
-        blocks.append((start, start, 1))
-    return blocks
-
-
-def _missing_session(day: DayCandles) -> str:
-    blocks = _blocks(day.outside)
-    text = (
-        f"{day.day} {day.day:%A}, first {blocks[0][0]:%H:%M}, last {blocks[-1][1]:%H:%M}, "
-        f"{len(day.outside)} candles"
-    )
+def _unexplained(day: DayCandles) -> str:
+    text = f"{day.day} {day.day:%A}, {day.candles} candles"
+    if day.first is not None and day.last is not None:
+        text += f", first {day.first:%H:%M}, last {day.last:%H:%M}"
     if len(day.outside) < day.candles:
-        text += f" (of {day.candles} that day)"
-    if len(blocks) > 1:
-        shown = ", ".join(f"{a:%H:%M}-{b:%H:%M} ({n})" for a, b, n in blocks[:_BLOCKS_SHOWN])
-        text += f", in blocks {shown}"
-        if len(blocks) > _BLOCKS_SHOWN:
-            text += f" and {len(blocks) - _BLOCKS_SHOWN} more"
+        text += f"; outside the session: {len(day.outside)}"
+    if day.refused:
+        text += "; also refused"
     return text
 
 
@@ -372,7 +357,8 @@ def _report(
     days = history.days
     with_candles = {d.day for d in days}
     first, last = days[0].day, days[-1].day
-    accepted = [d for d in days if not d.refused]
+    unexplained = [d for d in days if d.outside]
+    accepted = [d for d in days if not d.refused and not d.outside]
     refused = [d for d in days if d.refused]
 
     say(f"files: {history.files}")
@@ -428,19 +414,15 @@ def _report(
 
     source, start, stop = _covers(calendar, index.exchange)
     say(f"calendar: {index.exchange}, status: {source.status or 'not given'}")
-    special = [d for d in days if d.outside]
-    say(f"calendar missing a session: {len(special)} days")
-    for day in special:
-        assumed = "" if start <= day.day <= stop else " (no calendar: assumed hours)"
-        say(f"calendar missing a session: {_missing_session(day)}{assumed}")
+    say(f"days the calendar does not explain, not stored: {len(unexplained)}")
+    for day in unexplained:
+        say(f"not stored: {_unexplained(day)}")
     low, high = max(start, first), min(stop, history.covered_to)
     sessions = calendar.trading_days(index.exchange, low, high) if low <= high else ()
     absent = [d for d in sessions if d not in with_candles]
     say(f"from {start}, calendar sessions with no candles: {_dates(absent)}")
     old = f"before {start} (calendar not available)"
     say(f"{old}, weekdays without candles: {_dates([d for d in without if d < start])}")
-    weekends = [d for d in sorted(with_candles) if d < start and d.weekday() >= 5]
-    say(f"{old}, weekend days with candles: {_dates(weekends)}")
 
     return not (new or absent or history.unreadable_files or history.unplaced_candles)
 

@@ -354,12 +354,17 @@ Owner and architect. Where one of these changes the specification, the specifica
     its start, or that has none, and counts the warnings. The probe calls a range whole only if it
     starts and ends within 5 days. The session setup of the history command repeats the login
     command's on purpose.
-69. The history checker assumes 09:15 to 15:30 for days the calendar does not cover (before 2021).
-    A day with candles on a day the calendar calls non-trading is **not** refused: it is reported
-    as "calendar missing a session" with date, weekday, first and last candle time and candle
-    count, never a price. The same holds for candles outside the calendar's hours. Off-minute and
-    high/low days stay refused: nothing is rounded, repaired or accepted. Amended by the owner,
-    1 January 2027.
+69. **A history day is stored only if the calendar explains it** (amended by the owner, 1 and 2
+    January 2027).
+    - Within the calendar's years (from 2021): a session of the calendar or a listed special
+      session.
+    - Before them, with no calendar: a weekday, 09:15 to 15:30.
+    - Any other day with candles is reported by date with weekday, candle count and first and last
+      candle time, never a price, and is not stored. This alone does not fail the check or the
+      store.
+    - The rule applies to the whole day: one candle outside the session leaves the day out, and the
+      report says how many were outside. Days after the calendar ends are not explained either.
+    - Off-minute and high/low days stay refused: nothing is rounded, repaired or accepted.
 70. The market data hub (card P2-2), proposed for the owner's review. Bars that close together are
     published lower timeframe first, then by instrument id. Only a tick of the clock's day, inside
     its exchange's session and with a positive price, is served or built into bars; the others are
@@ -414,8 +419,8 @@ Owner and architect. Where one of these changes the specification, the specifica
     - `import_history store` is offline and writes every accepted day to `BROKER_HISTORY`, source
       `zerodha`, one write per day and index.
     - A refused day is not written, known or new. Only a new one fails the run.
-    - A day with candles outside the calendar's sessions is written and counted (decision 69). This
-      includes muhurat and dr_drill days: leaving them out is the backtest's job (decision 74).
+    - A day the calendar does not explain is not written, and is counted (decision 69). Listed
+      muhurat and dr_drill days are written: leaving them out is the backtest's job (decision 74).
     - A day that would shrink stops the run; the days before it stay stored.
 77. **A special session has a kind and may have a pause.**
     - `TradingSession` (a contract) gains `kind` (`regular`, `muhurat`, `dr_drill`; normal days are

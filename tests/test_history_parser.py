@@ -165,29 +165,31 @@ def test_one_bad_candle_takes_the_good_ones_of_its_day_with_it(tree: Tree) -> No
     assert day.candles == 3
 
 
-def test_candles_on_a_day_the_calendar_calls_closed_are_kept_and_reported(tree: Tree) -> None:
+def times(stamps: Sequence[datetime]) -> list[str]:
+    return [stamp.strftime("%H:%M") for stamp in stamps]
+
+
+def test_a_day_the_calendar_calls_closed_has_no_bars(tree: Tree) -> None:
     tree.save([row(HOLIDAY, "18:15"), row(HOLIDAY, "18:16")], HOLIDAY, HOLIDAY)
 
     (day,) = tree.read().days
 
-    assert day.refused == frozenset()
-    assert [(bar.start_ts.hour, bar.start_ts.minute, bar.end_ts.minute) for bar in day.bars] == [
-        (18, 15, 16),
-        (18, 16, 17),
-    ]
-    assert [stamp.strftime("%H:%M") for stamp in day.outside] == ["18:15", "18:16"]
+    assert (day.refused, day.bars, day.candles) == (frozenset(), (), 2)
+    assert times(day.outside) == ["18:15", "18:16"]
+    assert day.first is not None and day.last is not None
+    assert times([day.first, day.last]) == ["18:15", "18:16"]
     assert day.missing_minutes is None  # the calendar does not say what was expected
 
 
-def test_candles_outside_the_calendars_hours_are_kept_and_reported(tree: Tree) -> None:
+def test_one_candle_outside_the_calendars_hours_takes_the_whole_day(tree: Tree) -> None:
     tree.save([row(MON, "09:14"), row(MON, "09:15"), row(MON, "15:30")], MON, MON)
 
     (day,) = tree.read().days
 
-    assert day.refused == frozenset()
-    assert len(day.bars) == 3
-    assert [stamp.strftime("%H:%M") for stamp in day.outside] == ["09:14", "15:30"]
-    assert day.missing_minutes == 374  # of the calendar's session only
+    assert (day.refused, day.bars) == (frozenset(), ())
+    assert times(day.outside) == ["09:14", "15:30"]
+    assert day.first is not None and day.last is not None
+    assert times([day.first, day.last]) == ["09:14", "15:30"]  # of the day, not only outside
 
 
 def test_a_special_session_uses_its_own_hours(tree: Tree) -> None:
@@ -217,15 +219,25 @@ def test_a_candle_in_the_pause_is_outside_the_session(tree: Tree) -> None:
     assert day.missing_minutes == 104
 
 
-def test_without_a_calendar_the_regular_hours_are_assumed(tree: Tree) -> None:
-    saturday = date(2030, 12, 28)
-    tree.save([row(saturday), row(saturday, "15:29")], saturday, saturday)
-    tree.save([row(date(2030, 12, 30), "18:00")], date(2030, 12, 30), date(2030, 12, 30))
+def test_before_the_calendar_only_a_weekday_in_regular_hours_is_explained(tree: Tree) -> None:
+    friday, saturday, monday = (date(2030, 12, d) for d in (27, 28, 30))
+    for day, hhmm in ((friday, "15:29"), (saturday, "09:15"), (monday, "18:00")):
+        tree.save([row(day, hhmm)], day, day)
 
-    first, second = tree.read().days
+    first, second, third = tree.read().days
 
-    assert (len(first.bars), first.outside) == (2, ())
-    assert (len(second.bars), len(second.outside), second.missing_minutes) == (1, 1, None)
+    assert (len(first.bars), first.outside) == (1, ())
+    assert (second.bars, times(second.outside), second.missing_minutes) == ((), ["09:15"], None)
+    assert (third.bars, times(third.outside), third.missing_minutes) == ((), ["18:00"], None)
+
+
+def test_after_the_calendar_ends_no_day_is_explained(tree: Tree) -> None:
+    monday = date(2032, 1, 5)
+    tree.save([row(monday)], monday, monday)
+
+    (day,) = tree.read().days
+
+    assert (day.bars, times(day.outside)) == ((), ["09:15"])
 
 
 def test_a_bad_candle_outside_the_hours_still_refuses_the_day(tree: Tree) -> None:
@@ -290,17 +302,17 @@ def test_the_report_gives_counts_and_dates(tree: Tree) -> None:
     lines = output.splitlines()
     assert "NIFTY50: files: 2" in lines
     assert "NIFTY50: days with candles: 5, candles: 429, 2030-12-27 to 2031-01-11" in lines
-    assert "NIFTY50: days accepted: 5, candles: 429" in lines
+    assert "NIFTY50: days accepted: 3, candles: 426" in lines
     assert "NIFTY50: days refused: 0 (known: 0, new: 0)" in lines
-    assert "NIFTY50: calendar missing a session: 1 days" in lines
+    assert "NIFTY50: days the calendar does not explain, not stored: 2" in lines
+    assert "NIFTY50: not stored: 2030-12-28 Saturday, 1 candles, first 09:15, last 09:15" in lines
     assert (
-        "NIFTY50: calendar missing a session: 2031-01-08 Wednesday, first 09:15, last 09:16, "
-        "2 candles"
+        "NIFTY50: not stored: 2031-01-08 Wednesday, 2 candles, first 09:15, last 09:16"
     ) in lines
     assert "NIFTY50: weekdays without candles between the first and last day: 8" in lines
     assert (
-        "NIFTY50: missing minutes on accepted days: 758 in all; days complete: 1, "
-        "1 to 5 missing: 0, 6 to 30: 1, 31 to 120: 0, over 120: 2; "
+        "NIFTY50: missing minutes on accepted days: 384 in all; days complete: 1, "
+        "1 to 5 missing: 0, 6 to 30: 1, 31 to 120: 0, over 120: 1; "
         "most: 374 on 2030-12-27"
     ) in lines
     assert "NIFTY50: overlapping or duplicate ranges between saved files: 0" in lines
@@ -311,10 +323,6 @@ def test_the_report_gives_counts_and_dates(tree: Tree) -> None:
     assert (
         "NIFTY50: before 2031-01-01 (calendar not available), weekdays without candles: 2: "
         "2030-12-30 2030-12-31"
-    ) in lines
-    assert (
-        "NIFTY50: before 2031-01-01 (calendar not available), weekend days with candles: 1: "
-        "2030-12-28"
     ) in lines
     assert "SENSEX: calendar: BSE, status: not given" in lines
     for price in ("100.05", "101.5", "99.25", "100.75"):
@@ -362,22 +370,33 @@ def test_refused_days_are_listed_in_runs_of_dates(tree: Tree) -> None:
     ) in lines
 
 
-def test_a_missing_session_in_separate_blocks_shows_each(tree: Tree) -> None:
-    tree.save(
-        [row(HOLIDAY, "09:15"), row(HOLIDAY, "09:16"), row(HOLIDAY, "11:30")], HOLIDAY, HOLIDAY
-    )
+def test_a_day_with_a_candle_outside_its_session_says_how_many(tree: Tree) -> None:
     tree.save([row(THU, "09:15"), row(THU, "18:00")], THU, THU)
+    tree.save([row(HOLIDAY, "18:15", 1, 1, 0, 1)], HOLIDAY, HOLIDAY)
 
     _, output = tree.run()
+    lines = output.splitlines()
 
     assert (
-        "NIFTY50: calendar missing a session: 2031-01-08 Wednesday, first 09:15, last 11:30, "
-        "3 candles, in blocks 09:15-09:16 (2), 11:30-11:30 (1)"
-    ) in output.splitlines()
+        "NIFTY50: not stored: 2031-01-09 Thursday, 2 candles, first 09:15, last 18:00; "
+        "outside the session: 1"
+    ) in lines
     assert (
-        "NIFTY50: calendar missing a session: 2031-01-09 Thursday, first 18:00, last 18:00, "
-        "1 candles (of 2 that day)"
-    ) in output.splitlines()
+        "NIFTY50: not stored: 2031-01-08 Wednesday, 1 candles, first 18:15, last 18:15; "
+        "also refused"
+    ) in lines
+
+
+def test_an_unexplained_day_alone_does_not_fail_the_run(tree: Tree) -> None:
+    saturday = date(2031, 1, 4)
+    for index in INDICES:
+        tree.save([row(saturday)], saturday, saturday, name=index.name)
+        tree.save(full_day(MON), MON, MON, name=index.name)
+
+    code, output = tree.run()
+
+    assert code == 0, output
+    assert "NIFTY50: days the calendar does not explain, not stored: 1" in output
 
 
 def off_minute(day: date) -> Row:

@@ -129,9 +129,10 @@ Offline, no login, writes nothing, about 2 minutes. Use any window:
 It prints counts, dates and times only, and exits 1 if any day is refused, a calendar session has
 no candle, a file is not understood or an index has no file. A refused day is refused as a whole;
 refused days are listed in runs of dates with their reasons, and for off-minute days by how far off
-the timestamps are. Candles on a day the calendar calls non-trading, or outside its hours, are kept
-and listed as "calendar missing a session" with their times (decision 69). That alone does not fail
-the run. For days the calendar does not cover it assumes 09:15 to 15:30.
+the timestamps are. A day is stored only if the calendar explains it (decision 69): from 2021 a
+session or a listed special session, before that a weekday 09:15 to 15:30. Any other day with
+candles is listed as "not stored", with its candle count and first and last time. That alone does
+not fail the run.
 
 ## 10. Storing the saved files
 
@@ -141,11 +142,13 @@ Offline, no login, no credentials, about 9 minutes for the files of 1 January 20
 
 Options: `--reference-db PATH`, `--allow-shrink`. It writes every accepted day as 1-minute bars
 (dataset `BROKER_HISTORY`, source `zerodha`) under `data/market/`, which git ignores. Refused days
-are not written. Storing again replaces the same days, so it is safe to repeat.
+and days the calendar does not explain are not written. Storing again replaces the same days, so it
+is safe to repeat. It does not remove a day stored before that it would not write now: delete
+`data/market/bars/broker_history` first for that.
 
 It prints counts per index: days and bars written, rows replaced, days not written (known and new
-refusals) and days written with candles outside the calendar's sessions. It exits 1 on a new refused
-day, a file it does not understand, an index with no file or a failed write.
+refusals) and days not written because the calendar does not explain them. It exits 1 on a new
+refused day, a file it does not understand, an index with no file or a failed write.
 
 A day that would get fewer rows than it already has stops the run. Find out why before using
 `--allow-shrink`. If it stops because `writer.lock` exists and no other command is writing, delete
