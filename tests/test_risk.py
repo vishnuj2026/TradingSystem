@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from collections.abc import Set as AbstractSet
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import pytest
@@ -23,6 +25,7 @@ from trading.core.events import (
     OrderIntent,
     ResolvedOrder,
     RiskReject,
+    TickEvent,
 )
 from trading.core.models import (
     Approved,
@@ -50,6 +53,7 @@ from trading.execution.killswitch import MemoryRiskState
 from trading.execution.risk import RiskEngine, WorkingOrder
 from trading.execution.tags import order_tag
 from trading.instruments.master import SnapshotInstrumentMaster
+from trading.portfolio.pnl import Portfolio
 
 D = Decimal
 ROOT = Path(__file__).parents[1]
@@ -277,17 +281,95 @@ def test_daily_loss_of_the_account_triggers_the_kill_switch() -> None:
     assert trigger.triggered_by == "max_loss"
 
 
-@pytest.mark.parametrize("hook", ["on_bar", "on_tick"])
-def test_the_loss_is_watched_between_orders(hook: str) -> None:
+def triggers(events: Sequence[Event]) -> list[KillSwitchTriggered]:
+    return [e for e in events if isinstance(e, KillSwitchTriggered)]
+
+
+def test_the_loss_is_watched_on_a_fill() -> None:
     rig = Rig(max_daily_loss="1000")
     rig.portfolio.pnl[ONE] = D(-999)
-    getattr(rig.risk, hook)(bar(at(10)))
+    rig.risk.on_fill(bought("100"))
     assert not rig.risk.killed
     rig.portfolio.pnl[ONE] = D(-1000)
-    getattr(rig.risk, hook)(bar(at(10)))
-    getattr(rig.risk, hook)(bar(at(10)))
+    rig.risk.on_fill(bought("100"))
+    rig.risk.on_fill(bought("100"))
+    assert len(triggers(rig.events)) == 1
+
+
+def test_the_loss_is_watched_on_a_bar_of_a_held_contract_once_a_minute() -> None:
+    rig = Rig(max_daily_loss="1000")
+    rig.hold(1)
+    rig.risk.on_fill(bought("100"))  # the watch learns what is held
+    rig.risk.on_bar(bar(at(10)))
+    rig.portfolio.pnl[ONE] = D(-1000)
+    rig.risk.on_bar(bar(at(10)))  # the same minute
+    rig.risk.on_bar(bar(at(10, 1), instrument=OTHER))  # not held
+    assert not rig.risk.killed
+    rig.risk.on_bar(bar(at(10, 1)))
     assert rig.risk.killed
-    assert len([e for e in rig.events if isinstance(e, KillSwitchTriggered)]) == 1
+
+
+def test_a_position_carried_into_a_restart_is_watched() -> None:
+    rig = Rig(max_daily_loss="1000")
+    rig.hold(1)
+    rig.risk.restore()
+    rig.portfolio.pnl[ONE] = D(-1000)
+    rig.risk.on_bar(bar(at(10)))
+    assert rig.risk.killed
+
+
+class Prices:
+    """A made-up price for every contract, for a real portfolio."""
+
+    def __init__(self) -> None:
+        self.tick = TickEvent(
+            ts=at(10), instrument_id=CE, price=D(100), volume_delta=1, recv_ts=at(10),
+            source=BrokerName("simulated"),
+        )
+
+    def latest(self, _instrument_id: InstrumentId) -> TickEvent:
+        return self.tick
+
+    def bars(self, _instrument_id: InstrumentId, _timeframe: Timeframe, _n: int) -> list[BarEvent]:
+        return []
+
+
+class CountingPortfolio(Portfolio):
+    asked = 0
+
+    def day_pnl(self, strategy_id: StrategyId | None = None) -> Decimal:
+        self.asked += 1
+        return super().day_pnl(strategy_id)
+
+
+def test_the_loss_watch_costs_little_over_a_million_bars() -> None:
+    """1,000 holdings and 1,000 minutes of a bar for each: the portfolio is asked once a minute.
+    The time is printed (pytest -s); it is not asserted, as it depends on the machine.
+    """
+    contracts = [InstrumentId(f"NFO:MADEUP:{n}") for n in range(1000)]
+    clock = SimClock(at(10), lambda *_: None, lambda: False, lambda: None)
+    portfolio = CountingPortfolio(clock, Prices())  # type: ignore[arg-type]
+    for n, contract in enumerate(contracts):
+        portfolio.on_fill(replace(bought("100"), fill_id=f"f{n}", instrument_id=contract))
+    risk = RiskEngine(
+        clock=clock, market=Prices(), portfolio=portfolio,  # type: ignore[arg-type]
+        master=SnapshotInstrumentMaster(SNAPSHOT), underlying_of=lambda _i: "NIFTY",
+        session_for=lambda _i, _d: None, settings=RiskConfig.model_validate(
+            {"max_daily_loss": "1000"}
+        ),
+        state=MemoryRiskState(), emit=lambda _event: None,
+    )
+    risk.restore()
+    spent = 0.0
+    for minute in range(1000):
+        end = at(10) + timedelta(minutes=minute)
+        events = [bar(end, instrument=contract) for contract in contracts]
+        started = perf_counter()
+        for event in events:
+            risk.on_bar(event)
+        spent += perf_counter() - started
+    assert portfolio.asked == 1000
+    print(f"1,000,000 bar events, 1,000 holdings: {spent:.2f} s in the loss watch")
 
 
 def test_margin_for_a_buy() -> None:

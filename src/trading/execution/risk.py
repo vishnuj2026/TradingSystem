@@ -5,6 +5,10 @@ signed position less the exits already working, never against the side (decision
 that reduces is held back by no limit: it is refused only as a duplicate, by the mode guard, or
 when it is not in fact reducing. An order that names a held contract (an exit) must reduce.
 
+The day's loss is watched on each fill, and on a bar of a held contract at most once a minute of
+event time, so a loss can be seen up to about a minute after it happens. Every check of an entry
+looks at it again.
+
 check() decides an order once and records its intent; check_send() is asked again just before
 each order is sent, so that one queued before a fault does not leave.
 
@@ -25,9 +29,9 @@ from trading.core.config import RiskConfig
 from trading.core.events import (
     BarEvent,
     Event,
+    FillEvent,
     ResolvedOrder,
     RiskReject,
-    TickEvent,
 )
 from trading.core.interfaces import Clock, InstrumentMaster, MarketDataView, PortfolioView
 from trading.core.interfaces import RiskEngine as RiskEngineBase
@@ -101,11 +105,14 @@ class RiskEngine(RiskEngineBase):
         self._blocked: set[StrategyId] = set()
         rate = settings.max_orders_per_minute
         self._sent: deque[datetime] = deque(maxlen=rate)
+        self._held: frozenset[InstrumentId] = frozenset()  # refreshed on each fill
+        self._watched: datetime | None = None  # the minute of event time last watched on a bar
 
     def restore(self) -> None:
         """Read the kill switch. Nothing passes before this."""
         if self._kill.on:
             _log.critical("the kill switch is still on")
+        self._read_held()
         self._ready = True
 
     # --- the switches -----------------------------------------------------------------------
@@ -130,11 +137,24 @@ class RiskEngine(RiskEngineBase):
         """A disabled strategy's orders may only reduce (decision 105)."""
         self._blocked.add(strategy_id)
 
-    def on_bar(self, _bar: BarEvent) -> None:
+    # --- the daily loss watch ---------------------------------------------------------------
+
+    def on_fill(self, _fill: FillEvent) -> None:
+        """Must hear it after the portfolio has."""
+        self._read_held()
         self._watch_loss()
 
-    def on_tick(self, _tick: TickEvent) -> None:
+    def on_bar(self, bar: BarEvent) -> None:
+        if bar.instrument_id not in self._held:
+            return
+        minute = bar.end_ts.replace(second=0, microsecond=0)
+        if self._watched is not None and minute <= self._watched:
+            return
+        self._watched = minute
         self._watch_loss()
+
+    def _read_held(self) -> None:
+        self._held = frozenset(p.instrument_id for p in self._portfolio.positions())
 
     def _watch_loss(self) -> None:
         limit = self._settings.max_daily_loss

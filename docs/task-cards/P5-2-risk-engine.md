@@ -90,6 +90,12 @@ Open, for the owner:
 - In the engine: the loss watch, the kill switch, reduce-only after a feature failure and blocking
   a disabled strategy. Nothing calls `check` yet, and a kill still stops the run.
 
+**The daily-loss watch** (owner, 2 January 2027) runs on each fill, and on a bar of a held contract
+at most once a minute of event time. It does not run on ticks. A loss can therefore be seen up to
+about a minute late; each check of an entry looks at the loss again. A synthetic test (1,000
+holdings, 1,000,000 bar events) asks the portfolio 1,000 times and took 3.2 s on the development
+machine.
+
 Left for P5-3: squareoff.py and its tests, calling `check` and `check_send`, cancelling and
 flattening on a kill, keeping the run going after a kill. No operator command to clear the switch
 (open question 4): only `clear_kill_switch` in code.

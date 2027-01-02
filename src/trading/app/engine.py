@@ -425,7 +425,7 @@ class Engine:
             self.bus.subscribe(BarEvent, self.broker.on_bar, critical=True)
         # After the portfolio, so that it watches the loss with the event counted.
         if self.risk is not None:
-            self.bus.subscribe(TickEvent, self.risk.on_tick, critical=True)
+            self.bus.subscribe(FillEvent, self.risk.on_fill, critical=True)
             self.bus.subscribe(BarEvent, self.risk.on_bar, critical=True)
         if self.features is not None:
             self.bus.subscribe(BarEvent, self.features.on_bar, critical=False)
