@@ -699,6 +699,20 @@ def test_stored_history_has_the_features_ready_at_the_first_bar_of_the_day(
     assert days == {WED, FRI, MON}
 
 
+def test_startup_logs_the_days_read_and_the_bars_found_per_series(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    engine, _ = with_features(
+        tmp_path, minute_ticks(moment(MON, 9, 15), 2), history=history_store(tmp_path)
+    )
+    with caplog.at_level(logging.INFO):
+        engine.start()
+    [line] = [r.getMessage() for r in caplog.records if "stored history" in r.getMessage()]
+    # Three days are read: the Muhurat day is read and gives nothing.
+    assert line.startswith("stored history: 3 day(s) read; bars found: ")
+    assert sorted(line.split(": ", 2)[2].split(", ")) == [f"{ID} 1m 750", f"{ID} 5m 150"]
+
+
 def test_without_stored_history_nothing_is_ready_at_the_start(tmp_path: Path) -> None:
     engine, events = with_features(tmp_path, minute_ticks(moment(MON, 9, 15), 7))
     engine.start()

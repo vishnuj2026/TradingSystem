@@ -259,6 +259,11 @@ class Engine:
             for session, builder in builders.items():
                 _count(missing, (c.bar for c in builder.close_due(session.close)))
             days.append(usable)
+        found = ", ".join(
+            f"{instrument} {timeframe} {target - missing[instrument, timeframe]}"
+            for (instrument, timeframe), target in features.targets.items()
+        )
+        _log.info("stored history: %d day(s) read; bars found: %s", len(days), found)
         self.hub.load_history(bar for usable in reversed(days) for bar in usable)
 
     def _warm_up(self) -> None:
