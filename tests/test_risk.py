@@ -25,6 +25,7 @@ from trading.core.events import (
     OrderIntent,
     ResolvedOrder,
     RiskReject,
+    SessionStatusChanged,
     SystemAlert,
     TickEvent,
 )
@@ -46,6 +47,7 @@ from trading.core.types import (
     InstrumentSpec,
     OptionType,
     OrderType,
+    SessionState,
     Severity,
     Side,
     StrategyId,
@@ -693,7 +695,53 @@ def test_a_daily_loss_limit_needs_an_action(limit: str) -> None:
         parse_config(text + "  daily_loss_action: flatten\n")
 
 
+# --- feed and broker faults -----------------------------------------------------------------
+
+
+def test_a_connection_fault_blocks_entries_alerts_once_and_flattens_nothing() -> None:
+    rig = Rig()
+    rig.hold(1)
+    rig.risk.connection_fault("made-up fault")
+    rig.risk.connection_fault("made-up fault")
+    assert refused(rig.risk.check(rig.order())) == "reduce_only"
+    passed(rig.risk.check(rig.exit()))
+    assert not rig.risk.killed and not triggers(rig.events)
+    [alert] = alerts(rig.events)
+    assert alert.severity is Severity.CRITICAL
+
+
+@pytest.mark.parametrize(
+    ("state", "blocked"),
+    [
+        (SessionState.VALID, False),
+        (SessionState.EXPIRING, False),
+        (SessionState.EXPIRED, True),
+        (SessionState.FAILED, True),
+        (SessionState.OPERATOR_NEEDED, True),
+    ],
+)
+def test_a_broker_session_fault_blocks_entries(state: SessionState, blocked: bool) -> None:
+    run = engine()
+    assert run.risk is not None
+    run.risk.restore()
+    run.bus.publish(SessionStatusChanged(ts=at(10), broker=BrokerName("zerodha"), state=state))
+    run.bus.dispatch_pending()
+    decision = run.risk.check(Rig().order())
+    assert isinstance(decision, Rejected) is blocked
+
+
 # --- the configuration ----------------------------------------------------------------------
+
+
+def test_the_example_risk_section_parses_and_says_it_is_a_placeholder() -> None:
+    text = (ROOT / "config" / "example-backtest.yaml").read_text(encoding="utf-8")
+    above, block = text.split("\n# risk:\n")
+    assert "PLACEHOLDER" in above
+    lines = "\n".join(line.removeprefix("#") for line in block.splitlines())
+    config = parse_config(f"mode: backtest\nfeed: {{name: replay}}\nrisk:\n{lines}\n")
+    assert config.risk is not None
+    assert config.risk.missing_limits() == []
+    assert config.risk.daily_loss_action == "lockout_day"
 
 
 def test_the_missing_limits_are_named() -> None:

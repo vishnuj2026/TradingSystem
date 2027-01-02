@@ -37,16 +37,18 @@ resolver:
 #       bars_after_gap: 2
 
 # The risk engine and kill switch (card P5-2). Without this section there is neither; with it, the
-# run needs instrument data. No value has a default, and none here is a recommendation: a limit
-# left out is not checked in a backtest. Paper and live do not start without all of them.
+# run needs instrument data. A limit left out is not checked in a backtest; paper and live do not
+# start without all of them.
+# Every value below is a PLACEHOLDER for a backtest or paper run, loose on purpose (decision 116).
+# None is a recommendation. The live values are the owner's to set.
 # risk:
-#   max_order_lots: <lots>
-#   max_position_lots_per_strategy: <lots>
-#   max_position_lots: <lots>                 # of the whole account
-#   max_daily_loss_per_strategy: "<rupees>"   # of one strategy
-#   max_daily_loss: "<rupees>"                # of the account
+#   max_order_lots: 100                       # PLACEHOLDER
+#   max_position_lots_per_strategy: 100       # PLACEHOLDER
+#   max_position_lots: 200                    # PLACEHOLDER, of the whole account
+#   max_daily_loss_per_strategy: "1000000"    # PLACEHOLDER, rupees, of one strategy
+#   max_daily_loss: "2000000"                 # PLACEHOLDER, rupees, of the account
 #   daily_loss_action: lockout_day            # required with a loss limit; or kill_switch
-#   max_quote_age_seconds: <seconds>          # since the close of the last 1m bar
-#   max_orders_per_minute: <orders>
-#   trading_window: {start: "<HH:MM>", end: "<HH:MM>"}   # entries only; keep the quotes
-#   freeze_quantity: {NIFTY: <units>}         # a larger order is sliced
+#   max_quote_age_seconds: 600                # PLACEHOLDER, since the close of the last 1m bar
+#   max_orders_per_minute: 100                # PLACEHOLDER
+#   trading_window: {start: "09:15", end: "15:30"}   # PLACEHOLDER, entries only
+#   freeze_quantity: {NIFTY: 100000}          # PLACEHOLDER, not the exchange's figure

@@ -115,6 +115,7 @@ class RiskEngine(RiskEngineBase):
         self._kill = KillSwitch(clock, state, emit)
         self._ready = False
         self._fault = ""  # why the account may only reduce
+        self._connection_alerted = False
         self._blocked: set[StrategyId] = set()
         rate = settings.max_orders_per_minute
         self._sent: deque[datetime] = deque(maxlen=rate)
@@ -148,6 +149,16 @@ class RiskEngine(RiskEngineBase):
         if not self._fault:
             self._fault = reason
             _log.critical("reduce only: %s", reason)
+
+    def connection_fault(self, what: str) -> None:
+        """A feed or broker fault (decision 116): no more entries, and one critical alert.
+        Nothing is flattened: that is the safety net's, at its own time.
+        """
+        if self._connection_alerted:
+            return
+        self._connection_alerted = True
+        self.reduce_only(what)
+        self._alert(self._clock.now(), f"{what}: no more entries, and nothing is flattened now")
 
     def block_strategy(self, strategy_id: StrategyId) -> None:
         """A disabled strategy's orders may only reduce (decision 105)."""

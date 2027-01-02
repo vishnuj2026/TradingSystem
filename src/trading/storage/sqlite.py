@@ -40,7 +40,7 @@ from trading.core.types import (
 )
 
 SCHEMA_VERSION = 2
-FILLS_SCHEMA_VERSION = 105  # apart from the instrument database's, so neither opens the other
+FILLS_SCHEMA_VERSION = 106  # apart from the instrument database's, so neither opens the other
 BUSY_TIMEOUT_S = 10.0  # how long a connection waits for another one's lock
 
 _FILL_SCHEMA = (
@@ -90,6 +90,17 @@ _FILL_SCHEMA = (
         reason TEXT NOT NULL,
         triggered_by TEXT NOT NULL,
         PRIMARY KEY (mode, scope)
+    )""",
+    """CREATE TABLE kill_clear (
+        seq INTEGER PRIMARY KEY,
+        mode TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        cleared_at TEXT NOT NULL,
+        cleared_by TEXT NOT NULL,
+        clear_reason TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        triggered_by TEXT NOT NULL
     )""",
     """CREATE TABLE lockout (
         mode TEXT NOT NULL,
@@ -325,6 +336,16 @@ class KillRecord:
     triggered_by: str
 
 
+@dataclass(frozen=True)
+class KillClear:
+    """One clearing of the kill switch by the operator."""
+
+    cleared_at: datetime
+    cleared_by: str
+    reason: str
+    record: KillRecord  # what was cleared
+
+
 class SqliteFillStore(_Database):
     """The fills, each day's first marks (card P5-5), and the risk engine's state: the kill
     switch, the day's lockouts and the intents it has approved (card P5-2), of one namespace.
@@ -467,6 +488,59 @@ class SqliteFillStore(_Database):
             db.execute(
                 "DELETE FROM kill_switch WHERE mode = ? AND scope = ?", (self._mode, self._scope)
             )
+
+    def clear_kill_recorded(self, cleared_by: str, reason: str, at: datetime) -> bool:
+        """Clear it and keep who did, why and what was cleared, in one transaction. False, and
+        nothing changed, if it is off.
+        """
+        with self._transaction(write=True) as db:
+            row = db.execute(
+                "SELECT ts, reason, triggered_by FROM kill_switch WHERE mode = ? AND scope = ?",
+                (self._mode, self._scope),
+            ).fetchone()
+            if row is None:
+                return False
+            db.execute(
+                "INSERT INTO kill_clear (mode, scope, cleared_at, cleared_by, clear_reason, ts,"
+                " reason, triggered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    self._mode,
+                    self._scope,
+                    at.astimezone(UTC).isoformat(),
+                    cleared_by,
+                    reason,
+                    row["ts"],
+                    row["reason"],
+                    row["triggered_by"],
+                ),
+            )
+            db.execute(
+                "DELETE FROM kill_switch WHERE mode = ? AND scope = ?", (self._mode, self._scope)
+            )
+        return True
+
+    def kill_clears(self) -> Sequence[KillClear]:
+        """Every recorded clearing, oldest first."""
+        if not self._path.exists():
+            return ()
+        with self._transaction(write=False) as db:
+            rows = db.execute(
+                "SELECT * FROM kill_clear WHERE mode = ? AND scope = ? ORDER BY seq",
+                (self._mode, self._scope),
+            ).fetchall()
+        return tuple(
+            KillClear(
+                cleared_at=datetime.fromisoformat(r["cleared_at"]).astimezone(EXCHANGE_TZ),
+                cleared_by=r["cleared_by"],
+                reason=r["clear_reason"],
+                record=KillRecord(
+                    datetime.fromisoformat(r["ts"]).astimezone(EXCHANGE_TZ),
+                    r["reason"],
+                    r["triggered_by"],
+                ),
+            )
+            for r in rows
+        )
 
     def add_lockout(self, day: date, strategy_id: str, ts: datetime) -> None:
         """An empty strategy_id is the whole account."""

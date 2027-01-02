@@ -64,13 +64,21 @@ auto-square-off time; Zerodha stop orders. None is guessed; each is a config val
 
 Human review: **all of it.**
 
+Answered by the owner, 2 January 2027 (decision 116):
+1. A feed or broker fault blocks new entries at once with a critical alert, and does not flatten;
+   the safety net does, at its time. Built for the broker: a session that is expired, failed or
+   needs the operator. There is no live feed yet; P6-1 calls `connection_fault`.
+3. A backtest or paper run uses loose placeholder values, labelled as such
+   (config/example-backtest.yaml). The live values are the owner's to set later.
+4. The operator clears the kill switch with `tools/clear_kill_switch.py --db PATH --mode MODE
+   --by NAME --reason TEXT` (and `--run-id` for a backtest), with the run stopped. It prints the
+   record, asks for a typed confirmation, and keeps who, why and what was cleared (table
+   `kill_clear`; schema 106). Triggering it by hand in a running engine is `Engine.kill`; no
+   command reaches a running process yet.
+
 Open, for the owner:
-1. A fault of a feed or broker: whether it flattens at once too.
 2. A protective stop at the broker would survive a dead process, but `OrderIntent` has no trigger
    price (decision 88) and stop orders are not studied.
-3. The values: max order size, position limits, daily loss, order rate, trading window.
-4. How the operator triggers and clears the kill switch in v1 (proposed: a command that writes to
-   the run's database).
 5. Slicing is named in spec 5.10 (risk) and in plan P5-3 (order manager). Proposed: risk slices,
    because `Approved.orders` carries the children; the order manager only sends them.
 
@@ -106,7 +114,6 @@ machine.
 The backtest config uses `lockout_day`.
 
 Left for P5-3: squareoff.py and its tests, calling `check` and `check_send`, cancelling and
-flattening on a kill, keeping the run going after a kill. No operator command to clear the switch
-(open question 4): only `clear_kill_switch` in code.
+flattening on a kill, keeping the run going after a kill.
 
 Done when: pytest, ruff and mypy are clean, and the summary lists anything needing human review.

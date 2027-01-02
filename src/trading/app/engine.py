@@ -79,6 +79,7 @@ from trading.core.events import (
     FillEvent,
     KillSwitchTriggered,
     OrderIntent,
+    SessionStatusChanged,
     SystemAlert,
     TickEvent,
 )
@@ -101,6 +102,7 @@ from trading.core.types import (
     Need,
     OptionType,
     SessionKind,
+    SessionState,
     Severity,
     Timeframe,
 )
@@ -256,6 +258,9 @@ class _Risk:
 
     settings: RiskConfig
     data: InstrumentSnapshot
+
+
+_BROKEN_SESSION = (SessionState.EXPIRED, SessionState.FAILED, SessionState.OPERATOR_NEEDED)
 
 
 class SettlementError(SafeMessageError):
@@ -427,6 +432,7 @@ class Engine:
         if self.risk is not None:
             self.bus.subscribe(FillEvent, self.risk.on_fill, critical=True)
             self.bus.subscribe(BarEvent, self.risk.on_bar, critical=True)
+            self.bus.subscribe(SessionStatusChanged, self._on_session, critical=True)
         if self.features is not None:
             self.bus.subscribe(BarEvent, self.features.on_bar, critical=False)
         self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
@@ -658,6 +664,11 @@ class Engine:
         self.risk.restore()
         if self.risk.killed:
             self._notify_once(_KILL_SOURCE, "the kill switch is still on")
+
+    def _on_session(self, event: SessionStatusChanged) -> None:
+        if self.risk is not None and event.state in _BROKEN_SESSION:
+            state = event.state.value.lower()
+            self.risk.connection_fault(f"the {event.broker} session is {state}")
 
     def _on_features_failed(self, message: str) -> None:
         if self.risk is not None:

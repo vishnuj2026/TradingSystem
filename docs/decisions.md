@@ -581,7 +581,8 @@ Owner and architect. Where one of these changes the specification, the specifica
      Count every drop. The rules are fixed now, since 2026 is the holdout.
 101. **A contract's expiry date is the calendar's, not the file name's** (owner, 2 January 2027). In
      the week of 2021-11-04 the weekly expiry was Wednesday 2021-11-03: the calendar is right.
-102. **PnL in backtest reports** (owner, 2 January 2027) is in index points per lot, with rupees at
+102. **PnL in backtest reports** (owner, 2 January 2027) is in premium points per lot (corrected from "index
+     points", decision 116), with rupees at
      the fixed policy lot as a second column. Before 2024 the next expiry has no data on the day of
      an expiry, so a backtest reports the days where the expiry-day rule could not be tested.
 
@@ -786,6 +787,17 @@ Owner and architect. Where one of these changes the specification, the specifica
 116. **Slippage is in premium points** (owner, 2 January 2027). This corrects the unit in
      decision 115 item 3, which said index points: slippage is in points of the option's price
      (premium points), not of the index. The values stay 0.5, 1 and 2 per side.
+
+     With the approval of P5-2 as a draft, the owner also answered its open points:
+     1. **A feed or broker fault** blocks new entries at once, with a critical alert. It does not
+        flatten: the hard-time safety net (P5-3) does.
+     2. **The kill switch is cleared** by the operator with `tools/clear_kill_switch.py --by NAME
+        --reason TEXT`, with the run stopped. It prints the record and asks for a typed
+        confirmation.
+     3. **Limit values:** a backtest or paper run uses loose placeholder values, labelled as such.
+        The live values are the owner's to set later.
+     4. **`daily_loss_action`** (`lockout_day` or `kill_switch`) is required with a daily loss
+        limit. The backtest config uses `lockout_day` (card P5-2).
 
 ## Open decisions
 
