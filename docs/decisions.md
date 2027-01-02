@@ -678,6 +678,22 @@ Owner and architect. Where one of these changes the specification, the specifica
      - While a position stays held, an exit is asked again on every later bar, each with its own
        intent id. The order manager must not send past flat (decision 27).
      - The example config holds the strategy commented out: it needs stored history of NIFTY50.
+110. **P4-3 as built** (2 January 2027), for the owner's review.
+     - `python -m trading.tools.run_signals --config FILE [--from] [--to] [--flips DATE ...]`. The
+       config holds exactly one `supertrend` strategy. Only its strategy, storage, calendar, hub and
+       feature settings are used: the run is always a backtest with no credentials, whatever mode
+       the file names (only `app/` may check the mode).
+     - Replayed: every stored day in the range with a regular NSE session. Muhurat and drill days,
+       and days the calendar does not cover, are left out and counted.
+     - The separate calculation builds its own bars from the 1m bars and starts on the same bars as
+       the engine's warm-up: the last max(`features.warmup_bars`, 5p) before the first day, or all
+       there are. A Supertrend depends on where it started (card P3-4).
+     - The stand-in book fills each intent at once and whole, under ids `SIM:<underlying>-<CE|PE>-<n>`
+       counted in order. **Needs human review:** it hides rejects, partial fills and delays, so an
+       equal run says nothing about those (P5).
+     - The printed flip times are the separate calculation's. Flips are not themselves compared: the
+       exit code rests on the two signal lists.
+     - The signals are written to `data/signals/signals.csv`, replacing the last run's.
 
 ## Open decisions
 

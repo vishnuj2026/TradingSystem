@@ -68,7 +68,7 @@ stopping the engine.
 |---|---|---|---|---|
 | 1 | P4-1 strategy base, context, loader | Phase 3 (done) | none unverified blocks it | approved (decisions 107 and 108) |
 | 2 | P4-2 Supertrend strategy | P4-1 | **unverified:** the chart's ATR seeding and band; the broker's auto-square-off time | built; review it (decision 109) |
-| 3 | P4-3 signal run and check | P4-1, P4-2, stored history | **unverified:** that both calculations read the spec as the owner's chart does | approved; run it; compare flips with the chart |
+| 3 | P4-3 signal run and check | P4-1, P4-2, stored history | **unverified:** that both calculations read the spec as the owner's chart does | built; review it (decision 110), run it, compare flips with the chart |
 
 **Human review in Phase 4:** missing-bar handling, restart and the resume step, exits and their
 instrument ids, intent ids, and what happens to an open position when features or a strategy fail.

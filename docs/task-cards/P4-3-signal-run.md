@@ -1,6 +1,6 @@
 # P4-3: Signal-only run, checked against an independent calculation
 
-Status: **approved by the owner, 2 January 2027** (decision 105). Nothing is built.
+Status: **built, 2 January 2027** (decision 110). For review; not yet run on stored history.
 Needs: P4-1, P4-2.
 
 Goal: every signal of the strategy over stored NIFTY50 history equals a separate calculation, with
