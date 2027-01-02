@@ -542,7 +542,10 @@ def test_the_files_say_what_the_owner_has_checked(real: FileCalendar) -> None:
             "index history 2027-01-01"
         ),
         "NIFTY": "2027 checked by owner 2026-12-30; 2021-2026 not checked",
-        "BSE": "draft_awaiting_owner_check",
+        "BSE": (
+            "2021-2026 sessions checked against SENSEX 1-minute history 2027-01-02; holidays "
+            "copied from NSE; not checked against BSE notices"
+        ),
         "SENSEX": "draft_awaiting_owner_check",
     }
     notes = {item.subject: " ".join(item.notes) for item in real.provenance}
@@ -552,6 +555,8 @@ def test_the_files_say_what_the_owner_has_checked(real: FileCalendar) -> None:
     for day in ("2021-11-04", "2022-10-24", "2023-11-12"):
         assert day in notes["NSE"]
     assert "derived from candles, circular not yet checked" in notes["NSE"]
+    assert "known issue: 2022-08-09" in notes["BSE"]
+    assert "derived from candles, circular not yet checked" in notes["BSE"]
     assert all(item.sources for item in real.provenance)
 
 
@@ -559,8 +564,11 @@ def test_the_files_say_what_the_owner_has_checked(real: FileCalendar) -> None:
     ("year", "count"),
     [(2021, 248), (2022, 248), (2023, 246), (2024, 249), (2025, 249), (2026, 247), (2027, 251)],
 )
-def test_nse_trading_days_per_year(real: FileCalendar, year: int, count: int) -> None:
-    days = real.trading_days("NSE", date(year, 1, 1), date(year, 12, 31))
+@pytest.mark.parametrize("exchange", ["NSE", "BSE"])
+def test_trading_days_per_year(
+    real: FileCalendar, exchange: str, year: int, count: int
+) -> None:
+    days = real.trading_days(exchange, date(year, 1, 1), date(year, 12, 31))
     assert len(days) == count
 
 
@@ -585,7 +593,7 @@ SPECIAL_SESSIONS = [
 ]
 
 
-@pytest.mark.parametrize("exchange", ["NSE"])
+@pytest.mark.parametrize("exchange", ["NSE", "BSE"])
 @pytest.mark.parametrize(("day", "kind", "hours"), SPECIAL_SESSIONS)
 def test_the_special_sessions(
     real: FileCalendar, exchange: str, day: date, kind: str, hours: str

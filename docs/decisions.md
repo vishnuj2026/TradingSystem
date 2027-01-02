@@ -430,6 +430,11 @@ Owner and architect. Where one of these changes the specification, the specifica
       bars after it align to the second window's own open.
     - NSE gains 2024-03-02 and 2024-05-18 (`dr_drill`, 09:15-10:00 and 11:30-12:30). The owner notes
       5% price bands and no intraday products at brokers on those days; the calendar holds neither.
+78. **BSE special sessions** (owner, 2 January 2027). The BSE calendar has the same special
+    sessions, hours and kinds as the NSE one; the owner confirms that SENSEX candles show them.
+    BSE 2021 to 2026 sessions are marked as checked against SENSEX 1-minute history on 2 January
+    2027. The holidays are still copied from NSE and no BSE notice has been read. Known issue:
+    SENSEX 2022-08-09 has 4 candles on a holiday; they are not stored.
 
 ## Open decisions
 

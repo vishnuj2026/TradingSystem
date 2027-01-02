@@ -399,6 +399,28 @@ def test_an_unexplained_day_alone_does_not_fail_the_run(tree: Tree) -> None:
     assert "NIFTY50: days the calendar does not explain, not stored: 1" in output
 
 
+def test_a_known_unexplained_day_is_said_to_be_one(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    known = history_parser.KnownDay("SENSEX", HOLIDAY, 2, "made-up reason")
+    monkeypatch.setattr(history_parser, "KNOWN_UNEXPLAINED", (known,))
+    for name in ("SENSEX", "NIFTY50"):
+        rows = [row(HOLIDAY, "14:21"), row(HOLIDAY, "14:22")]
+        tree.save(rows, HOLIDAY, HOLIDAY, name=name)
+
+    _, output = tree.run()
+    said = "2031-01-08 Wednesday, 2 candles, first 14:21, last 14:22"
+
+    assert f"SENSEX: not stored: {said}; known issue: made-up reason" in output.splitlines()
+    assert f"NIFTY50: not stored: {said}" in output.splitlines()
+
+
+def test_the_known_unexplained_day_of_sensex() -> None:
+    expected = history_parser.KnownDay("SENSEX", date(2022, 8, 9), 4, "candles on a holiday")
+
+    assert (expected,) == history_parser.KNOWN_UNEXPLAINED
+
+
 def off_minute(day: date) -> Row:
     return [f"{day}T09:15:01+0530", 1, 1, 1, 1, 0]
 

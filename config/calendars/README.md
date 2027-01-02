@@ -8,7 +8,7 @@ This folder holds the official holiday, session and expiry data.
 |---|---|
 | `sessions-NSE.yaml` | 2027 against the circulars, 30 December 2026. 2021 to 2026 against 1-minute index history, 1 January 2027 (not against the circulars). |
 | `expiry-NIFTY.yaml` | 2027 only, 30 December 2026. 2021 to 2026 not checked. |
-| `sessions-BSE.yaml` | No. The dates are copied from NSE. |
+| `sessions-BSE.yaml` | 2021 to 2026 sessions against 1-minute SENSEX history, 2 January 2027. The holidays are copied from NSE; nothing is checked against BSE notices. |
 | `expiry-SENSEX.yaml` | No. It starts on 2025-09-01; earlier dates raise an error. |
 
 The regular session hours (09:15-15:30) are an owner choice of 30 December 2026 in every year, not
@@ -21,7 +21,7 @@ taken from a circular.
 - [ ] Check BSE separately, against BSE's own notices, for every year. Check the SENSEX expiry
       rule too.
 - [ ] Check the regular session hours.
-- [x] Add the NSE special sessions of 2021 to 2026.
+- [x] Add the NSE and BSE special sessions of 2021 to 2026.
 - [ ] Add the 2027 Muhurat session (timings not announced). Until then the calendar treats it as
       closed.
 - [ ] Owner: check the circulars of 2021-11-04, 2022-10-24 and 2023-11-12 (derived from candles)

@@ -134,6 +134,9 @@ session or a listed special session, before that a weekday 09:15 to 15:30. Any o
 candles is listed as "not stored", with its candle count and first and last time. That alone does
 not fail the run.
 
+**Known issues** (said so in the report, and not stored): SENSEX 2022-08-09 has 4 candles, 14:21
+to 14:24, on a holiday.
+
 ## 10. Storing the saved files
 
 Offline, no login, no credentials, about 9 minutes for the files of 1 January 2027:

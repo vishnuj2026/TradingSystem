@@ -79,6 +79,20 @@ KNOWN_REFUSED = (
 
 
 @dataclass(frozen=True, slots=True)
+class KnownDay:
+    """A day the calendar does not explain, for a reason that is known. It stays not stored."""
+
+    index: str
+    day: date
+    candles: int  # another count is not the known case
+    reason: str
+
+
+# The owner's known issues list (2 January 2027).
+KNOWN_UNEXPLAINED = (KnownDay("SENSEX", date(2022, 8, 9), 4, "candles on a holiday"),)
+
+
+@dataclass(frozen=True, slots=True)
 class DayCandles:
     day: date
     candles: int  # as saved, whether or not the day is accepted
@@ -332,7 +346,7 @@ def _refused_runs(index: Index, days: Sequence[DayCandles]) -> list[list[DayCand
     return runs
 
 
-def _unexplained(day: DayCandles) -> str:
+def _unexplained(index: Index, day: DayCandles) -> str:
     text = f"{day.day} {day.day:%A}, {day.candles} candles"
     if day.first is not None and day.last is not None:
         text += f", first {day.first:%H:%M}, last {day.last:%H:%M}"
@@ -340,6 +354,9 @@ def _unexplained(day: DayCandles) -> str:
         text += f"; outside the session: {len(day.outside)}"
     if day.refused:
         text += "; also refused"
+    for known in KNOWN_UNEXPLAINED:
+        if (known.index, known.day, known.candles) == (index.name, day.day, day.candles):
+            text += f"; known issue: {known.reason}"
     return text
 
 
@@ -416,7 +433,7 @@ def _report(
     say(f"calendar: {index.exchange}, status: {source.status or 'not given'}")
     say(f"days the calendar does not explain, not stored: {len(unexplained)}")
     for day in unexplained:
-        say(f"not stored: {_unexplained(day)}")
+        say(f"not stored: {_unexplained(index, day)}")
     low, high = max(start, first), min(stop, history.covered_to)
     sessions = calendar.trading_days(index.exchange, low, high) if low <= high else ()
     absent = [d for d in sessions if d not in with_candles]
