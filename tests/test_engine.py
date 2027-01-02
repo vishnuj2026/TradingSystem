@@ -421,10 +421,10 @@ def test_an_engine_starts_only_once_and_not_after_a_kill() -> None:
 @pytest.mark.parametrize(
     ("mode", "confirm", "reason"),
     [
-        ("paper", False, "not implemented"),
+        ("paper", False, "risk limits are not set"),
         ("record", False, "not implemented"),
         ("live", False, "confirm flag"),
-        ("live", True, "not implemented"),
+        ("live", True, "risk limits are not set"),
     ],
 )
 def test_other_profiles_refuse_to_start_and_build_nothing(

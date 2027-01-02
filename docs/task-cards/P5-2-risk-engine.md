@@ -1,6 +1,7 @@
 # P5-2: Risk engine and kill switch
 
-Status: **draft approved by the owner, 2 January 2027** (decision 113). Nothing is built.
+Status: **risk engine and kill switch built as a draft, waiting for review** (card approved as a
+draft, decision 113). The safety net and flatten path are not built: they come with P5-3.
 Needs: P5-1 (ResolvedOrder), P5-5 (positions and day PnL), P5-4 (a broker to test against). The
 safety net and the flatten path send through P5-3; they are built with it.
 
@@ -72,5 +73,25 @@ Open, for the owner:
    the run's database).
 5. Slicing is named in spec 5.10 (risk) and in plan P5-3 (order manager). Proposed: risk slices,
    because `Approved.orders` carries the children; the order manager only sends them.
+
+## Built so far, and the choices made (for review)
+
+- `execution/risk.py`, `execution/killswitch.py`, the `risk` config section, and two tables in the
+  fill database (`kill_switch`, `intent`; schema 104, so a database of 103 is refused).
+- An order "reduces" if it is opposite to its strategy's signed position and no larger than that
+  less the exits working. A reducing order is refused only as a duplicate, by the mode guard, or
+  when it does not in fact reduce. It is never held back by the window, quote age, size, position,
+  loss, margin or rate checks. An order by instrument_id that does not reduce is refused.
+- A limit is inclusive, except a daily loss, which refuses when reached.
+- Margin is checked for a buy only (value at the limit or last close). Where margin is checked an
+  opening sell is refused, because its margin is not computed.
+- `check_send` repeats the kill switch, fault, disabled-strategy, window and reducing checks.
+- `working` (the order manager's unfinished orders) is empty until P5-3.
+- In the engine: the loss watch, the kill switch, reduce-only after a feature failure and blocking
+  a disabled strategy. Nothing calls `check` yet, and a kill still stops the run.
+
+Left for P5-3: squareoff.py and its tests, calling `check` and `check_send`, cancelling and
+flattening on a kill, keeping the run going after a kill. No operator command to clear the switch
+(open question 4): only `clear_kill_switch` in code.
 
 Done when: pytest, ruff and mypy are clean, and the summary lists anything needing human review.

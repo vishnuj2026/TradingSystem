@@ -40,7 +40,7 @@ from trading.core.types import (
 )
 
 SCHEMA_VERSION = 2
-FILLS_SCHEMA_VERSION = 103  # apart from the instrument database's, so neither opens the other
+FILLS_SCHEMA_VERSION = 104  # apart from the instrument database's, so neither opens the other
 BUSY_TIMEOUT_S = 10.0  # how long a connection waits for another one's lock
 
 _FILL_SCHEMA = (
@@ -82,6 +82,21 @@ _FILL_SCHEMA = (
         price TEXT NOT NULL,
         fees TEXT NOT NULL,
         UNIQUE (mode, scope, instrument_id, broker, strategy_id)
+    )""",
+    """CREATE TABLE kill_switch (
+        mode TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        triggered_by TEXT NOT NULL,
+        PRIMARY KEY (mode, scope)
+    )""",
+    """CREATE TABLE intent (
+        mode TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        intent_id TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        PRIMARY KEY (mode, scope, intent_id)
     )""",
 )
 
@@ -293,8 +308,18 @@ class Settlement:
     fees: Decimal
 
 
+@dataclass(frozen=True, slots=True)
+class KillRecord:
+    """The kill switch while it is on (card P5-2)."""
+
+    ts: datetime
+    reason: str
+    triggered_by: str
+
+
 class SqliteFillStore(_Database):
-    """The fills, and each day's first marks, of one namespace (card P5-5).
+    """The fills, each day's first marks (card P5-5), and the risk engine's state: the kill
+    switch and the intents it has approved (card P5-2), of one namespace.
 
     Bound to the mode and run that write. With `per_run`, only what was written under the same
     run_id is read back, so a new run starts empty and a restart of it finds its own. Without,
@@ -401,6 +426,58 @@ class SqliteFillStore(_Database):
             )
             for r in rows
         )
+
+    def kill_record(self) -> KillRecord | None:
+        """None while the kill switch is off. Reading creates nothing."""
+        if not self._path.exists():
+            return None
+        with self._transaction(write=False) as db:
+            row = db.execute(
+                "SELECT ts, reason, triggered_by FROM kill_switch WHERE mode = ? AND scope = ?",
+                (self._mode, self._scope),
+            ).fetchone()
+        if row is None:
+            return None
+        ts = datetime.fromisoformat(row["ts"]).astimezone(EXCHANGE_TZ)
+        return KillRecord(ts, row["reason"], row["triggered_by"])
+
+    def set_kill(self, record: KillRecord) -> None:
+        with self._transaction(write=True) as db:
+            db.execute(
+                "INSERT OR REPLACE INTO kill_switch VALUES (?, ?, ?, ?, ?)",
+                (
+                    self._mode,
+                    self._scope,
+                    record.ts.astimezone(UTC).isoformat(),
+                    record.reason,
+                    record.triggered_by,
+                ),
+            )
+
+    def clear_kill(self) -> None:
+        with self._transaction(write=True) as db:
+            db.execute(
+                "DELETE FROM kill_switch WHERE mode = ? AND scope = ?", (self._mode, self._scope)
+            )
+
+    def add_intent(self, intent_id: str, ts: datetime) -> bool:
+        """False, and nothing changed, if it is already there."""
+        with self._transaction(write=True) as db:
+            added = db.execute(
+                "INSERT OR IGNORE INTO intent VALUES (?, ?, ?, ?)",
+                (self._mode, self._scope, intent_id, ts.astimezone(UTC).isoformat()),
+            ).rowcount
+        return added == 1
+
+    def has_intent(self, intent_id: str) -> bool:
+        if not self._path.exists():
+            return False
+        with self._transaction(write=False) as db:
+            row = db.execute(
+                "SELECT 1 FROM intent WHERE mode = ? AND scope = ? AND intent_id = ?",
+                (self._mode, self._scope, intent_id),
+            ).fetchone()
+        return row is not None
 
     def add_mark(self, day: date, instrument_id: InstrumentId, price: Decimal) -> None:
         with self._transaction(write=True) as db:

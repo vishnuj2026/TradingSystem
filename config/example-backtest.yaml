@@ -35,3 +35,17 @@ resolver:
 #       entry_cutoff: "14:45"  # the times need their quotes
 #       exit_time: "15:15"
 #       bars_after_gap: 2
+
+# The risk engine and kill switch (card P5-2). Without this section there is neither; with it, the
+# run needs instrument data. No value has a default, and none here is a recommendation: a limit
+# left out is not checked in a backtest. Paper and live do not start without all of them.
+# risk:
+#   max_order_lots: <lots>
+#   max_position_lots_per_strategy: <lots>
+#   max_position_lots: <lots>                 # of the whole account
+#   max_daily_loss_per_strategy: "<rupees>"   # blocks that strategy's entries
+#   max_daily_loss: "<rupees>"                # triggers the kill switch
+#   max_quote_age_seconds: <seconds>          # since the close of the last 1m bar
+#   max_orders_per_minute: <orders>
+#   trading_window: {start: "<HH:MM>", end: "<HH:MM>"}   # entries only; keep the quotes
+#   freeze_quantity: {NIFTY: <units>}         # a larger order is sliced

@@ -7,7 +7,9 @@ problem, never the value.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
+from datetime import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
@@ -133,6 +135,56 @@ class SimulatorConfig(_Model):
         return self
 
 
+def _clock_time(value: object) -> object:
+    # Unquoted, YAML reads 15:00 as the number 900, which would be taken as seconds.
+    if not isinstance(value, time) and not (
+        isinstance(value, str) and re.fullmatch(r"\d\d:\d\d", value)
+    ):
+        raise ValueError('write a time as "HH:MM", in quotes')
+    return value
+
+
+ClockTime = Annotated[time, BeforeValidator(_clock_time)]
+Count = Annotated[int, Field(strict=True, gt=0)]
+Loss = Annotated[Amount, Field(gt=0)]
+
+
+class TradingWindow(_Model):
+    """Exchange time. Entries from `start`, and before `end`."""
+
+    start: ClockTime
+    end: ClockTime
+
+    @model_validator(mode="after")
+    def _in_order(self) -> Self:
+        if self.start >= self.end:
+            raise ValueError("the window must start before it ends")
+        return self
+
+
+class RiskConfig(_Model):
+    """The risk engine's limits (card P5-2). No value has a default: None is not set, and that
+    check is not made. Paper and live do not start with any of them unset. A limit on entries
+    never holds back an order that only reduces a position.
+    """
+
+    max_order_lots: Count | None = None
+    max_position_lots_per_strategy: Count | None = None
+    max_position_lots: Count | None = None  # of the whole account
+    # Money lost today; reaching it is enough. Per strategy it blocks that strategy's entries,
+    # for the account it triggers the kill switch.
+    max_daily_loss_per_strategy: Loss | None = None
+    max_daily_loss: Loss | None = None
+    max_quote_age_seconds: Count | None = None  # since the close of the last 1m bar
+    max_orders_per_minute: Count | None = None
+    trading_window: TradingWindow | None = None
+    # Underlying name to the most units one order may have; a larger one is sliced.
+    freeze_quantity: dict[Name, Count] | None = Field(default=None, min_length=1)
+
+    def missing_limits(self) -> list[str]:
+        return [name for name in type(self).model_fields if getattr(self, name) is None]
+
+
 class RunConfig(_Model):
     mode: Mode
     feed: FeedConfig
@@ -145,6 +197,7 @@ class RunConfig(_Model):
     lot_size_policy: LotSizePolicy | None = None  # None: lot sizes come from instrument data
     resolver: ResolverConfig | None = None  # required when intents are to be resolved
     simulator: SimulatorConfig | None = None  # None: no order broker is simulated
+    risk: RiskConfig | None = None  # None: no risk engine; paper and live need one
 
     @model_validator(mode="before")
     @classmethod

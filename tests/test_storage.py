@@ -765,3 +765,34 @@ def test_settlements_have_the_scope_of_the_fills(tmp_path: Path) -> None:
     assert backtest_store(path, "run-2").settlements() == ()
     assert len(backtest_store(path, "run-1").settlements()) == 1
     assert storage_module.SqliteFillStore(path, Mode.PAPER, "p", per_run=False).settlements() == ()
+
+
+# --- the risk engine's state (card P5-2) ----------------------------------------------------
+
+
+def test_the_kill_switch_is_read_back_until_it_is_cleared(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    store = storage_module.SqliteFillStore(path, Mode.PAPER, "r", per_run=False)
+    assert store.kill_record() is None
+    assert not path.exists()  # reading creates nothing
+    record = storage_module.KillRecord(datetime(2026, 1, 6, 4, 30, tzinfo=UTC), "made up", "x")
+    store.set_kill(record)
+    assert storage_module.SqliteFillStore(path, Mode.PAPER, "s", per_run=False).kill_record() == (
+        record
+    )
+    assert storage_module.SqliteFillStore(path, Mode.LIVE, "r", per_run=False).kill_record() is None
+    store.clear_kill()
+    assert store.kill_record() is None
+
+
+def test_an_intent_is_added_once(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    ts = datetime(2026, 1, 6, 4, 30, tzinfo=UTC)
+    store = storage_module.SqliteFillStore(path, Mode.BACKTEST, "one", per_run=True)
+    assert not store.has_intent("i")
+    assert store.add_intent("i", ts)
+    assert not store.add_intent("i", ts)
+    assert store.has_intent("i")
+    other = storage_module.SqliteFillStore(path, Mode.BACKTEST, "two", per_run=True)
+    assert not other.has_intent("i")
+    assert other.add_intent("i", ts)

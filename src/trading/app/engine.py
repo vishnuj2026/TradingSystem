@@ -28,6 +28,11 @@ a ResolvedOrder into an order yet: that takes the risk engine and the order mana
 past the close of its expiry day is settled at its intrinsic value on the last stored spot bar of
 that day (decisions 114 and 115). The settle step is not a fill.
 
+With a risk section there is a risk engine and kill switch (card P5-2). It watches the day's loss,
+is told of a failed feature engine or a disabled strategy, and keeps the kill switch. Nothing asks
+it about an order yet, and a kill still stops the run: the order manager (card P5-3) changes both,
+so that it can cancel and flatten. A kill switch found on at start() does not stop the run.
+
 Strategies are built and checked before anything runs (card P4-1). One that fails is disabled;
 the run goes on to the end and is marked FAILED.
 """
@@ -65,7 +70,7 @@ from trading.app.profiles import (
 from trading.core.bus import Fault, InProcessEventBus
 from trading.core.calendar import CalendarError, load_calendar
 from trading.core.clock import EXCHANGE_TZ, RealClock, SimClock
-from trading.core.config import HubConfig, RunConfig, SimulatorConfig
+from trading.core.config import HubConfig, RiskConfig, RunConfig, SimulatorConfig
 from trading.core.errors import SafeMessageError
 from trading.core.events import (
     BarEvent,
@@ -101,7 +106,9 @@ from trading.core.types import (
 )
 from trading.execution.brokers.costs import CostError, CostTable, load_costs
 from trading.execution.brokers.simulated import SimulatedBroker, intrinsic_value
+from trading.execution.killswitch import MemoryRiskState
 from trading.execution.resolver import FirstBarEnd, Resolver, TradedStrikes
+from trading.execution.risk import RiskEngine
 from trading.features.base import FeatureError
 from trading.features.engine import FeatureEngine, SessionFor
 from trading.features.registry import FeatureRegistry
@@ -243,6 +250,14 @@ class _Settler:
             _log.info("%s expired: %d holding(s) settled", instrument_id, count)
 
 
+@dataclass(frozen=True)
+class _Risk:
+    """What the risk engine is built from."""
+
+    settings: RiskConfig
+    data: InstrumentSnapshot
+
+
 class SettlementError(SafeMessageError):
     """An expired contract cannot be settled."""
 
@@ -272,6 +287,7 @@ class Engine:
         option_type_of: OptionTypeOf,
         resolver_for: Callable[[MarketDataView], ContractResolver] | None,
         simulation: _Simulation | None,
+        risk: _Risk | None,
     ) -> None:
         self.run_id = run_id
         self.log_file = log_file
@@ -338,7 +354,7 @@ class Engine:
                     market=self.hub,
                     portfolio=portfolio,
                     option_type_of=option_type_of,
-                    on_failure=partial(self._notify_once, strategy),
+                    on_failure=partial(self._on_strategy_failed, strategy),
                 )
                 for strategy in strategies
             )
@@ -367,6 +383,21 @@ class Engine:
                 session_for=session_for,
                 report_delay=self.hub.bar_delay,
             )
+        self.risk: RiskEngine | None = None
+        if risk is not None:
+            underlyings = {r.instrument_id: r.underlying for r in risk.data.records}
+            self.risk = RiskEngine(
+                clock=self.clock,
+                market=self.hub,
+                portfolio=portfolio,
+                master=SnapshotInstrumentMaster(risk.data),
+                underlying_of=underlyings.get,
+                session_for=session_for,
+                settings=risk.settings,
+                state=MemoryRiskState() if fill_store is None else fill_store,
+                emit=self.bus.publish,
+                margin=None if self.broker is None else self.broker.margin,
+            )
         self.feed = ReplayFeed(
             source,
             self.clock,
@@ -392,6 +423,10 @@ class Engine:
         if self.broker is not None and self._settler is not None:
             self.bus.subscribe(FillEvent, self._settler.on_fill, critical=True)
             self.bus.subscribe(BarEvent, self.broker.on_bar, critical=True)
+        # After the portfolio, so that it watches the loss with the event counted.
+        if self.risk is not None:
+            self.bus.subscribe(TickEvent, self.risk.on_tick, critical=True)
+            self.bus.subscribe(BarEvent, self.risk.on_bar, critical=True)
         if self.features is not None:
             self.bus.subscribe(BarEvent, self.features.on_bar, critical=False)
         self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
@@ -415,6 +450,7 @@ class Engine:
                 self.portfolio.restore()
             if self._settler is not None:
                 self._settler.restore()
+            self._restore_risk()
             self._warm_up()
             for runner in self.runners:
                 runner.start()
@@ -464,7 +500,11 @@ class Engine:
             _log.info("engine stopped")
 
     def kill(self, reason: str = "operator") -> None:
-        """The kill switch. Until the risk engine exists it only stops the engine."""
+        """The kill switch. The risk engine, if there is one, keeps it on until it is cleared.
+        The run still stops: cancelling and flattening come with the order manager (card P5-3).
+        """
+        if self.risk is not None:
+            self.risk.trigger_kill_switch(reason, "operator")
         _log.critical("kill switch: %s; stopping", reason)
         if self.status is not RunStatus.FAILED:
             self.status = RunStatus.KILLED
@@ -612,8 +652,22 @@ class Engine:
             )
         )
 
+    def _restore_risk(self) -> None:
+        if self.risk is None:
+            return
+        self.risk.restore()
+        if self.risk.killed:
+            self._notify_once(_KILL_SOURCE, "the kill switch is still on")
+
     def _on_features_failed(self, message: str) -> None:
+        if self.risk is not None:
+            self.risk.reduce_only("the feature engine failed")
         self._notify_once(self.features, message)
+
+    def _on_strategy_failed(self, strategy: PluginStrategy[Any], message: str) -> None:
+        if self.risk is not None:
+            self.risk.block_strategy(strategy.id)
+        self._notify_once(strategy, message)
 
     def _on_kill_switch(self, event: KillSwitchTriggered) -> None:
         self.kill(f"{event.triggered_by}: {event.reason}")
@@ -709,10 +763,15 @@ def build_engine(
 
     A `simulator` section of the configuration adds the simulated broker (card P5-4). It needs
     `instrument_data`, the cost file it names and the run's own portfolio.
+
+    A `risk` section adds the risk engine (card P5-2), which needs `instrument_data`. Paper and
+    live do not start without every limit in it.
     """
     check_profile(config, confirm_live=confirm_live)
     if config.mode is not Mode.BACKTEST:
         _check_reference_data(config, wall_clock)
+        if config.mode is not Mode.RECORD:  # a record run places no orders
+            _check_limits(config)
         raise ProfileError(f"{config.mode} is not implemented yet")
     if config.feed.name != REPLAY_FEED:
         raise ProfileError(f"not implemented: a backtest takes only feed '{REPLAY_FEED}'")
@@ -746,6 +805,11 @@ def build_engine(
     simulation = None
     if config.simulator is not None:
         simulation = _simulation(config, config.simulator, instrument_data, portfolio)
+    risk = None
+    if config.risk is not None:
+        if instrument_data is None:
+            raise ProfileError(f"{config.mode} cannot start: the risk engine needs instrument data")
+        risk = _Risk(config.risk, instrument_data)
     needs = (*needs, *(need for strategy in strategies for need in strategy.needs))
     try:
         registry = FeatureRegistry(needs) if needs else None
@@ -778,7 +842,16 @@ def build_engine(
         option_type_of=_no_option_type if option_type_of is None else option_type_of,
         resolver_for=resolver_for,
         simulation=simulation,
+        risk=risk,
     )
+
+
+def _check_limits(config: RunConfig) -> None:
+    missing = (config.risk or RiskConfig()).missing_limits()
+    if missing:
+        raise ProfileError(
+            f"{config.mode} cannot start: risk limits are not set: {', '.join(missing)}"
+        )
 
 
 def _simulation(
