@@ -101,6 +101,15 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
 - Before 2024 the next expiry has no data on an expiry day: the report lists the days on which the
   expiry-day rule could not be tested (decision 102).
 
+## Limits the backtest report lists (owner, 2 January 2027)
+
+Beside the labels above, the report's list of limits says:
+
+- **A run restarted after an expiry, with no spot bar of that day, fails**: the settle step has
+  nothing to settle the held contract against, and does not guess (card P5-4).
+- **The exercise STT is unchecked**: no contract note has confirmed the rate on an option bought
+  and exercised (`docs/cost-table-nifty-options.md`).
+
 ## Acceptance tests (made-up data)
 
 - A golden replay: one made-up day gives identical bars, features, intents, orders, fills and
