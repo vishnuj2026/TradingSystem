@@ -499,6 +499,14 @@ Owner and architect. Where one of these changes the specification, the specifica
     - Startup refuses a warm-up longer than the hub's `closed_bars`.
     - Muhurat and dr_drill days are left out of warm-up and of backtests.
     - For card P3-4; not built yet.
+87. **Missing bars, the strategy's side** (owner, 2 January 2027). **Human review** when built.
+    - Feature outputs carry `bars_since_gap` (card P3-4).
+    - After a gap, exits stay allowed for a held position; entries wait.
+    - A strategy compares `trend` with the position it holds, not `flipped`.
+    - N, the bars an entry waits for, is a config value. Default: 2 bars of the strategy's signal
+      timeframe. To revisit in paper trading.
+    - "No entry while `bars_since_gap` < N": with N = 2, the first bar that may enter is the third
+      after the hole (`bars_since_gap` 0 and 1 wait).
 
 ## Open decisions
 

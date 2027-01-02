@@ -34,7 +34,7 @@ in live, the gate closes again until they are ready with no missing bar.
 warmed with 50 bars each morning and a backtest that runs on for a year can disagree near a flip.
 How many bars are enough on NIFTY is **not measured**. The card's check measures it.
 
-**A missing bar** (decision 71; the strategy's side is in card P4-1). The engine compares each
+**A missing bar** (decisions 71 and 87; the strategy's side is in card P4-1). The engine compares each
 bar's start with the previous bar's end, using the calendar's sessions and pauses. If bars are
 missing it keeps computing across the hole, and every feature of that series gives one more output,
 `bars_since_gap` (an int: 0 on the first bar after a hole, counting up). `FeatureValue` allows an
