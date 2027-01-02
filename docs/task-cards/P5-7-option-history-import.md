@@ -66,7 +66,10 @@ after P5-1. The import for M5 is the **2024 expiries only**.
 Bars go to `data/market/bars/option_history/`, with `import.json` beside them. Choices this card
 did not fix, for the owner to change:
 
-- The lot size is an argument (decision 43's NIFTY value is 65). It is not stored with the bars.
+- **The lot size is a research assumption the owner chooses, not an exchange fact.** It is an
+  argument (`--lot-size`). The exchange changed the NIFTY lot size several times between 2021 and
+  2026, and no lot size history is kept (decision 43). It is not stored with the bars, but in
+  `import.json`, per zip, with the row-rules version.
 - A row that is not understood (columns missing, a time or number that cannot be read) is dropped
   and counted as `bad_row`. A row is counted once, for the first rule it breaks. Only a row that
   passes the other rules can be the "first" of its stamp.
@@ -74,10 +77,11 @@ did not fix, for the owner to change:
 - The whole zip is refused, before anything is written, for: an option file whose name has another
   date, missing columns, no option files, a price with more than four decimals, or another imported
   zip with the same expiry (its partitions would be replaced).
-- `dataset_id` is the SHA-256 of one line per imported zip, in name order: name, size and the
-  SHA-256 of its contents. It is empty while any zip is only partly written.
-- A write cannot remove a partition. A repeat import that lacks a day an earlier one had is refused;
-  remove the `option_history` folder and import again.
+- A zip already imported is refused if its contents or the lot size differ, and any import is
+  refused if the stored data was made under another row-rules version. A write cannot remove a
+  partition, so the way on is to remove the `option_history` folder and import again.
+- `dataset_id` is the SHA-256 of one line per imported zip, in name order: name, size, the SHA-256
+  of its contents, lot size and row-rules version. It is empty while any zip is only partly written.
 
 ## Files and tests it touches (listed before building, decision 104)
 

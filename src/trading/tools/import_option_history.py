@@ -4,7 +4,9 @@
 
 For research only (decision 97). The zip is read in place: nothing is extracted, and nothing is
 written beside it. The bars go to the dataset option_history of the market data store, with
-`import.json` beside them naming what made them (`dataset_id`, `excluded`, `row_rules`).
+`import.json` beside them naming what made them (`dataset_id`, `excluded`, `row_rules`, and each
+zip's size, hash and lot size). The lot size is a research assumption of whoever runs this, not an
+exchange fact. A zip already imported is refused if it, the lot size or the row rules differ.
 
 The whole zip is read and checked before anything is written: an expiry the calendar cannot
 explain, columns or file names that are not understood, or a price the store cannot hold refuses
@@ -292,9 +294,10 @@ def _load_record(path: Path) -> dict[str, Any]:
 def _save_record(path: Path, zips: dict[str, Any]) -> None:
     """`dataset_id` is empty while any zip is only partly written."""
     dataset_id = None
-    if all(entry["sha256"] for entry in zips.values()):
+    if all(entry["complete"] for entry in zips.values()):
         lines = "".join(
-            f"{name} {zips[name]['size']} {zips[name]['sha256']}\n" for name in sorted(zips)
+            "{} {size} {sha256} {lot_size} {row_rules}\n".format(name, **zips[name])
+            for name in sorted(zips)
         )
         dataset_id = hashlib.sha256(lines.encode()).hexdigest()
     record = {
@@ -307,6 +310,24 @@ def _save_record(path: Path, zips: dict[str, Any]) -> None:
     new = path.with_name(f"{path.name}.new")
     new.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     os.replace(new, path)
+
+
+def _check_record(zips: dict[str, Any], name: str, expiry: date, made: dict[str, Any]) -> None:
+    """Refuses what would leave the stored data and its record saying different things."""
+    again = "; remove the option_history folder and import again"
+    if any("lot_size" not in entry for entry in zips.values()):
+        raise _Refused("import.json is from an earlier version of this tool" + again)
+    if any(entry["row_rules"] != made["row_rules"] for entry in zips.values()):
+        raise _Refused("the stored data was imported under other row rules" + again)
+    if any(n != name and z["expiry"] == expiry.isoformat() for n, z in zips.items()):
+        raise _Refused("another zip with this expiry is already imported; it would be replaced")
+    before = zips.get(name)
+    if before is None:
+        return
+    if before["sha256"] != made["sha256"]:
+        raise _Refused("the zip has changed since it was imported" + again)
+    if before["lot_size"] != made["lot_size"]:
+        raise _Refused("the zip was imported with another lot size" + again)
 
 
 def _import(path: Path, lot_size: int, allow_shrink: bool, root: Path, show: Show) -> None:
@@ -324,19 +345,19 @@ def _import(path: Path, lot_size: int, allow_shrink: bool, root: Path, show: Sho
     market = root / StorageConfig().market_data
     dataset = market / "bars" / BarDataset.OPTION_HISTORY.value
     zips = _load_record(dataset / _RECORD)
-    if any(name != path.name and z["expiry"] == expiry.isoformat() for name, z in zips.items()):
-        raise _Refused("another zip with this expiry is already imported; it would be replaced")
+    made = {
+        "size": path.stat().st_size,
+        "sha256": _sha256(path),
+        "lot_size": lot_size,
+        "row_rules": ROW_RULES,
+    }
+    _check_record(zips, path.name, expiry, made)
 
     read = _read_zip(path, named, expiry, closes_at)
     days = [d.isoformat() for d in sorted(read.rows)]
-    if set(zips.get(path.name, {}).get("days", ())) - set(days):
-        raise _Refused(
-            "an earlier import of this zip holds days that this one does not; remove the "
-            "option_history folder and import again"
-        )
     records = _synthesised(read, expiry, lot_size)
-    entry = {"size": path.stat().st_size, "sha256": _sha256(path), "expiry": expiry.isoformat()}
-    zips[path.name] = {**entry, "sha256": None, "days": days}
+    entry = {**made, "expiry": expiry.isoformat(), "days": days}
+    zips[path.name] = {**entry, "complete": False}
     _save_record(dataset / _RECORD, zips)
 
     store = ParquetMarketDataStore(market)
@@ -351,7 +372,7 @@ def _import(path: Path, lot_size: int, allow_shrink: bool, root: Path, show: Sho
         )
         written += counts.written
         replaced += counts.replaced
-    zips[path.name] = {**entry, "days": days}
+    zips[path.name] = {**entry, "complete": True}
     _save_record(dataset / _RECORD, zips)
 
     size = sum(

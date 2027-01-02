@@ -85,11 +85,11 @@ def root(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def run(root: Path, path: Path, *extra: str) -> tuple[int, str]:
+def run(root: Path, path: Path, *extra: str, lot: str = "65") -> tuple[int, str]:
     said: list[str] = []
     ticks = iter((100.0, 103.5))
     code = tool.run(
-        [str(path), "--lot-size", "65", *extra],
+        [str(path), "--lot-size", lot, *extra],
         root=root,
         show=said.append,
         timer=lambda: next(ticks),
@@ -327,30 +327,110 @@ def test_the_record_names_what_made_the_data(root: Path) -> None:
         "nifty_future_20260428.csv",
     ]
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    zips = held["zips"]
-    assert zips == {
+    assert held["zips"] == {
         path.name: {
             "size": path.stat().st_size,
             "sha256": digest,
             "expiry": "2031-01-09",
             "days": ["2031-01-08", "2031-01-09"],
+            "lot_size": 65,
+            "row_rules": tool.ROW_RULES,
+            "complete": True,
         }
     }
-    line = f"{path.name} {path.stat().st_size} {digest}\n"
+    line = f"{path.name} {path.stat().st_size} {digest} 65 {tool.ROW_RULES}\n"
     assert held["dataset_id"] == hashlib.sha256(line.encode()).hexdigest()
 
 
-def test_the_dataset_id_covers_every_imported_zip_and_their_contents(root: Path) -> None:
+def test_the_dataset_id_covers_every_imported_zip(root: Path) -> None:
     assert run(root, simple(root))[0] == 0
     one = record(root)["dataset_id"]
     named = date(2031, 1, 23)
     path = make_zip(root, {member(20000, "CE", named): [row(date(2031, 1, 20))]}, named)
     assert run(root, path)[0] == 0
-    two = record(root)["dataset_id"]
-    assert two != one
-    make_zip(root, {member(20000, "CE", named): [row(date(2031, 1, 20), volume="75")]}, named)
+    assert record(root)["dataset_id"] not in (one, None)
+
+
+def another_root(root: Path, name: str) -> Path:
+    """A second repository with the same calendar: a separate store."""
+    folder = root / name / "config" / "calendars"
+    folder.mkdir(parents=True)
+    for file, text in CALENDAR.items():
+        (folder / file).write_text(text, encoding="utf-8")
+    return root / name
+
+
+def test_the_same_zip_with_another_lot_size_or_other_contents_has_another_id(root: Path) -> None:
+    path = simple(root)
+    ids = []
+    for name, lot in (("a", "65"), ("b", "75")):
+        other = another_root(root, name)
+        assert run(other, path, lot=lot)[0] == 0
+        ids.append(record(other)["dataset_id"])
+    changed = make_zip(root, {member(20000, "CE"): [row(DAY1, volume="75")]})
+    other = another_root(root, "c")
+    assert run(other, changed)[0] == 0
+    ids.append(record(other)["dataset_id"])
+    assert len(set(ids)) == 3
+
+
+def test_another_version_of_the_row_rules_gives_another_id(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = simple(root)
+    assert run(another_root(root, "a"), path)[0] == 0
+    monkeypatch.setattr(tool, "ROW_RULES", "made up")
+    assert run(another_root(root, "b"), path)[0] == 0
+    assert record(root / "a")["dataset_id"] != record(root / "b")["dataset_id"]
+
+
+def refused_and_unchanged(root: Path, path: Path, message: str, lot: str = "65") -> None:
+    before = (snapshot(root / "data" / "market"), stored(root, DAY1))
+    code, said = run(root, path, "--allow-shrink", lot=lot)
+    assert code == 1
+    assert message in said
+    assert (snapshot(root / "data" / "market"), stored(root, DAY1)) == before
+
+
+def test_a_repeat_import_with_another_lot_size_is_refused(root: Path) -> None:
+    path = simple(root)
     assert run(root, path)[0] == 0
-    assert record(root)["dataset_id"] != two
+    refused_and_unchanged(root, path, "lot size", lot="75")
+
+
+def test_a_repeat_import_of_a_changed_zip_is_refused(root: Path) -> None:
+    assert run(root, simple(root))[0] == 0
+    # The same rows and days, one value different.
+    changed = make_zip(
+        root,
+        {
+            member(20000, "CE"): [row(DAY1, volume="75"), row(DAY1, "09:16:00"), row(DAY2)],
+            member(20000, "PE"): [row(DAY1)],
+        },
+    )
+    refused_and_unchanged(root, changed, "has changed")
+
+
+def test_an_import_under_other_row_rules_is_refused(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run(root, simple(root))[0] == 0
+    monkeypatch.setattr(tool, "ROW_RULES", "made up")
+    named = date(2031, 1, 23)
+    other = make_zip(root, {member(20000, "CE", named): [row(date(2031, 1, 20))]}, named)
+    refused_and_unchanged(root, other, "row rules")
+
+
+def test_a_record_from_the_first_version_is_refused(root: Path) -> None:
+    path = simple(root)
+    assert run(root, path)[0] == 0
+    held = record(root)
+    zips = held["zips"]
+    assert isinstance(zips, dict)
+    del zips[path.name]["lot_size"]
+    file = root / "data" / "market" / "bars" / "option_history" / "import.json"
+    file.write_text(json.dumps(held), encoding="utf-8")
+    refused_and_unchanged(root, path, "earlier version")
 
 
 def test_a_second_zip_of_the_same_expiry_is_refused(root: Path) -> None:
@@ -364,28 +444,18 @@ def test_a_second_zip_of_the_same_expiry_is_refused(root: Path) -> None:
     assert stored(root, DAY1) == before
 
 
-def test_fewer_rows_than_before_need_allow_shrink(root: Path) -> None:
+def test_fewer_rows_than_are_stored_need_allow_shrink(root: Path) -> None:
     assert run(root, simple(root))[0] == 0
+    # The record is gone and the data is not: only the store can tell.
+    (root / "data" / "market" / "bars" / "option_history" / "import.json").unlink()
     smaller = make_zip(root, {member(20000, "CE"): [row(DAY1), row(DAY2)]})
-    held = record(root)
     code, said = run(root, smaller)
     assert code == 1
     assert "--allow-shrink" in said
-    assert record(root) != held  # the stored data may now be a mixture: the record says so
-    assert record(root)["dataset_id"] is None
+    assert record(root)["dataset_id"] is None  # the stored data may now be a mixture
     code, said = run(root, smaller, "--allow-shrink")
     assert code == 0, said
     assert record(root)["dataset_id"] is not None
-
-
-def test_a_day_that_the_zip_no_longer_has_is_not_left_behind_silently(root: Path) -> None:
-    assert run(root, simple(root))[0] == 0
-    held = record(root)
-    smaller = make_zip(root, {member(20000, "CE"): [row(DAY1)]})
-    code, said = run(root, smaller, "--allow-shrink")
-    assert code == 1
-    assert "holds days" in said
-    assert record(root) == held
 
 
 def test_the_source_folder_is_not_touched(root: Path) -> None:
