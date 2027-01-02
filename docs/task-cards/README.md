@@ -75,15 +75,28 @@ instrument ids, intent ids, and what happens to an open position when features o
 Nothing in Phase 4 sends an order, changes risk limits or the kill switch, reconciles, or reads a
 credential.
 
-## Later cards, drafted early
+## Phase 5 blockers
 
-| Card | Holds | Needs first |
-|---|---|---|
-| P5-2 risk engine (draft) | decision 104 item 5 | P5-1, P5-5; **human review**; before paper |
-| P5-3 order manager (draft) | decision 104 item 5 | P5-1, P5-2; **human review**; before paper |
-| P5-7 option history import (approved) | decisions 97 to 101 and 104 | its contract change; first one weekly zip, measured |
-| P5-8 backtest runner (draft) | fill rule and option data limits | P5-1 to P5-6 |
-| D-1 strike list (approved note) | decision 104 item 2 | none |
+As of 2 January 2027 (decision 112). All cards but P5-7 are drafts; nothing is built. M5: a
+deterministic Supertrend backtest over 6 to 12 months with costs and a full report, at least 10
+trades hand-checked against raw data.
+
+| Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
+|---|---|---|---|---|
+| 1 | P5-1 contract resolver | Phase 4, D-1 | tag limit **unverified** | spot instrument, replay candidates, tie, exits, tag |
+| 2 | P5-5 portfolio and PnL | P5-1; P5-4 for fills | none unverified blocks it | average cost, day PnL |
+| 3 | P5-4 simulated broker | P5-1 | **unverified:** cost rates, freeze quantities, margin, settlement | rates and sources, slippage, margin |
+| 4 | P5-2 risk engine | P5-1, P5-4, P5-5 | **unverified:** freeze quantities, rate limits, margin, auto-square-off | limits, flatten or wait, scope, operator command |
+| 5 | P5-3 order manager | P5-1, P5-2, P5-4, P5-5 | **blocked:** the broker's tag limit is not in the adapter notes | tag, async in replay |
+| 6 | P5-6 reports | P5-3, P5-5 | none | capital base, trade definition |
+| apart | P5-7 option history import (approved) | its contract change | first one weekly zip, measured; disk size and parse time | none |
+| 7 | P5-8 backtest runner | P5-1 to P5-6; P5-7 for real data | **unverified:** run time and memory | mid-day subscription, exit wait, M5 months |
+
+P5-2 and P5-3 share the safety net and the flatten path and are best reviewed together.
+
+**Human review in Phase 5:** all of P5-2 and P5-3; lot size, quantity and exits (P5-1); fill
+bookkeeping and restart (P5-5); fill rules and cost table (P5-4); unpriceable exits and the
+short-strategy refusal (P5-8). Nothing in Phase 5 places a real order or reads a credential.
 
 ## Card template
 

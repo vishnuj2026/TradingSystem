@@ -1,13 +1,33 @@
 # P5-8: Backtest runner
 
-Status: **DRAFT**, not complete. Its limits and fill rule were approved on 2 January 2027
-(decisions 88 and 104). Written early, on 2 January 2027, to hold the
-fill rule below (owner's instruction). The rest is drafted before Phase 5 starts. Nothing is built.
-Needs: P5-1 to P5-6.
+Status: **DRAFT**, for the owner. Its limits and fill rule were approved on 2 January 2027
+(decisions 88 and 104); the rest is not. Nothing is built.
+Needs: P5-1 to P5-6, and P5-7 for a run on the option history.
 
-Scope: see P5-8 in docs/implementation-plan.md, design spec 8 and decisions 74 and 80. The fill
-rule is carried out by the simulated broker (P5-4); this card states it because a backtest on
-stored bars cannot work without it.
+Goal: one command that runs the whole pipeline over stored days, the same way every time, and
+records what it ran on.
+
+Read first: CLAUDE.md; docs/design-spec.md 5.4, 5.14 and 8; decisions 43, 64, 74, 80, 88, 97 to
+102, 104 to 106 and 112; cards D-1, P5-4 and P5-7.
+
+Files to create or change: src/trading/tools/run_backtest.py, core/config.py, app/engine.py,
+feeds/replay.py (see Open), tests/test_run_backtest.py, tests/test_replay.py,
+tests/golden_replay/, config/example-backtest.yaml.
+
+Do not change: contract files.
+
+Requirements:
+- Config names the days, the dataset, the fill delay, slippage and the strategies (decision 80).
+- Builds through `build_engine` only, in backtest, with no credentials. Supplies the portfolio and
+  the option_type lookup, including for synthesised records (decision 112).
+- Instruments and chain as of each day, expired contracts included.
+- Muhurat and drill days are left out, with a switch (decision 74).
+- **2026 is the holdout** (decisions 34 and 64): a run that includes it is refused unless the
+  command says so, and the report records that it did.
+- Writes a manifest: config, dataset_id or snapshot id, excluded files, row rules, strike rule,
+  lot size policy, calendar and code versions.
+- A run with a disabled strategy goes to the end and is marked FAILED (decision 105).
+- The refusals for short strategies below.
 
 ## Fills on stored bars
 
@@ -67,12 +87,32 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
 - Before 2024 the next expiry has no data on an expiry day: the report lists the days on which the
   expiry-day rule could not be tested (decision 102).
 
-## Open
+## Acceptance tests (made-up data)
 
-- **Option prices.** Stored history holds NIFTY50, INDIAVIX and SENSEX only, no option bars. An
-  option cannot be filled until P5-7 (and A-1, D-1) gives option bars or modelled prices, which are
-  labelled approximate.
-- `OrderIntent` has `limit_price` but no trigger price, so a STOP order cannot be expressed. Adding
-  one is a contract change, not in v1.
-- A config field that names the days and the dataset of a run (decision 80).
-- The switch for Muhurat and drill days (decision 74).
+- A golden replay: one made-up day gives identical bars, features, intents, orders, fills and
+  report twice.
+- A bar replay: never a fill on the signal bar; a contract chosen mid-day fills on its next bar.
+- The left-out days, the holdout refusal, the short-strategy refusal and the FAILED mark.
+- The manifest holds every field above.
+
+Milestone M5 is the owner's run: 6 to 12 months of the Supertrend with costs and the full report,
+at least 10 trades hand-checked against the raw data. Agents do not run it on the stored data.
+
+Unverified: the option data's provenance and terms; run time and memory over many days (card
+P5-7: `read_bars` reads every partition of a day).
+
+Human review: the fills, unpriceable exits and the refusals.
+
+## Open, for the owner
+
+1. **Bars of a contract chosen during the day.** Today the replay delivers a new subscription only
+   from the next day (decision 80), so a new entry could not fill. Proposed: a subscription takes
+   effect at once, delivering only bars that end after it. The other ways are to subscribe every
+   candidate from the start (large) or to let the simulated broker read the store.
+2. How long an exit waits for a bar before it is unpriceable (decision 99).
+3. Which 6 to 12 months M5 uses (proposed: within 2024, inside the develop years).
+4. Option prices come from P5-7 only; modelled prices are not planned. Without it only made-up
+   data can be run.
+5. `OrderIntent` has `limit_price` but no trigger price, so a STOP cannot be expressed in v1.
+
+Done when: pytest, ruff and mypy are clean, and the summary lists anything needing human review.
