@@ -4,7 +4,13 @@
 
 Builds 5m bars from the stored 1m bars of the last regular sessions with the hub's own bar builder
 and counts the bars on which the two forms differ. Muhurat and drill days are left out (decision
-86). It does not compare with the reference in `tests/`. Printed: counts only, never a price. It
+86). It does not compare with the reference in `tests/`.
+
+It also reports how much the warm-up length matters (card P3-4): on how many 5m bars of a day
+supertrend(10,3), started on only the last N bars before the day, has another trend than when it
+runs through all of them. That does not change the exit code.
+
+Printed: counts only, never a price. It
 reads the market data store and the calendar; no credentials, no network.
 """
 
@@ -35,6 +41,7 @@ from trading.storage.sqlite import StorageError
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 FIVE = Timeframe("5m")
+WARMUPS = (50, 100, 200, 500)
 
 Values = list[Mapping[str, FeatureValue]]
 
@@ -45,6 +52,24 @@ class Report:
     left_out: int  # stored days with no regular session
     bars: int  # 5m
     differences: Mapping[str, int]  # feature -> bars on which the two forms differ
+    warmups: Mapping[int, tuple[int, int]]  # length -> (bars with another trend, bars compared)
+
+
+def warm_up_differences(days: Sequence[Sequence[BarEvent]], length: int) -> tuple[int, int]:
+    """Over the days with `length` bars before them, oldest day first."""
+    bars = [bar for day in days for bar in day]
+    through = supertrend_series(bars, 10, Decimal(3))
+    start = differ = compared = 0
+    for day in days:
+        end = start + len(day)
+        if start >= length:
+            fresh = supertrend_series(bars[start - length : end], 10, Decimal(3))[length:]
+            differ += sum(
+                a["trend"] != b["trend"] for a, b in zip(fresh, through[start:end], strict=True)
+            )
+            compared += len(day)
+        start = end
+    return differ, compared
 
 
 def _five_minute(session: TradingSession, minutes: Sequence[BarEvent]) -> list[BarEvent]:
@@ -72,6 +97,7 @@ def check(
     instrument_id: InstrumentId,
     exchange: str,
     days: int,
+    warmups: Sequence[int] = WARMUPS,
 ) -> Report:
     taken: list[list[BarEvent]] = []  # newest day first
     left_out = 0
@@ -102,7 +128,9 @@ def check(
         label: sum(a != b for a, b in zip(one_by_one[label], values, strict=True))
         for label, values in series.items()
     }
-    return Report(len(taken), left_out, len(bars), differences)
+    oldest_first = taken[::-1]
+    by_length = {length: warm_up_differences(oldest_first, length) for length in warmups}
+    return Report(len(taken), left_out, len(bars), differences, by_length)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -133,6 +161,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"{report.days} days, {report.bars} 5m bars; {report.left_out} stored days left out")
     for label, count in report.differences.items():
         print(f"{label}: {count} bars differ")
+    for length, (differ, compared) in report.warmups.items():
+        print(f"warm-up {length}: trend differs on {differ} of {compared} 5m bars")
     return 1 if any(report.differences.values()) else 0
 
 

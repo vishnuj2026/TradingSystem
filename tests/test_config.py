@@ -190,3 +190,14 @@ def test_the_hub_settings_have_defaults_and_can_be_set() -> None:
 def test_an_impossible_hub_setting_is_refused(line: str) -> None:
     with pytest.raises(ConfigError, match="hub"):
         parse_config(MINIMAL + f"hub:\n  {line}\n")
+
+
+def test_the_warm_up_length_has_a_default_and_can_be_set() -> None:
+    assert parse_config(MINIMAL).features.warmup_bars == 500
+    assert parse_config(MINIMAL + "features:\n  warmup_bars: 20\n").features.warmup_bars == 20
+
+
+@pytest.mark.parametrize("line", ["warmup_bars: 0", "warmup_bars: 1.5", "surprise: 1"])
+def test_an_impossible_feature_setting_is_refused(line: str) -> None:
+    with pytest.raises(ConfigError, match="features"):
+        parse_config(MINIMAL + f"features:\n  {line}\n")

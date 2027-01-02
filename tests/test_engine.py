@@ -9,13 +9,14 @@ import subprocess
 import sys
 import threading
 from collections.abc import Iterator, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.test_parquet import SPOT, record
 from trading.app import cli
 from trading.app.engine import Engine, RunStatus, build_engine, log_file_path
 from trading.app.fakes import FAKE_INSTRUMENT, FAKE_START, FakeNotifier, fake_ticks
@@ -26,13 +27,25 @@ from trading.core.config import RunConfig, load_config
 from trading.core.events import (
     BarEvent,
     Event,
+    FeatureEvent,
     KillSwitchTriggered,
     SystemAlert,
     TickEvent,
 )
 from trading.core.log_setup import configure_logging
-from trading.core.models import InstrumentRecord
-from trading.core.types import InstrumentKind, Mode, Severity, Timeframe, cash_id
+from trading.core.models import InstrumentRecord, StoredBar
+from trading.core.types import (
+    BarDataset,
+    BrokerName,
+    InstrumentKind,
+    Mode,
+    Need,
+    Severity,
+    Timeframe,
+    cash_id,
+    feature_key,
+)
+from trading.storage.parquet import ParquetMarketDataStore
 from trading.storage.sqlite import SqliteInstrumentStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -581,3 +594,148 @@ def test_heartbeats_are_informational() -> None:
     assert {e.severity for e in engine.journal.events if isinstance(e, SystemAlert)} == {
         Severity.INFO
     }
+
+
+# --- The order at start: stored history, journal, warm-up, feed (card P3-4) ------------------
+
+SESSIONS = """
+kind: sessions
+version: "1"
+exchange: NSE
+covers: {from: 2031-01-01, to: 2031-12-31}
+weekend: [saturday, sunday]
+regular: {open: "09:15", close: "15:30"}
+holidays: []
+special_sessions:
+  - {date: 2031-01-02, kind: muhurat, open: "18:00", close: "19:00"}
+"""
+WED, MUHURAT_DAY, FRI, MON = (date(2031, 1, d) for d in (1, 2, 3, 6))
+ID = SPOT.instrument_id
+M1, M5 = Timeframe("1m"), Timeframe("5m")
+NEEDS = (Need(ID, M1, ("sma(3)",)), Need(ID, M5, ("sma(2)",)))
+FAST, SLOW = feature_key(ID, M1, "sma(3)"), feature_key(ID, M5, "sma(2)")
+
+
+def moment(day: date, hour: int, minute: int, second: int = 0) -> datetime:
+    return datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=EXCHANGE_TZ)
+
+
+def stored_day(day: date, count: int, first: datetime) -> list[StoredBar]:
+    out = []
+    for n in range(count):
+        close = Decimal(20000 + day.day * 10 + n % 31)
+        start = first + timedelta(minutes=n)
+        end = start + timedelta(minutes=1)
+        bar = BarEvent(
+            ts=end, instrument_id=ID, timeframe=M1, open=close, high=close + 3, low=close - 2,
+            close=close, volume=0, start_ts=start, end_ts=end, source=BrokerName("alpha"),
+        )
+        out.append(StoredBar(bar, frozenset({BrokerName("alpha")})))
+    return out
+
+
+def history_store(tmp_path: Path) -> ParquetMarketDataStore:
+    store = ParquetMarketDataStore(tmp_path / "market")
+    instruments = {ID: record("SPOT", kind=InstrumentKind.IDX)}
+    for day, count, opens in (
+        (WED, 375, moment(WED, 9, 15)),
+        (MUHURAT_DAY, 60, moment(MUHURAT_DAY, 18, 0)),
+        (FRI, 375, moment(FRI, 9, 15)),
+    ):
+        bars = stored_day(day, count, opens)
+        store.write_bars(BarDataset.BROKER_HISTORY, day, bars, instruments)
+    return store
+
+
+def minute_ticks(first: datetime, minutes: int) -> list[TickEvent]:
+    out = []
+    for n in range(minutes):
+        ts = first + timedelta(minutes=n, seconds=10)
+        price = Decimal(20500 + n % 13)
+        out.append(
+            TickEvent(
+                ts=ts, instrument_id=ID, price=price, volume_delta=1, recv_ts=ts,
+                source=BrokerName("replay"),
+            )
+        )
+    return out
+
+
+def with_features(
+    tmp_path: Path,
+    ticks: list[TickEvent],
+    *,
+    warmup: int = 100,
+    needs: Sequence[Need] = NEEDS,
+    **more: Any,
+) -> tuple[Engine, list[FeatureEvent]]:
+    folder = tmp_path / "calendars"
+    folder.mkdir(exist_ok=True)
+    (folder / "sessions-NSE.yaml").write_text(SESSIONS, encoding="utf-8")
+    settings = config(calendar_dir=str(folder), features={"warmup_bars": warmup})
+    built = build_engine(settings, ticks=ticks, needs=needs, **more)
+    events: list[FeatureEvent] = []
+    built.bus.subscribe(FeatureEvent, events.append, critical=False)
+    return built, events
+
+
+def test_stored_history_has_the_features_ready_at_the_first_bar_of_the_day(
+    tmp_path: Path,
+) -> None:
+    engine, events = with_features(
+        tmp_path, minute_ticks(moment(MON, 9, 15), 7), history=history_store(tmp_path)
+    )
+    engine.start()
+    assert engine.status is RunStatus.FINISHED
+    first = events[0]
+    assert (first.bar.timeframe, first.bar.start_ts) == (M1, moment(MON, 9, 15))
+    assert first.ready[FAST] and first.values[FAST]["bars_since_gap"] > 0
+    [slow] = [e for e in events if e.bar.timeframe == M5]
+    friday_close = engine.hub.bars(ID, M5, 2)[0].close
+    assert slow.ready[SLOW]
+    assert slow.values[SLOW]["value"] == (friday_close + slow.bar.close) / 2
+    # 100 bars of 5m reach back past the Muhurat day, which is in no warm-up.
+    days = {b.start_ts.astimezone(EXCHANGE_TZ).date() for b in engine.hub.bars(ID, M5, 500)}
+    assert days == {WED, FRI, MON}
+
+
+def test_without_stored_history_nothing_is_ready_at_the_start(tmp_path: Path) -> None:
+    engine, events = with_features(tmp_path, minute_ticks(moment(MON, 9, 15), 7))
+    engine.start()
+    assert events and not any(any(e.ready.values()) for e in events)
+
+
+def test_a_warm_up_longer_than_the_hub_keeps_refuses_startup(tmp_path: Path) -> None:
+    with pytest.raises(ProfileError, match="closed_bars"):
+        with_features(tmp_path, minute_ticks(moment(MON, 9, 15), 2), warmup=501)
+
+
+@pytest.mark.parametrize(
+    "need", [Need(ID, M5, ("surprise(3)",)), Need(ID, Timeframe("1w"), ("sma(3)",))]
+)
+def test_a_need_that_cannot_be_met_refuses_startup(tmp_path: Path, need: Need) -> None:
+    with pytest.raises(ProfileError):
+        with_features(tmp_path, minute_ticks(moment(MON, 9, 15), 2), needs=(need,))
+
+
+def test_a_restart_mid_day_marks_the_first_bar_after_the_hole(tmp_path: Path) -> None:
+    store = history_store(tmp_path)
+    journal = tmp_path / "journal"
+    journal.mkdir()
+    first, _ = with_features(
+        tmp_path, minute_ticks(moment(MON, 9, 15), 26), history=store, journal_dir=journal
+    )
+    first.start()
+    back = moment(MON, 9, 47)
+    second, events = with_features(
+        tmp_path,
+        minute_ticks(back, 15),
+        history=store,
+        journal_dir=journal,
+        resume_at=back,
+    )
+    second.start()
+    assert all(all(e.ready.values()) for e in events)
+    for timeframe, key in ((M1, FAST), (M5, SLOW)):
+        since = [e.values[key]["bars_since_gap"] for e in events if e.bar.timeframe == timeframe]
+        assert len(since) >= 2 and since == list(range(len(since)))

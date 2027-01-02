@@ -432,3 +432,87 @@ def test_a_pause_takes_no_ticks_and_ends_the_bars_before_it() -> None:
     rig.run_to(at(11, 36))
     assert rig.names()[2:] == [(A, M1, at(11, 31)), (A, M5, at(11, 35))]
     assert [b.start_ts for b in rig.published[2:]] == [at(11, 30), at(11, 30)]
+
+
+# --- Stored history (card P3-4) --------------------------------------------------------------
+
+EARLIER = date(2026, 12, 31)
+YESTERDAY = date(2027, 1, 1)
+
+
+def minute(day: date, hour: int, at_minute: int, close: str = "100") -> BarEvent:
+    start = at(hour, at_minute, day=day)
+    end = start + timedelta(minutes=1)
+    price = Decimal(close)
+    return BarEvent(
+        ts=end, instrument_id=A, timeframe=M1, open=price, high=price, low=price, close=price,
+        volume=1, start_ts=start, end_ts=end,
+    )
+
+
+def two_days() -> list[BarEvent]:
+    return [
+        *(minute(EARLIER, 15, m, str(100 + m)) for m in range(18, 30)),
+        *(minute(YESTERDAY, 9, m, str(200 + m)) for m in range(15, 27)),
+    ]
+
+
+def test_history_is_held_as_a_replay_of_those_days_would_be_and_publishes_nothing() -> None:
+    kept: list[ClosedBar] = []
+    rig = Rig()
+    rig.hub = MarketDataHub(
+        rig.clock, rig.bus, HubConfig(), session_for, on_closed=kept.append
+    )
+    published: list[BarEvent] = []
+    rig.bus.subscribe(BarEvent, published.append)
+    rig.hub.register_need(A, M5)
+    rig.hub.load_history(two_days())
+    rig.bus.dispatch_pending()
+    assert published == [] and kept == []
+
+    replayed: list[BarEvent] = []
+    for day in (EARLIER, YESTERDAY):
+        other = Rig(at(9, 0, day=day))
+        other.hub.register_need(A, M5)
+        other.bus.subscribe(BarEvent, replayed.append)
+        for each in two_days():
+            if each.start_ts.astimezone(EXCHANGE_TZ).date() == day:
+                other.clock.advance_to(each.end_ts)
+                other.bus.dispatch_pending()
+                other.hub.on_bar(each)
+        other.clock.advance_to(at(15, 31, day=day))
+        other.bus.dispatch_pending()
+    for timeframe in (M1, M5):
+        assert list(rig.hub.bars(A, timeframe, 100)) == [
+            b for b in replayed if b.timeframe == timeframe
+        ]
+
+
+def test_history_of_today_or_out_of_order_is_refused() -> None:
+    with pytest.raises(ValueError):
+        Rig().hub.load_history([minute(DAY, 9, 15)])
+    with pytest.raises(ValueError):
+        Rig().hub.load_history([minute(YESTERDAY, 9, 15), minute(EARLIER, 9, 15)])
+
+
+def test_history_out_of_hours_or_without_a_price_is_counted_and_left_out() -> None:
+    rig = Rig()
+    rig.hub.load_history(
+        [minute(YESTERDAY, 9, 0), minute(YESTERDAY, 9, 15, "0"), minute(YESTERDAY, 9, 16)]
+    )
+    assert (rig.hub.out_of_session_bars, rig.hub.bad_price_bars) == (1, 1)
+    assert len(rig.hub.bars(A, M1, 10)) == 1
+
+
+def test_history_comes_before_anything_live_and_only_once() -> None:
+    ticked = Rig()
+    ticked.hub.on_tick(tick(at(9, 16)))
+    restored = Rig()
+    restored.hub.restore([], [], at(9, 30))
+    loaded = Rig()
+    loaded.hub.load_history([minute(YESTERDAY, 9, 15)])
+    for rig in (ticked, restored, loaded):
+        with pytest.raises(RuntimeError):
+            rig.hub.load_history([minute(YESTERDAY, 9, 16)])
+    with pytest.raises(ValueError):
+        loaded.hub.register_need(A, M5)

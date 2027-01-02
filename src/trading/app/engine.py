@@ -4,8 +4,10 @@ One thing is built so far: a backtest with no real strategy. A ReplayFeed drives
 that a timer fires at its simulated time and before a later event. It replays ticks (fake ones by
 default, or recorded days) through the bus, or stored 1m bars into the hub.
 
-With a journal folder, ticks are journaled, and start() first restores the hub from what the
-folder holds for today, before any strategy sees a tick.
+start() goes in this order (card P3-4): the stored 1m bars of earlier sessions are read and given
+to the hub; the hub restores today's journal, if there is a journal folder; the feature engine
+warms up from the hub's closed bars; only then does the feed start. So no strategy sees anything
+before that is done.
 
 A critical fault, or the kill switch, stops the run and tells the owner. Nothing calls
 reset_fault() here: a backtest with a fault ends FAILED (decision 21).
@@ -15,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -43,12 +45,23 @@ from trading.core.calendar import CalendarError, load_calendar
 from trading.core.clock import EXCHANGE_TZ, RealClock, SimClock
 from trading.core.config import HubConfig, RunConfig
 from trading.core.events import BarEvent, Event, KillSwitchTriggered, SystemAlert, TickEvent
-from trading.core.interfaces import Calendar, Clock
+from trading.core.interfaces import Calendar, Clock, MarketDataStore
 from trading.core.log_setup import make_run_id
 from trading.core.models import TradingSession
-from trading.core.types import InstrumentId, Mode, Severity
+from trading.core.types import (
+    BarDataset,
+    InstrumentId,
+    Mode,
+    Need,
+    SessionKind,
+    Severity,
+    Timeframe,
+)
+from trading.features.base import FeatureError
+from trading.features.engine import FeatureEngine, SessionFor
+from trading.features.registry import FeatureRegistry
 from trading.feeds.replay import ReplayError, ReplayFeed, ReplaySource, tick_events
-from trading.hub.bar_builder import MINUTE_BARS
+from trading.hub.bar_builder import MINUTE_BARS, BarBuilder, bar_end
 from trading.hub.hub import MarketDataHub
 from trading.hub.journal import FileJournal, JournalError
 from trading.storage.sqlite import SqliteInstrumentStore, StorageError
@@ -90,6 +103,10 @@ class Engine:
         hub_settings: HubConfig,
         journal_dir: Path | None,
         resume_at: datetime | None,
+        registry: FeatureRegistry | None,
+        warmup_bars: int,
+        history: MarketDataStore | None,
+        history_dataset: BarDataset,
     ) -> None:
         self.run_id = run_id
         self.log_file = log_file
@@ -114,9 +131,29 @@ class Engine:
         def session_for(_instrument: InstrumentId, day: date) -> TradingSession | None:
             return calendar.session(REPLAY_EXCHANGE, day)
 
+        self._session_for: SessionFor = session_for
+        self._history = history
+        self._history_dataset = history_dataset
         self.hub = MarketDataHub(self.clock, self.bus, hub_settings, session_for)
         for instrument in self._instruments:
             self.hub.register_need(instrument, MINUTE_BARS)
+        self.features: FeatureEngine | None = None
+        if registry is not None:
+            for instrument, timeframe in registry.series:
+                try:
+                    self.hub.register_need(instrument, timeframe)
+                except ValueError as error:
+                    raise ProfileError(f"a strategy needs bars the hub cannot build: {error}") \
+                        from None
+            self.features = FeatureEngine(
+                registry, self.bus, session_for, warmup_bars=warmup_bars
+            )
+            for (_, timeframe), bars in self.features.targets.items():
+                if bars > hub_settings.closed_bars:
+                    raise ProfileError(
+                        f"warm-up of a {timeframe} series needs {bars} bars, and the hub keeps "
+                        f"{hub_settings.closed_bars} (hub.closed_bars)"
+                    )
         self.feed = ReplayFeed(
             source,
             self.clock,
@@ -134,6 +171,8 @@ class Engine:
             self.bus.subscribe(TickEvent, self.tick_journal.append, critical=True)
         # Before the strategies, so that they see the tick's data in the hub.
         self.bus.subscribe(TickEvent, self.hub.on_tick, critical=True)
+        if self.features is not None:
+            self.bus.subscribe(BarEvent, self.features.on_bar, critical=False)
         self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
 
     def start(self) -> None:
@@ -143,7 +182,9 @@ class Engine:
         self.status = RunStatus.RUNNING
         self.clock.call_at(self.clock.now() + _HEARTBEAT, self._heartbeat)
         try:
+            self._load_history()
             self._restore()
+            self._warm_up()
             asyncio.run(self._replay())
         except Exception:
             self.status = RunStatus.FAILED
@@ -170,6 +211,51 @@ class Engine:
     def _running(self) -> bool:
         # A method, because mypy would otherwise assume a handler cannot change the status.
         return self.status is RunStatus.RUNNING
+
+    def _load_history(self) -> None:
+        """Give the hub the stored 1m bars of the regular sessions before today, as far back as
+        the longest warm-up needs. Muhurat and drill days are in no warm-up.
+        """
+        store, features = self._history, self.features
+        if store is None or features is None:
+            return
+        today = self.clock.now().astimezone(EXCHANGE_TZ).date()
+        missing = dict(features.targets)  # series -> bars still to find
+        instruments = frozenset(instrument for instrument, _ in missing)
+        higher = tuple({timeframe for _, timeframe in missing})
+        days: list[list[BarEvent]] = []
+        for day in reversed(store.trade_dates(self._history_dataset)):
+            if not any(count > 0 for count in missing.values()):
+                break
+            if day >= today:
+                continue
+            try:
+                sessions = {i: self._session_for(i, day) for i in instruments}
+            except CalendarError:  # older than the calendar covers
+                break
+            stored = store.read_bars(self._history_dataset, day, instruments, MINUTE_BARS)
+            usable: list[BarEvent] = []
+            builders: dict[TradingSession, BarBuilder] = {}
+            for bar in (s.bar for s in stored):
+                session = sessions[bar.instrument_id]
+                if session is None or session.kind is not SessionKind.REGULAR:
+                    continue
+                if not _is_minute_of(session, bar):
+                    continue
+                usable.append(bar)
+                builder = builders.get(session)
+                if builder is None:
+                    builder = builders[session] = BarBuilder(session, higher)
+                _count(missing, (c.bar for c in builder.on_bar(bar)))
+            for session, builder in builders.items():
+                _count(missing, (c.bar for c in builder.close_due(session.close)))
+            days.append(usable)
+        self.hub.load_history(bar for usable in reversed(days) for bar in usable)
+
+    def _warm_up(self) -> None:
+        if self.features is not None:
+            today = self.clock.now().astimezone(EXCHANGE_TZ).date()
+            self.features.warm_up(self.hub.bars, today=today)
 
     def _restore(self) -> None:
         """Give the hub back what the journal holds for today. Nothing is published."""
@@ -263,6 +349,20 @@ class Engine:
             _log.critical("the notifier failed: the owner has not been told", exc_info=True)
 
 
+def _is_minute_of(session: TradingSession, bar: BarEvent) -> bool:
+    try:
+        return bar.end_ts == bar_end(bar.start_ts, MINUTE_BARS, session)
+    except ValueError:
+        return False
+
+
+def _count(missing: dict[tuple[InstrumentId, Timeframe], int], bars: Iterable[BarEvent]) -> None:
+    for bar in bars:
+        series = (bar.instrument_id, bar.timeframe)
+        if series in missing:
+            missing[series] -= 1
+
+
 def log_file_path(config: RunConfig, run_id: str) -> Path | None:
     """Live and record also log to a file in their storage folder; the others do not."""
     if config.mode in (Mode.LIVE, Mode.RECORD):
@@ -281,6 +381,9 @@ def build_engine(
     wall_clock: Clock | None = None,
     journal_dir: Path | None = None,
     resume_at: datetime | None = None,
+    needs: Sequence[Need] = (),
+    history: MarketDataStore | None = None,
+    history_dataset: BarDataset = BarDataset.BROKER_HISTORY,
 ) -> Engine:
     """Check the profile, then build the engine for it. Raises ProfileError and builds nothing.
 
@@ -289,6 +392,9 @@ def build_engine(
     Phase 0 fakes; `wall_clock`, which says what today is, to the real clock. Without
     `journal_dir` nothing is written. `resume_at` is when a restarted run came back, if that is not
     the time of its first event.
+
+    `needs` are the bars and features that strategies will ask for; with none there is no feature
+    engine. `history` holds the stored 1m bars of earlier days that warm it up.
     """
     check_profile(config, confirm_live=confirm_live)
     if config.mode is not Mode.BACKTEST:
@@ -308,6 +414,10 @@ def build_engine(
         instruments = tuple(dict.fromkeys(t.instrument_id for t in given))
     elif ticks is not None or not instruments:
         raise ProfileError("a replay source takes the instruments to subscribe, and no ticks")
+    try:
+        registry = FeatureRegistry(needs) if needs else None
+    except FeatureError as error:
+        raise ProfileError(f"{config.mode} cannot start: {error}") from None
     run_id = _new_run_id(config.mode)
     return Engine(
         run_id=run_id,
@@ -319,6 +429,10 @@ def build_engine(
         hub_settings=config.hub,
         journal_dir=journal_dir,
         resume_at=resume_at,
+        registry=registry,
+        warmup_bars=config.features.warmup_bars,
+        history=history,
+        history_dataset=history_dataset,
     )
 
 

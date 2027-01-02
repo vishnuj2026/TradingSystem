@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -95,7 +97,8 @@ def test_prints_counts_and_no_price(
     printed = capsys.readouterr().out
     assert "2 days, 150 5m bars" in printed
     assert "sma(20): 0 bars differ" in printed
-    assert "200" not in printed.replace("sma(20)", "").replace("ema(20)", "")
+    assert "warm-up 50: trend differs on" in printed
+    assert re.search(r"\d{5}", printed) is None  # every made-up price has five digits
 
 
 def test_a_difference_is_counted_and_fails(
@@ -108,6 +111,36 @@ def test_a_difference_is_counted_and_fails(
     monkeypatch.setattr(check_features, "REPOSITORY", root)
     assert check_features.main(["--instrument", SPOT.instrument_id]) == 1
     assert "sma(20): 131 bars differ" in capsys.readouterr().out
+
+
+def test_reports_how_often_a_warm_up_gives_another_trend(root: Path) -> None:
+    found = check_features.check(
+        ParquetMarketDataStore(root / "data" / "market"),
+        load_calendar(root / "config" / "calendars"),
+        SPOT.instrument_id,
+        "NSE",
+        250,
+        warmups=(75, 1000),
+    )
+    # Monday is all there is before Tuesday, so 75 bars of warm-up are the whole run.
+    assert found.warmups == {75: (0, 75), 1000: (0, 0)}
+
+
+def flat_or_rising(day: date, closes: Sequence[int]) -> list[BarEvent]:
+    bars = []
+    for stored, price in zip(minutes(day, len(closes)), closes, strict=True):
+        close = Decimal(price)
+        bars.append(replace(stored.bar, open=close, high=close + 1, low=close - 1, close=close))
+    return bars
+
+
+def test_a_short_warm_up_that_misses_the_rise_has_another_trend() -> None:
+    rising = [20000 + 10 * n for n in range(30)]
+    flat = [rising[-1]] * 40
+    days = [flat_or_rising(MON, rising + flat), flat_or_rising(TUE, flat[:10])]
+    differ, compared = check_features.warm_up_differences(days, 20)
+    assert compared == 10 and differ == 10
+    assert check_features.warm_up_differences(days, 70) == (0, 10)
 
 
 def test_nothing_stored_is_an_error(

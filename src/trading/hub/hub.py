@@ -13,6 +13,9 @@ Only ticks of the clock's day and inside their exchange's session are served. Th
 counted and dropped; the journal has them. Every structure is bounded by the number of
 instruments and the configured sizes.
 
+Before anything else, `load_history` can take the 1m bars of earlier days, for warm-up (card
+P3-4). They are kept like any closed bar, and nothing is published.
+
 After a restart, `restore` runs the journaled ticks through the same code before anything else
 happens. It publishes nothing, since those bars are history and no one may trade on them again.
 Each tick first closes the bars a timer would have closed by the time it arrived. A bar that
@@ -92,6 +95,8 @@ class MarketDataHub(MarketDataView):
         self._timed_to: datetime | None = None  # the last one a timer has closed
         self._gaps: list[tuple[datetime, datetime]] = []  # when the process was down, one a restart
         self._restoring = False
+        self._live = False  # a tick, a bar or a restore has arrived
+        self._history = False  # load_history has run
 
         self.out_of_session_ticks = 0
         self.bad_price_ticks = 0
@@ -116,8 +121,10 @@ class MarketDataHub(MarketDataView):
         """Instruments may be added at any time, timeframes only before the first tick."""
         timeframe_length(timeframe)
         if timeframe != MINUTE_BARS and timeframe not in self._timeframes:
-            if self._day is not None:
-                raise ValueError("register every higher timeframe before the first tick")
+            if self._day is not None or self._history:
+                raise ValueError(
+                    "register every higher timeframe before the first tick or bar of history"
+                )
             self._timeframes.add(timeframe)
         self._needed.add(instrument_id)
 
@@ -127,6 +134,52 @@ class MarketDataHub(MarketDataView):
         if new:
             await feed.subscribe(new)
             self._subscribed.update(new)
+
+    # --- Stored history ---------------------------------------------------------------------
+
+    def load_history(self, bars: Iterable[BarEvent]) -> None:
+        """Take the 1m bars of days before the clock's day, oldest day first, and build the
+        higher timeframes from them. They are held like any closed bar; nothing is published and
+        `on_closed` is not called. Once, before the first tick, bar or `restore`.
+        """
+        if self._live or self._history:
+            raise RuntimeError("history is loaded once, before anything live or restored")
+        self._history = True
+        today = self._clock.now().astimezone(EXCHANGE_TZ).date()
+        day: date | None = None
+        builders: dict[TradingSession, BarBuilder] = {}
+        closed: list[ClosedBar] = []
+
+        def finish() -> None:
+            for session, builder in builders.items():
+                closed.extend(builder.close_due(session.close))
+                self._late_bars_before_today += builder.late_bars
+            for item in _in_order(closed):
+                self._keep(item.bar)
+            builders.clear()
+            closed.clear()
+
+        for bar in bars:
+            if bar.timeframe != MINUTE_BARS:
+                raise ValueError("the hub takes 1m bars only")
+            if not _priced(bar):
+                self.bad_price_bars += 1
+                continue
+            its_day = bar.start_ts.astimezone(EXCHANGE_TZ).date()
+            if its_day >= today or (day is not None and its_day < day):
+                raise ValueError("history is of earlier days, oldest day first")
+            if its_day != day:
+                finish()
+                day = its_day
+            session = self._session_for(bar.instrument_id, its_day)
+            if session is None or not _is_minute_of(session, bar):
+                self.out_of_session_bars += 1
+                continue
+            builder = builders.get(session)
+            if builder is None:
+                builder = builders[session] = BarBuilder(session, tuple(self._timeframes))
+            closed.extend(builder.on_bar(bar))
+        finish()
 
     # --- Restart ----------------------------------------------------------------------------
 
@@ -144,6 +197,7 @@ class MarketDataHub(MarketDataView):
         """
         if self._day is not None:
             raise RuntimeError("the hub can only be restored before its first tick")
+        self._live = True
         self._gaps = list(gaps)
         heard: datetime | None = None
         self._restoring = True
@@ -176,6 +230,7 @@ class MarketDataHub(MarketDataView):
     # --- Ticks ------------------------------------------------------------------------------
 
     def on_tick(self, tick: TickEvent) -> None:
+        self._live = True
         if not (tick.price.is_finite() and tick.price > 0):
             self.bad_price_ticks += 1
             return
@@ -239,8 +294,8 @@ class MarketDataHub(MarketDataView):
         """
         if bar.timeframe != MINUTE_BARS:
             raise ValueError("the hub takes 1m bars only")
-        prices = (bar.open, bar.high, bar.low, bar.close)
-        if not all(price.is_finite() and price > 0 for price in prices):
+        self._live = True
+        if not _priced(bar):
             self.bad_price_bars += 1
             return
         day = bar.start_ts.astimezone(EXCHANGE_TZ).date()
@@ -284,23 +339,22 @@ class MarketDataHub(MarketDataView):
             self._close_at(min(_boundary_after(s, boundary) for s in waiting))
 
     def _publish(self, closed: Iterable[ClosedBar]) -> None:
-        ordered = sorted(
-            closed,
-            key=lambda c: (c.bar.end_ts, timeframe_length(c.bar.timeframe), c.bar.instrument_id),
-        )
-        for item in ordered:
+        for item in _in_order(closed):
             bar = item.bar
             if self._broken(bar):
                 continue
-            kept = self._bars.get((bar.instrument_id, bar.timeframe))
-            if kept is None:
-                kept = deque(maxlen=self._bars_size)
-                self._bars[bar.instrument_id, bar.timeframe] = kept
-            kept.append(bar)
+            self._keep(bar)
             if self._on_closed is not None:
                 self._on_closed(item)
             if not self._restoring:
                 self._bus.publish(bar)
+
+    def _keep(self, bar: BarEvent) -> None:
+        kept = self._bars.get((bar.instrument_id, bar.timeframe))
+        if kept is None:
+            kept = deque(maxlen=self._bars_size)
+            self._bars[bar.instrument_id, bar.timeframe] = kept
+        kept.append(bar)
 
     def _broken(self, bar: BarEvent) -> bool:
         """Whether the process was down for part of the bar's time."""
@@ -335,6 +389,18 @@ class MarketDataHub(MarketDataView):
         if not 0 < bid <= ask:
             return None
         return (bid + ask) / 2
+
+
+def _in_order(closed: Iterable[ClosedBar]) -> list[ClosedBar]:
+    """Publish order: by end, then the shorter timeframe, then the instrument."""
+    return sorted(
+        closed,
+        key=lambda c: (c.bar.end_ts, timeframe_length(c.bar.timeframe), c.bar.instrument_id),
+    )
+
+
+def _priced(bar: BarEvent) -> bool:
+    return all(p.is_finite() and p > 0 for p in (bar.open, bar.high, bar.low, bar.close))
 
 
 def _is_minute_of(session: TradingSession, bar: BarEvent) -> bool:

@@ -61,6 +61,14 @@ class HubConfig(_Model):
     quote_max_age_ms: Annotated[int, Field(gt=0)] = 5000  # for a mid price
 
 
+class FeatureConfig(_Model):
+    """Feature engine (card P3-4, decision 86)."""
+
+    # A series is warmed with this many bars, or more if a feature needs more. Not more than
+    # hub.closed_bars.
+    warmup_bars: Annotated[int, Field(gt=0, le=100_000)] = 500
+
+
 class StrategyConfig(_Model):
     id: Name
     type: Name
@@ -82,6 +90,7 @@ class RunConfig(_Model):
     storage: StorageConfig = StorageConfig()
     calendar_dir: str = "config/calendars"
     hub: HubConfig = HubConfig()
+    features: FeatureConfig = FeatureConfig()
     strategies: tuple[StrategyConfig, ...] = ()
     lot_size_policy: LotSizePolicy | None = None  # None: lot sizes come from instrument data
 
