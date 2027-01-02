@@ -37,7 +37,7 @@ been tried on the real account. Build order: P2-6 step A, then P2-1.
 | 6 | P2-5 replay feed | built, for review | P2-2, P2-3, P2-4 | P2-4's contract change | none |
 | 7 | P2-7 golden replay | built, for review | P2-5 | **unverified:** what a real day looks like | none |
 | 8 | P2-6 step B, import | approved | P2-4 for writing; parser and checker first | **unverified:** whether past candles are revised | verify the 2026 NSE holidays |
-| any | A-1 data audit | run, waits for the owner's decision (decision 96) | none | provenance and terms unknown; strikes only near spot | decide whether the data passes |
+| any | A-1 data audit | approved; passes for research only (decision 97) | none | provenance and terms unknown; strikes only near spot | none |
 | later | D-1 strike list design | draft, waits for the A-1 decision | A-1 | **unverified:** no past instrument dumps | choose the rule |
 
 P4-1 has an early DRAFT card, holding only the rule about missing bars (decision 71). P6-1 has one

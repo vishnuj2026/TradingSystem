@@ -564,11 +564,28 @@ Owner and architect. Where one of these changes the specification, the specifica
     - Nothing was imported or stored and no calendar was changed. Whether the data passes is the
       owner's decision.
 
-## Open decisions
+97. **A-1 approved; the option data passes, for research only** (owner, 2 January 2027; commits
+    e023a56, 9057c04 and 6ffbaf8 approved). It passes with the limits of the audit. Results from it
+    are never the only basis for live money: final validation is on our own recorded data. The data
+    is kept private.
+98. **Files left out** (owner, 2 January 2027): `20250925`, `20251224` and the two futures files.
+99. **A held contract with no row at an exit minute is "unpriceable"** (owner, 2 January 2027).
+    **Human review** when built. No price is invented. It is closed at intrinsic value from the
+    stored spot (stated as a lower bound for a long option) and counted. Results are reported with
+    and without such trades, and a run where more than 1% are unpriceable is flagged. An entry with
+    no row at the decision time is skipped and counted. Where the strategy can leave the window,
+    refuse up front.
+100. **Row rules for any import of this data** (owner, 2 January 2027). OI is not used at all. Drop
+     rows with a zero or negative price, invalid OHLC, negative volume, non-zero seconds, a 15:30
+     stamp, or a timestamp after the contract's expiry. Keep the first of duplicate timestamps.
+     Count every drop. The rules are fixed now, since 2026 is the holdout.
+101. **A contract's expiry date is the calendar's, not the file name's** (owner, 2 January 2027). In
+     the week of 2021-11-04 the weekly expiry was Wednesday 2021-11-03: the calendar is right.
+102. **PnL in backtest reports** (owner, 2 January 2027) is in index points per lot, with rupees at
+     the fixed policy lot as a second column. Before 2024 the next expiry has no data on the day of
+     an expiry, so a backtest reports the days where the expiry-day rule could not be tested.
 
-- Historical option data (from A-1): does it pass; what a backtest does when a held strike has no
-  price; whether to leave out 20250925 and 20251224; what to do about the 2026 negative OI; the
-  2021-11-03 or 11-04 expiry.
+## Open decisions
 
 - Second broker (deferred; blocks P1-7).
 - Hosting for the recorder: local machine or a small always-on VM.

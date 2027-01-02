@@ -262,6 +262,8 @@ Sample across years (each cell: median / 95th percentile of the absolute residua
 
 ## For the owner to decide
 
+**Decided on 2 January 2027:** decisions 97 to 102 in `decisions.md`.
+
 1. Whether the data passes, for research only, with the limits above.
 2. Leave out `20250925` and `20251224` (recommended).
 3. What a backtest does when a held strike has no price: refuse the trade up front (recommended

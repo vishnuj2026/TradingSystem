@@ -1,7 +1,7 @@
 # A-1: Audit of the 2021 to 2026 NIFTY option data (pre-backtest task)
 
-Status: **run 2 January 2027 on the owner's prompt; report `docs/data-audit-options.md` waits for the
-owner's decision** (decision 96). May run at any time in Phase 2 (decision 65). Not part of Phase 1
+Status: **run 2 January 2027 on the owner's prompt; approved. The data passes for research only**
+(decisions 96 to 101; report `docs/data-audit-options.md`). May run at any time in Phase 2 (decision 65). Not part of Phase 1
 (decision 42). Needed before any backtest result from this data is relied on.
 
 Goal: we know what the data is and how far it can be trusted.
