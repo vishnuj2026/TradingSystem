@@ -462,8 +462,16 @@ Owner and architect. Where one of these changes the specification, the specifica
     - "A restart in the middle gives the same bars" cannot hold for bars the outage touches: they
       are dropped (decisions 60 and 71). The test requires every other bar to be identical and
       none to differ. In the quiet minute every 1m bar is kept; the 5m, 15m and 1h bars around it
-      are dropped. **For the owner to confirm.**
+      are dropped. Confirmed by the owner (decision 82).
     - The comparison covers bars only. Features, intents and fills join it in later phases.
+82. **Owner, 2 January 2027, on the review of c273588 to 21cb0e1.**
+    - Approved: the P2-5 engine changes, P2-7, and the calendar changes of c273588 and 91e9585.
+    - Confirmed the restart reading of decision 81: the bars the outage touched are dropped, every
+      other bar is identical.
+    - Days before 2021 that the calendar does not explain stay out; they are not listed as special
+      sessions.
+    - BSE 2021 to 2026 counts as verified sessions in `instruments/checks.py`, checked against
+      SENSEX 1-minute history. BSE 2027 does not.
 
 ## Open decisions
 

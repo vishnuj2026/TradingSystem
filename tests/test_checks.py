@@ -108,8 +108,21 @@ def test_past_expiries_and_repeats_are_not_counted(calendar: FileCalendar) -> No
 
 def test_what_of_the_calendar_is_verified() -> None:
     year = (date(2027, 1, 1), date(2027, 12, 31))
-    assert {"NSE": (date(2021, 1, 1), date(2027, 12, 31))} == checks.VERIFIED_SESSIONS
+    assert {
+        "NSE": (date(2021, 1, 1), date(2027, 12, 31)),
+        "BSE": (date(2021, 1, 1), date(2026, 12, 31)),  # not 2027
+    } == checks.VERIFIED_SESSIONS
     assert {"NIFTY": year} == checks.VERIFIED_RULES
+
+
+@pytest.mark.parametrize(
+    ("expiry", "unverified"), [(date(2026, 3, 12), 0), (date(2027, 3, 11), 1)]
+)
+def test_bse_sessions_are_verified_to_2026(expiry: date, unverified: int) -> None:
+    real = load_calendar(Path(__file__).resolve().parents[1] / "config" / "calendars")
+    now = datetime(2026, 3, 2, 18, 0, tzinfo=EXCHANGE_TZ)
+    report = checks.check_expiries([contract("MADEUPCO", expiry, "BFO")], real, now)
+    assert (report.no_rule, report.unverified) == (1, unverified)
 
 
 def test_comparisons_with_unverified_data_are_counted(
