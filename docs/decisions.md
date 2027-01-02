@@ -517,6 +517,8 @@ Owner and architect. Where one of these changes the specification, the specifica
     - The order of bars at one boundary (shorter timeframe first) is accepted and documented. v1
       acts on the bars of its own signal timeframe.
     - A failing feature engine closes the readiness gate and raises an alert.
+90. **Wording of P3-1** (owner, 2 January 2027): the two forms of a feature use the same decimal
+    context and the same order of operations, so both forms match exactly. Not "never rounded".
 
 ## Open decisions
 

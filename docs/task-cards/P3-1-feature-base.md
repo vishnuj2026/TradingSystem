@@ -17,8 +17,8 @@ the same numbers.
 
 - `features/base.py`: shared code on top of `core.interfaces.Feature`: parameter checks, a bar
   counter, `is_ready` as "counter >= warmup()".
-- All values are `Decimal`, in one explicit decimal context. Intermediate values are never rounded,
-  so the two forms are equal exactly, not within a tolerance.
+- All values are `Decimal`. Both forms use the same decimal context and same order of operations,
+  so both forms match exactly (decision 90).
 - A feature takes the bars of one instrument and one timeframe, in order. A bar that is not newer
   than the last one is refused.
 - Names carry their parameters: `sma(20)`, `ema(20)`, `atr(10)`, `supertrend(10,3)`.
