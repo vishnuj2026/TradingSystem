@@ -72,6 +72,7 @@ class BarDataset(StrEnum):
 
     BUILT = "built"  # from our journal, by the hub's code
     BROKER_HISTORY = "broker_history"
+    OPTION_HISTORY = "option_history"  # bought or collected data, for research (card P5-7)
 
 
 class SessionKind(StrEnum):

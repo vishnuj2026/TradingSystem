@@ -1,6 +1,7 @@
 # P5-7: Import the option history
 
-Status: **approved by the owner, 2 January 2027** (decision 104). Nothing is built.
+Status: **approved by the owner, 2 January 2027** (decision 104). **Step 1 is built**, not yet run on the
+owner's data.
 Needs: A-1 (done; decisions 96 to 101), D-1 (approved).
 Purpose: put the owner's option data into the market data store, for **research only** (decision
 97).
@@ -57,6 +58,26 @@ after P5-1. The import for M5 is the **2024 expiries only**.
    use the stored NIFTY50 candles from the broker's history.
 6. **What the run records** (D-1): `dataset_id`, `excluded` and `row_rules` are written next to
    the imported data, for the backtest manifest.
+
+## Step 1 as built
+
+    python -m trading.tools.import_option_history ZIP --lot-size 65
+
+Bars go to `data/market/bars/option_history/`, with `import.json` beside them. Choices this card
+did not fix, for the owner to change:
+
+- The lot size is an argument (decision 43's NIFTY value is 65). It is not stored with the bars.
+- A row that is not understood (columns missing, a time or number that cannot be read) is dropped
+  and counted as `bad_row`. A row is counted once, for the first rule it breaks. Only a row that
+  passes the other rules can be the "first" of its stamp.
+- "After expiry" is at or after the close of the expiry day's session.
+- The whole zip is refused, before anything is written, for: an option file whose name has another
+  date, missing columns, no option files, a price with more than four decimals, or another imported
+  zip with the same expiry (its partitions would be replaced).
+- `dataset_id` is the SHA-256 of one line per imported zip, in name order: name, size and the
+  SHA-256 of its contents. It is empty while any zip is only partly written.
+- A write cannot remove a partition. A repeat import that lacks a day an earlier one had is refused;
+  remove the `option_history` folder and import again.
 
 ## Files and tests it touches (listed before building, decision 104)
 

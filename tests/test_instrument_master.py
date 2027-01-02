@@ -5,6 +5,7 @@ All instruments, tokens, lot sizes, ticks and dates here are made up.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -202,6 +203,12 @@ def test_to_broker_raises_for_what_it_does_not_know(
 ) -> None:
     with pytest.raises(InstrumentError):
         master(CE).to_broker(instrument_id, broker)
+
+
+def test_a_synthesised_record_has_no_broker_name() -> None:
+    made_up = replace(CE, brokers=(), synthesised=True)
+    with pytest.raises(InstrumentError):
+        master(made_up).to_broker(CE.instrument_id, ZERODHA)
 
 
 def test_to_broker_gives_the_latest_values() -> None:

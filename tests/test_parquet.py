@@ -275,6 +275,20 @@ def test_trade_dates_lists_the_days_with_bars_of_the_dataset(
     assert list(store.trade_dates(BUILT)) == [DAY, NEXT_DAY]
 
 
+def test_the_option_history_is_kept_apart_listed_and_purged(
+    store: ParquetMarketDataStore,
+) -> None:
+    options = BarDataset.OPTION_HISTORY
+    ours, theirs = bar(CALL, volume=1), bar(CALL, volume=2, sources=(TWO,))
+    store.write_bars(HISTORY, DAY, [ours], INSTRUMENTS)
+    store.write_bars(options, DAY, [theirs], INSTRUMENTS)
+
+    assert (bars(store, HISTORY), bars(store, options)) == ([ours], [theirs])
+    assert list(store.trade_dates(options)) == [DAY]
+    assert store.purge_source(TWO) == 1
+    assert (bars(store, HISTORY), bars(store, options)) == ([ours], [])
+
+
 # --- Refusals -----------------------------------------------------------------------------
 
 NAIVE = datetime(2031, 1, 6, 9, 15)

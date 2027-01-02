@@ -11,7 +11,13 @@ import pytest
 
 from trading.core import interfaces
 from trading.core.events import BarEvent, OrderIntent, TickEvent
-from trading.core.models import Session, StoredBar, TradingSession, WriteCounts
+from trading.core.models import (
+    InstrumentRecord,
+    Session,
+    StoredBar,
+    TradingSession,
+    WriteCounts,
+)
 from trading.core.types import (
     AtmOffset,
     BarDataset,
@@ -264,8 +270,13 @@ def test_a_trading_session_has_a_kind_and_an_optional_pause() -> None:
     assert [f.default for f in fields[4:]] == [SessionKind.REGULAR, None]
 
 
+def test_a_record_is_not_synthesised_unless_it_says_so() -> None:
+    last = dataclasses.fields(InstrumentRecord)[-1]
+    assert (last.name, last.default) == ("synthesised", False)
+
+
 def test_stored_bars_name_their_dataset_and_are_immutable() -> None:
-    assert [d.value for d in BarDataset] == ["built", "broker_history"]
+    assert [d.value for d in BarDataset] == ["built", "broker_history", "option_history"]
     bar = BarEvent(
         ts=T0,
         instrument_id=cash_id("NSE", "NIFTY50"),

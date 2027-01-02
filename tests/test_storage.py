@@ -397,6 +397,7 @@ def test_a_single_string_is_not_a_list_of_underlyings(store: SqliteInstrumentSto
         ([option(D2), option(D2)], "twice"),
         ([option(D1)], "valid_from"),
         ([replace(option(D2), valid_to=D5)], "valid_to"),
+        ([replace(option(D2), synthesised=True)], "synthesised"),
         ([replace(option(D2), brokers=(broker_row(cash_id("NSE", "OTHER")),))], "broker"),
     ],
 )

@@ -379,6 +379,8 @@ def _check(records: Sequence[InstrumentRecord], day: date) -> None:
             raise StorageError("valid_from must be the date of taken_at in India")
         if record.valid_to is not None:
             raise StorageError("valid_to must be None")
+        if record.synthesised:
+            raise StorageError("a synthesised record is not stored")
         if any(b.instrument_id != record.instrument_id for b in record.brokers):
             raise StorageError("a broker row names another instrument_id")
 

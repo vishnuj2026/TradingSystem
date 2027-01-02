@@ -52,6 +52,7 @@ class InstrumentRecord:
     valid_from: date  # first refresh date with these values
     valid_to: date | None  # last date, None while still listed
     brokers: tuple[BrokerInstrument, ...]  # one per broker, with that broker's own values
+    synthesised: bool = False  # made up for research: no broker name, never stored
 
 
 @dataclass(frozen=True, slots=True)
