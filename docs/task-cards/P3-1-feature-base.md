@@ -10,7 +10,7 @@ the same numbers.
 
 | Item | State | Blocks |
 |---|---|---|
-| `Feature.requires` is a class-level tuple of names, so it cannot say "atr of *this* period" | Owner to decide: make it an instance property (**contract change**, proposed), or let Supertrend hold its own ATR (no change, ATR computed twice). | Supertrend's dependency. |
+| `Feature.requires` was a class-level tuple of names | **Decided (decision 84):** an instance property (**contract change**), so `supertrend(10,3)` returns `("atr(10)",)`. | Nothing. |
 | The `Feature` contract has no whole-series method; the spec asks for both | Proposed: no contract change. Each library module has a plain function over a list of bars beside its class. | Nothing. |
 
 ## Design (proposed)
@@ -29,7 +29,7 @@ the same numbers.
 
 - src/trading/features/base.py
 - tests/test_feature_base.py
-- docs/design-spec.md (and core/interfaces.py only if the contract change is approved)
+- docs/design-spec.md, core/interfaces.py (the `requires` property)
 
 Read first: CLAUDE.md, docs/design-spec.md 5.6, core/interfaces.py (`Feature`).
 

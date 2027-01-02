@@ -9,7 +9,7 @@ Goal: each series is computed once, whoever asks for it, and a wrong request sto
 
 | Item | State | Blocks |
 |---|---|---|
-| The dependency contract (P3-1) | Open. | How Supertrend gets its ATR. |
+| The dependency contract (P3-1) | **Decided (decision 84).** | Nothing. |
 
 ## Design (proposed)
 

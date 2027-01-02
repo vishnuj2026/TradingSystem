@@ -481,6 +481,13 @@ Owner and architect. Where one of these changes the specification, the specifica
       too. Also with no grace, a first stored bar that arrives at a boundary a tick has already set
       a timer for is counted late.
 
+84. **Owner, 2 January 2027: the five commits 0285926 to 454b21d and the Phase 3 drafts are
+    approved, with decisions 85 to 92.**
+    - `Feature.requires` is an instance property (**contract change**), so that a feature can name
+      the parameters of what it needs: `supertrend(10,3)` returns `("atr(10)",)`. The default is
+      `()`. `update()` gets the outputs of those features in `deps`, keyed by the same labels.
+    - Build P3-1, P3-2 and P3-3, then stop for review. Not P3-4 or P3-5.
+
 ## Open decisions
 
 - Second broker (deferred; blocks P1-7).

@@ -396,8 +396,12 @@ class Feature(ABC):
     """
 
     name: ClassVar[str]
-    requires: ClassVar[tuple[str, ...]] = ()  # other features this one is built on
     resets_each_session: ClassVar[bool] = False  # True for VWAP-like features
+
+    @property
+    def requires(self) -> tuple[str, ...]:
+        """Labels of the features this one is built on, such as ("atr(10)",)."""
+        return ()
 
     @abstractmethod
     def warmup(self) -> int:
