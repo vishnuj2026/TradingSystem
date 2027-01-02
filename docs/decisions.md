@@ -550,8 +550,25 @@ Owner and architect. Where one of these changes the specification, the specifica
     approved. In particular: the close is compared with this bar's final band (decision 93, kept);
     with N = 2 the third bar after a hole is the first that may enter (decision 87); and the
     architect confirmed the worked example independently.
+96. **A-1 as run** (2 January 2027; report `data-audit-options.md`). The owner's prompt is taken as
+    the card's approval. Choices made while building and judging; **the owner has not confirmed
+    them**.
+    - The zips were read in place, not unpacked (the card said unpack; the prompt said stream).
+    - Near the money is within 1% of the day's median stored close, far is 5% or more. Days before
+      2021 count as sessions where the stored history has them, 09:15 to 15:30.
+    - Timestamps are bar starts, IST (spot comparison and parity agree).
+    - `20250925` and `20251224` are judged to be the 30 September and 30 December 2025 monthly
+      contracts under another date. This is an inference from the data, not a checked fact.
+    - Found: strikes exist only near each day's spot; before 2024 weekly zips hold 4 or 5
+      sessions; OI is negative in nine zips of March to May 2026.
+    - Nothing was imported or stored and no calendar was changed. Whether the data passes is the
+      owner's decision.
 
 ## Open decisions
+
+- Historical option data (from A-1): does it pass; what a backtest does when a held strike has no
+  price; whether to leave out 20250925 and 20251224; what to do about the 2026 negative OI; the
+  2021-11-03 or 11-04 expiry.
 
 - Second broker (deferred; blocks P1-7).
 - Hosting for the recorder: local machine or a small always-on VM.
