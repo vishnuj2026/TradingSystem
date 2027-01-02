@@ -60,7 +60,7 @@ not built**. M3 needs P3-4. M2 is not yet declared met.
 | 5 | P3-5 FeatureEvent and slower timeframes | P3-3, P3-4 | none (decision 89) | approve the card |
 | later | P4-1 missing bar (strategy side) | P3-4 | none (decision 87) | human review when built; N to revisit in paper trading |
 
-P5-8 has an early DRAFT card, holding only the rule for fills on stored bars.
+P5-7 has a DRAFT card (option history import). P5-8 has an early DRAFT card: the rule for fills on stored bars and the option data's limits.
 
 ## Card template
 
