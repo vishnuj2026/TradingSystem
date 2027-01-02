@@ -1,8 +1,9 @@
 # Cost table for NIFTY options at Zerodha: research, 2 January 2027
 
-Status: **draft from public pages, not checked against a contract note.** For card P5-4. Nothing
-here is a broker API fact; it is a table of charges. Gate A needs it checked against a real
-contract note or Zerodha's brokerage calculator before any result is trusted.
+Status: **the rows from 2026-03-01 are checked against two contract notes (April and October 2026); the rows
+before that are from circulars and public pages only.** For card P5-4. Nothing here is a broker API
+fact; it is a table of charges. The March 2026 row itself is from the NSE circular: no note is dated in
+March. Exercise STT (an option bought and exercised) has not been checked against any note.
 
 Scope: NSE index options (NIFTY), bought or sold through Zerodha, 1 January 2021 onward.
 BSE (SENSEX) options are left out: there is no SENSEX option data yet, and the sources disagree
@@ -74,8 +75,9 @@ unknown: one index point each side is about 2 points a round trip, twice the cha
 3. **Early years.** The flat Rs 20 brokerage, the Rs 10 per crore SEBI fee and the 0.003% stamp duty
    are from current pages. That they held since 2021 is assumed, not checked. Each is a small
    part of the total.
-4. **Rounding.** Zerodha's own example rounds STT to the nearest rupee. How it rounds the other
-   lines is not verified. The table keeps exact values; a contract note should settle it.
+4. **Rounding.** Checked on two contract notes: STT and stamp duty are rounded to whole rupees, the other
+   lines to paise. A note adds up the day's trades before it rounds, so the simulator's per-fill
+   rounding can differ from a note by about a rupee.
 5. **Another broker or account type** (the NRI account pays Rs 50 per order) is not covered.
 6. **Rates after this date** (January 2027) were not searched beyond the pages fetched today.
 

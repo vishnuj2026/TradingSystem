@@ -73,6 +73,14 @@ def test_settlement_charges(day: date, intrinsic: str, units: int, total: str) -
     assert load_costs(COSTS).settlement(day, D(intrinsic), units).total == D(total)
 
 
+def test_the_march_2026_row_says_that_no_contract_note_is_dated_in_it() -> None:
+    rows = yaml.safe_load(COSTS.read_text(encoding="utf-8"))["rows"]
+    [march] = [row for row in rows if row["from"] == date(2026, 3, 1)]
+
+    assert "NSE circular" in march["source"] and "only" in march["source"]
+    assert "April and October 2026" in march["source"]
+
+
 def test_a_date_before_the_first_row_is_refused() -> None:
     table = load_costs(COSTS)
 
