@@ -1,0 +1,144 @@
+"""Golden replay of one made-up day (task card P2-7, milestone M2).
+
+The day in `day/` is made up: it holds no broker data. The expected bars were worked out by
+`day/reference.py`, which shares no code with the hub. If a test here fails, a change altered
+the bars of a known day: do not regenerate the expected file without saying why.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from tests.golden_replay.day import generate, reference
+
+from trading.app.engine import Engine, RunStatus, build_engine
+from trading.core.clock import EXCHANGE_TZ
+from trading.core.config import RunConfig
+from trading.core.events import BarEvent, TickEvent
+from trading.core.types import Timeframe
+
+FOLDER = Path(generate.__file__).parent
+TIMEFRAMES = ("1m", "5m", "15m", "1h")
+SPOT = generate.SPOT
+GRACE = timedelta(milliseconds=1000)  # the default bar grace, which the replay runs with
+MARGIN = timedelta(milliseconds=1100)  # the journal's batch wait (100 ms) and the bar grace
+
+
+def at(hour: int, minute: int, second: int = 0) -> datetime:
+    return datetime(2027, 1, 4, hour, minute, second, tzinfo=EXCHANGE_TZ)
+
+
+@pytest.fixture(scope="module")
+def ticks() -> list[TickEvent]:
+    return reference.read_ticks(FOLDER / "ticks.csv")
+
+
+def engine(ticks: list[TickEvent], folder: Path | None = None, **more: datetime) -> Engine:
+    config = RunConfig.model_validate(
+        {"mode": "backtest", "feed": {"name": "replay"}, "broker": {"name": "simulated"}}
+    )
+    built = build_engine(config, ticks=ticks, journal_dir=folder, **more)
+    for instrument in generate.INSTRUMENTS:
+        for timeframe in TIMEFRAMES[1:]:
+            built.hub.register_need(instrument, Timeframe(timeframe))
+    return built
+
+
+def replay(
+    ticks: list[TickEvent], folder: Path | None = None, **more: datetime
+) -> tuple[Engine, list[BarEvent]]:
+    built = engine(ticks, folder, **more)
+    bars: list[BarEvent] = []
+    built.bus.subscribe(BarEvent, bars.append, critical=True)
+    built.start()
+    assert built.status is RunStatus.FINISHED
+    return built, bars
+
+
+# --- The fixture -------------------------------------------------------------------------------
+
+
+def test_the_fixture_says_it_is_made_up() -> None:
+    for name in ("ticks.csv", "expected_bars.csv"):
+        first = (FOLDER / name).read_bytes().split(b"\n", 1)[0]
+        assert first.startswith(b"# MADE-UP DATA")
+    assert "made up" in (FOLDER / "README.md").read_text(encoding="utf-8")
+
+
+def test_the_generator_still_writes_the_committed_ticks() -> None:
+    assert generate.ticks_csv() == (FOLDER / "ticks.csv").read_bytes()
+
+
+def test_the_expected_bars_are_the_independent_calculation(ticks: list[TickEvent]) -> None:
+    rows = reference.expected_bars(ticks, TIMEFRAMES, GRACE)
+    assert reference.bars_csv(rows) == (FOLDER / "expected_bars.csv").read_bytes()
+
+
+def test_the_day_holds_the_awkward_cases(ticks: list[TickEvent]) -> None:
+    assert {t.instrument_id for t in ticks} == set(generate.INSTRUMENTS)
+    assert [t.recv_ts for t in ticks] == sorted(t.recv_ts for t in ticks)
+    assert not any(at(11, 0) <= t.ts < at(11, 1) for t in ticks)  # the quiet minute
+    assert any(t.ts == at(10, 15) for t in ticks)  # on a boundary
+    assert any(t.ts < at(9, 15) for t in ticks)
+    assert any(t.ts == at(15, 30) for t in ticks)
+    assert any(t.ts > at(15, 30) for t in ticks)
+    inside = [t for t in ticks if at(9, 15) <= t.ts < at(15, 30)]
+    minute_end = {t: t.ts.replace(second=0, microsecond=0) + timedelta(minutes=1) for t in inside}
+    assert sum(t.recv_ts >= minute_end[t] + GRACE for t in inside) == 1  # late
+    assert any(minute_end[t] <= t.recv_ts < minute_end[t] + GRACE for t in inside)
+
+
+# --- The replay --------------------------------------------------------------------------------
+
+
+def test_a_replay_gives_the_expected_bars(ticks: list[TickEvent]) -> None:
+    run, bars = replay(ticks)
+    assert reference.bars_csv(map(reference.row, bars)) == (
+        FOLDER / "expected_bars.csv"
+    ).read_bytes()
+    assert {bar.source for bar in bars} == {generate.SOURCE}
+    assert not any(bar.is_backfill for bar in bars)
+    assert run.hub.late_ticks == 1
+    assert run.hub.out_of_session_ticks == sum(
+        not at(9, 15) <= t.ts < at(15, 30) for t in ticks
+    )
+
+
+def test_two_replays_give_identical_bars_in_the_same_order(ticks: list[TickEvent]) -> None:
+    assert replay(ticks)[1] == replay(ticks)[1]
+
+
+def test_the_planted_prices_are_in_the_right_bars(ticks: list[TickEvent]) -> None:
+    _, bars = replay(ticks)
+    spot = {(b.timeframe, b.start_ts): b for b in bars if b.instrument_id == SPOT}
+    assert spot["1m", at(10, 15)].open == Decimal(generate.ON_BOUNDARY)
+    assert spot["1m", at(10, 29)].low == Decimal(generate.WITHIN_GRACE)
+    assert max(b.high for b in spot.values()) < Decimal(generate.LEFT_OUT)
+    assert ("1m", at(11, 0)) not in spot
+    assert spot["1h", at(15, 15)].end_ts == at(15, 30)  # the short last bar
+
+
+@pytest.mark.parametrize(
+    "cut",
+    [at(11, 0, 45), at(13, 0, 30)],
+    ids=["in the quiet minute", "in a busy minute"],
+)
+def test_a_restart_in_the_middle_gives_the_same_bars_outside_the_outage(
+    tmp_path: Path, ticks: list[TickEvent], cut: datetime
+) -> None:
+    """The bars the outage touches are dropped (decisions 60 and 71); no bar differs."""
+    _, whole = replay(ticks)
+    stop = next(i for i, t in enumerate(ticks) if t.recv_ts >= cut)
+    back = ticks[stop - 1].recv_ts
+    _, before = replay(ticks[:stop], tmp_path)
+    _, after = replay(ticks[stop:], tmp_path, resume_at=back)
+    down = back - MARGIN
+    kept = [b for b in whole if not (b.start_ts < back and b.end_ts > down)]
+    assert before + after == kept
+    lost = [b for b in whole if b not in kept]
+    assert {b.instrument_id for b in lost} == set(generate.INSTRUMENTS)
+    if cut == at(11, 0, 45):  # no minute bar exists there, so every 1m bar is kept
+        assert {b.timeframe for b in lost} == {"5m", "15m", "1h"}

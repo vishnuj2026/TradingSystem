@@ -1,0 +1,2 @@
+# The golden replay compares bytes: these files keep LF line endings on every platform.
+tests/golden_replay/day/*.csv text eol=lf

@@ -1,6 +1,6 @@
 # P2-7: Golden replay fixture of one day
 
-Status: approved with a made-up day, 1 January 2027 (decision 63). Not started.
+Status: approved with a made-up day, 1 January 2027 (decision 63). Built 2 January 2027 (decision 81); not yet reviewed.
 Needs: P2-5.
 
 Goal: any change that alters the bars of a known day fails a test.

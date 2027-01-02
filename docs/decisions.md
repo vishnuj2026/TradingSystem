@@ -454,6 +454,16 @@ Owner and architect. Where one of these changes the specification, the specifica
     - Sessions come from the calendar (2021 on), so a replay of stored history before 2021 fails.
     - Not done: an instrument subscribed during a day is delivered from the next day. Strikes
       added as spot moves will need more than this.
+81. **P2-7 as built** (2 January 2027).
+    - The made-up day is 4 January 2027: NIFTY spot and three options, about 3,450 ticks. The
+      option expiry and strikes are invented; nothing in it is broker data.
+    - The expected bars were written by `tests/golden_replay/day/reference.py`, which does not use
+      the hub. The test keeps checking the committed file against it, not only once.
+    - "A restart in the middle gives the same bars" cannot hold for bars the outage touches: they
+      are dropped (decisions 60 and 71). The test requires every other bar to be identical and
+      none to differ. In the quiet minute every 1m bar is kept; the 5m, 15m and 1h bars around it
+      are dropped. **For the owner to confirm.**
+    - The comparison covers bars only. Features, intents and fills join it in later phases.
 
 ## Open decisions
 
