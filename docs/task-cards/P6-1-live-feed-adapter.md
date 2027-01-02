@@ -8,6 +8,11 @@ Needs: Phase 2; decision 32 (c).
 Scope: see P6-1 in docs/implementation-plan.md (normalisation, reconnect, health reporting) and
 design spec 5.4.
 
+## Check against broker history (decision 91)
+
+After recorded days exist, compare the 1m bars built from live ticks with Zerodha's 1m history for
+the same day. Report counts of differences; commit no prices.
+
 ## A silent feed is a gap (owner, 2 January 2027)
 
 A run that stops cleanly writes `_stop.jsonl`, and compaction then counts the day as heard until

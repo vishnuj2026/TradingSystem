@@ -519,6 +519,9 @@ Owner and architect. Where one of these changes the specification, the specifica
     - A failing feature engine closes the readiness gate and raises an alert.
 90. **Wording of P3-1** (owner, 2 January 2027): the two forms of a feature use the same decimal
     context and the same order of operations, so both forms match exactly. Not "never rounded".
+91. **Live bars against Zerodha's history** (owner, 2 January 2027): after recorded days exist,
+    compare the 1m bars built from live ticks with Zerodha's 1m history for the same day (card
+    P6-1).
 
 ## Open decisions
 
