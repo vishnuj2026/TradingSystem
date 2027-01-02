@@ -1,6 +1,6 @@
 # P4-1: Strategy base class, context and loader
 
-Status: **approved by the owner, 2 January 2027** (decision 105).
+Status: **built, for review** (approved 2 January 2027, decision 105; as built, decision 107).
 Needs: Phase 3 (built and approved, decisions 95 and 104).
 
 Goal: a strategy is a plug-in that is loaded from config, gets bars only when its features are warm,

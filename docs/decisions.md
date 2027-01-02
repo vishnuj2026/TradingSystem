@@ -640,6 +640,17 @@ Owner and architect. Where one of these changes the specification, the specifica
      selling to open.** The refusal of decision 104.4 is a check in the backtest runner only, to be
      removed when a rule for short exits exists; it is not part of any contract, strategy base,
      resolver, risk engine, order manager, simulated broker or portfolio.
+107. **P4-1 as built** (2 January 2027), for the owner's review.
+     - A plug-in is a subclass of `PluginStrategy` (`strategies/base.py`) in a module of
+       `trading.strategies`, with a `type_name` and a strict `params_model`.
+     - Startup also refuses a need whose instrument is not among the run's instruments. A refusal
+       names the parameter and the kind of fault, never the value.
+     - The composition root passes in the `option_type` lookup and the portfolio view. No
+       instrument data is wired yet, so by default `option_type` raises for every instrument.
+     - A strategy's portfolio view answers only for itself; asking for another strategy raises.
+     - A failed feature engine silences every callback, `on_fill` and `on_stop` included.
+     - After a reset no tick is delivered before `on_resume`.
+     - The last 10,000 intent ids of each strategy are remembered for the reuse check.
 
 ## Open decisions
 

@@ -66,7 +66,7 @@ stopping the engine.
 
 | Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
 |---|---|---|---|---|
-| 1 | P4-1 strategy base, context, loader | Phase 3 (done) | none unverified blocks it | approved |
+| 1 | P4-1 strategy base, context, loader | Phase 3 (done) | none unverified blocks it | built; review it (decision 107) |
 | 2 | P4-2 Supertrend strategy | P4-1 | **unverified:** the chart's ATR seeding and band; the broker's auto-square-off time | approve to build |
 | 3 | P4-3 signal run and check | P4-1, P4-2, stored history | **unverified:** that both calculations read the spec as the owner's chart does | approved; run it; compare flips with the chart |
 

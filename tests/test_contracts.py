@@ -146,6 +146,13 @@ def test_strategy_is_abstract_and_defaults_are_safe() -> None:
 
     s = Noop()
     assert s.on_tick(make_tick(), None) == ()  # type: ignore[arg-type]
+    assert s.on_resume(None) is None  # type: ignore[arg-type, func-returns-value]
+
+
+def test_context_tells_a_strategy_the_option_type_of_an_instrument() -> None:
+    signature = inspect.signature(interfaces.Context.option_type)
+    assert list(signature.parameters) == ["self", "instrument_id"]
+    assert signature.return_annotation == "OptionType | None"
 
 
 def test_all_interfaces_import_and_are_declared() -> None:

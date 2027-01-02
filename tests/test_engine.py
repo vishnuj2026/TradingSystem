@@ -456,16 +456,14 @@ def test_paper_and_live_refuse_an_unreadable_calendar(mode: str, tmp_path: Path)
         build_engine(config(mode, calendar_dir=str(tmp_path)), confirm_live=True)
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"feed": {"name": "zerodha"}},
-        {"strategies": [{"id": "s1", "type": "supertrend"}]},
-    ],
-)
-def test_a_backtest_with_anything_but_fake_components_is_refused(changes: dict[str, Any]) -> None:
+def test_a_backtest_with_anything_but_fake_components_is_refused() -> None:
     with pytest.raises(ProfileError, match="not implemented"):
-        build_engine(config(**changes))
+        build_engine(config(feed={"name": "zerodha"}))
+
+
+def test_a_strategy_of_an_unknown_type_is_refused_at_startup() -> None:
+    with pytest.raises(ProfileError, match="unknown strategy type"):
+        build_engine(config(strategies=[{"id": "s1", "type": "madeup"}]))
 
 
 def test_the_profile_guard_still_applies_to_a_backtest() -> None:

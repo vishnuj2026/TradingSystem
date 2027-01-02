@@ -6,12 +6,14 @@ All data here is made up. Everything kept is bounded.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
 
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.events import Event, TickEvent
-from trading.core.types import BrokerName, cash_id
+from trading.core.models import Position
+from trading.core.types import BrokerName, InstrumentId, StrategyId, cash_id
 
 REPLAY_FEED = "replay"
 # Whose hours the replayed instruments keep, until they come from the instrument master.
@@ -37,6 +39,21 @@ def fake_ticks(count: int) -> list[TickEvent]:
             )
         )
     return ticks
+
+
+class EmptyPortfolio:
+    """No positions and no profit or loss, until the portfolio exists (card P5-5)."""
+
+    def position(
+        self, instrument_id: InstrumentId, strategy_id: StrategyId | None = None
+    ) -> Position | None:
+        return None
+
+    def positions(self, strategy_id: StrategyId | None = None) -> Sequence[Position]:
+        return ()
+
+    def day_pnl(self, strategy_id: StrategyId | None = None) -> Decimal:
+        return Decimal(0)
 
 
 class FakeNotifier:

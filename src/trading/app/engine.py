@@ -1,8 +1,9 @@
 """The composition root (spec section 5.1). The only place that knows the run profile.
 
-One thing is built so far: a backtest with no real strategy. A ReplayFeed drives the SimClock, so
-that a timer fires at its simulated time and before a later event. It replays ticks (fake ones by
-default, or recorded days) through the bus, or stored 1m bars into the hub.
+One thing is built so far: a backtest, whose strategies give intents that nothing acts on. A
+ReplayFeed drives the SimClock, so that a timer fires at its simulated time and before a later
+event. It replays ticks (fake ones by default, or recorded days) through the bus, or stored 1m
+bars into the hub.
 
 start() goes in this order (card P3-4): the stored 1m bars of earlier sessions are read and given
 to the hub; the hub restores today's journal, if there is a journal folder; the feature engine
@@ -13,6 +14,9 @@ A critical fault, or the kill switch, stops the run and tells the owner. Nothing
 reset_fault() here: a backtest with a fault ends FAILED (decision 21). A failing feature is not a
 fault of the bus: the run goes on, so that ticks are still journaled, the owner is told at once,
 and a backtest ends FAILED.
+
+Strategies are built and checked before anything runs (card P4-1). One that fails is disabled;
+the run goes on to the end and is marked FAILED.
 """
 
 from __future__ import annotations
@@ -23,13 +27,15 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from trading.app.fakes import (
     FAKE_START,
     REPLAY_EXCHANGE,
     REPLAY_FEED,
+    EmptyPortfolio,
     FakeJournal,
     FakeNotifier,
     ToyStrategy,
@@ -46,8 +52,22 @@ from trading.core.bus import Fault, InProcessEventBus
 from trading.core.calendar import CalendarError, load_calendar
 from trading.core.clock import EXCHANGE_TZ, RealClock, SimClock
 from trading.core.config import HubConfig, RunConfig
-from trading.core.events import BarEvent, Event, KillSwitchTriggered, SystemAlert, TickEvent
-from trading.core.interfaces import Calendar, Clock, MarketDataStore
+from trading.core.events import (
+    BarEvent,
+    Event,
+    FeatureEvent,
+    FillEvent,
+    KillSwitchTriggered,
+    SystemAlert,
+    TickEvent,
+)
+from trading.core.interfaces import (
+    Calendar,
+    Clock,
+    InstrumentError,
+    MarketDataStore,
+    PortfolioView,
+)
 from trading.core.log_setup import make_run_id
 from trading.core.models import TradingSession
 from trading.core.types import (
@@ -55,6 +75,7 @@ from trading.core.types import (
     InstrumentId,
     Mode,
     Need,
+    OptionType,
     SessionKind,
     Severity,
     Timeframe,
@@ -67,6 +88,9 @@ from trading.hub.bar_builder import MINUTE_BARS, BarBuilder, bar_end
 from trading.hub.hub import MarketDataHub
 from trading.hub.journal import FileJournal, JournalError
 from trading.storage.sqlite import SqliteInstrumentStore, StorageError
+from trading.strategies.base import PluginStrategy, StrategyError
+from trading.strategies.loader import StrategyTypes, discover, load
+from trading.strategies.runner import OptionTypeOf, StrategyRunner
 
 _HEARTBEAT = timedelta(seconds=5)
 _TOY_TICKS = 30
@@ -109,6 +133,9 @@ class Engine:
         warmup_bars: int,
         history: MarketDataStore | None,
         history_dataset: BarDataset,
+        strategies: Sequence[PluginStrategy[Any]],
+        portfolio: PortfolioView,
+        option_type_of: OptionTypeOf,
     ) -> None:
         self.run_id = run_id
         self.log_file = log_file
@@ -160,6 +187,21 @@ class Engine:
                         f"warm-up of a {timeframe} series needs {bars} bars, and the hub keeps "
                         f"{hub_settings.closed_bars} (hub.closed_bars)"
                     )
+        self.runners: tuple[StrategyRunner, ...] = ()
+        if self.features is not None:  # a strategy always has needs, so it has features
+            self.runners = tuple(
+                StrategyRunner(
+                    strategy,
+                    bus=self.bus,
+                    features=self.features,
+                    clock=self.clock,
+                    market=self.hub,
+                    portfolio=portfolio,
+                    option_type_of=option_type_of,
+                    on_failure=partial(self._notify_once, strategy),
+                )
+                for strategy in strategies
+            )
         self.feed = ReplayFeed(
             source,
             self.clock,
@@ -180,6 +222,10 @@ class Engine:
         if self.features is not None:
             self.bus.subscribe(BarEvent, self.features.on_bar, critical=False)
         self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
+        for runner in self.runners:
+            self.bus.subscribe(FeatureEvent, runner.gate, critical=False)
+            self.bus.subscribe(TickEvent, runner.on_tick, critical=False)
+            self.bus.subscribe(FillEvent, runner.on_fill, critical=False)
 
     def start(self) -> None:
         """Run to the end of the data, or until stopped, killed or failed."""
@@ -191,6 +237,8 @@ class Engine:
             self._load_history()
             self._restore()
             self._warm_up()
+            for runner in self.runners:
+                runner.start()
             asyncio.run(self._replay())
         except Exception:
             self.status = RunStatus.FAILED
@@ -199,10 +247,22 @@ class Engine:
             self._flush_journal()
         if self._running():
             self.status = RunStatus.FINISHED
+        self._stop_strategies()
         self._mark_clean_stop()
         # Only after the journal is marked: it heard the whole day.
-        if self.features is not None and self.features.failed:
+        if (self.features is not None and self.features.failed) or any(
+            runner.disabled for runner in self.runners
+        ):
             self.status = RunStatus.FAILED
+
+    def resume_strategies(self) -> None:
+        """After a fault reset: close the feature gates, and have each strategy's on_resume
+        called once its gate re-opens. Nothing resets a fault in v1, so only a test calls this.
+        """
+        if self.features is not None:
+            self.features.close_gate()
+        for runner in self.runners:
+            runner.await_resume()
 
     def stop(self) -> None:
         """Accept no more events. Does nothing if the run has already ended."""
@@ -220,6 +280,12 @@ class Engine:
     def _running(self) -> bool:
         # A method, because mypy would otherwise assume a handler cannot change the status.
         return self.status is RunStatus.RUNNING
+
+    def _stop_strategies(self) -> None:
+        if self.status in (RunStatus.FINISHED, RunStatus.STOPPED):
+            for runner in self.runners:
+                runner.stop()
+            self._dispatch()  # a failing on_stop raises an alert
 
     def _load_history(self) -> None:
         """Give the hub the stored 1m bars of the regular sessions before today, as far back as
@@ -401,6 +467,9 @@ def build_engine(
     needs: Sequence[Need] = (),
     history: MarketDataStore | None = None,
     history_dataset: BarDataset = BarDataset.BROKER_HISTORY,
+    strategy_types: StrategyTypes | None = None,
+    portfolio: PortfolioView | None = None,
+    option_type_of: OptionTypeOf | None = None,
 ) -> Engine:
     """Check the profile, then build the engine for it. Raises ProfileError and builds nothing.
 
@@ -412,15 +481,17 @@ def build_engine(
 
     `needs` are the bars and features that strategies will ask for; with none there is no feature
     engine. `history` holds the stored 1m bars of earlier days that warm it up.
+
+    The strategies are those of `config`, of the types in `strategy_types` (default: the ones in
+    trading.strategies). `portfolio` defaults to an empty one, and `option_type_of`, which says
+    whether an instrument is a CE or a PE, to one that knows no instrument.
     """
     check_profile(config, confirm_live=confirm_live)
     if config.mode is not Mode.BACKTEST:
         _check_reference_data(config, wall_clock)
         raise ProfileError(f"{config.mode} is not implemented yet")
-    if config.feed.name != REPLAY_FEED or config.strategies:
-        raise ProfileError(
-            f"not implemented: a backtest takes only feed '{REPLAY_FEED}' and no strategies"
-        )
+    if config.feed.name != REPLAY_FEED:
+        raise ProfileError(f"not implemented: a backtest takes only feed '{REPLAY_FEED}'")
     try:
         calendar = load_calendar(Path(config.calendar_dir))
     except CalendarError as error:
@@ -431,6 +502,8 @@ def build_engine(
         instruments = tuple(dict.fromkeys(t.instrument_id for t in given))
     elif ticks is not None or not instruments:
         raise ProfileError("a replay source takes the instruments to subscribe, and no ticks")
+    strategies = _load_strategies(config, strategy_types, frozenset(instruments))
+    needs = (*needs, *(need for strategy in strategies for need in strategy.needs))
     try:
         registry = FeatureRegistry(needs) if needs else None
     except FeatureError as error:
@@ -450,7 +523,32 @@ def build_engine(
         warmup_bars=config.features.warmup_bars,
         history=history,
         history_dataset=history_dataset,
+        strategies=strategies,
+        portfolio=EmptyPortfolio() if portfolio is None else portfolio,
+        option_type_of=_no_option_type if option_type_of is None else option_type_of,
     )
+
+
+def _load_strategies(
+    config: RunConfig, types: StrategyTypes | None, instruments: frozenset[InstrumentId]
+) -> Sequence[PluginStrategy[Any]]:
+    if not config.strategies:
+        return ()
+    try:
+        strategies = load(config.strategies, discover() if types is None else types)
+    except StrategyError as error:
+        raise ProfileError(f"{config.mode} cannot start: {error}") from None
+    for strategy in strategies:
+        if any(need.instrument not in instruments for need in strategy.needs):
+            raise ProfileError(
+                f"{config.mode} cannot start: strategy {strategy.id} needs an instrument that "
+                "is not among the instruments of this run"
+            )
+    return strategies
+
+
+def _no_option_type(_instrument: InstrumentId) -> OptionType | None:
+    raise InstrumentError("this run has no instrument data, so no option type is known")
 
 
 def _check_reference_data(config: RunConfig, wall_clock: Clock | None) -> None:

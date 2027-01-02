@@ -447,6 +447,10 @@ class Context(Protocol):
 
     def now(self) -> datetime: ...
 
+    def option_type(self, instrument_id: InstrumentId) -> OptionType | None:
+        """CE or PE, or None if it is not an option. Raises InstrumentError if unknown."""
+        ...
+
 
 class Strategy(ABC):
     """Plug-in contract. Strategies declare needs and return intents; they never call a broker."""
@@ -470,6 +474,10 @@ class Strategy(ABC):
         return ()
 
     def on_fill(self, fill: FillEvent, ctx: Context) -> None:
+        return None
+
+    def on_resume(self, ctx: Context) -> None:
+        """After a fault reset, once warm-up gating has re-opened. Re-arm timers here."""
         return None
 
     def on_stop(self, ctx: Context) -> None:
