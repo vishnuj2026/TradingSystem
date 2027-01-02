@@ -1,6 +1,6 @@
 # P3-1: Feature base
 
-Status: **approved (decision 84); built 2 January 2027, for review.**
+Status: **approved (decision 84); built 2 January 2027, approved (decision 95).**
 Needs: M2.
 
 Goal: one shape for every indicator, so that updating bar by bar and computing a whole series give

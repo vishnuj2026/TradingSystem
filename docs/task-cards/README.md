@@ -48,14 +48,14 @@ the plan pulls forward to follow Phase 2.
 
 ## Phase 3 blockers
 
-As of 2 January 2027. P3-1 to P3-3 are built and wait for review; P3-4 and P3-5 are **drafts,
+As of 2 January 2027. P3-1 to P3-3 are built and approved (decision 95); P3-4 and P3-5 are **drafts,
 not built**. M3 needs P3-4. M2 is not yet declared met.
 
 | Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
 |---|---|---|---|---|
-| 1 | P3-1 feature base | M2 | built, for review | none |
-| 2 | P3-2 SMA, EMA, ATR, Supertrend | P3-1 | built, for review. **Unverified:** how the owner's chart seeds ATR and which band it compares; volume of live index ticks | compare flip times with the chart after the first week (decision 85) |
-| 3 | P3-3 registry | P3-1, P3-2 | built, for review | none |
+| 1 | P3-1 feature base | M2 | built, approved | none |
+| 2 | P3-2 SMA, EMA, ATR, Supertrend | P3-1 | built, approved. **Unverified:** how the owner's chart seeds ATR and which band it compares; volume of live index ticks | compare flip times with the chart after the first week (decision 85) |
+| 3 | P3-3 registry | P3-1, P3-2 | built, approved | none |
 | 4 | P3-4 warm-up, readiness, missing bars | P3-1 to P3-3, P2-5 | new hub method needed for stored history; **not measured:** how many warm-up bars are enough | approve the card (warm-up and gap rules are decided: 86, 87; human review) |
 | 5 | P3-5 FeatureEvent and slower timeframes | P3-3, P3-4 | none (decision 89) | approve the card |
 | later | P4-1 missing bar (strategy side) | P3-4 | none (decision 87) | human review when built; N to revisit in paper trading |

@@ -546,6 +546,10 @@ Owner and architect. Where one of these changes the specification, the specifica
     - A `Need` with no features still appears in the registry's series, so that its bars are
       registered with the hub.
     - The registry does not check timeframes; the hub's `register_need` does.
+95. **Review of c04ef94..a009990** (owner, 2 January 2027): P3-1, P3-2, P3-3 and decisions 84 to 94
+    approved. In particular: the close is compared with this bar's final band (decision 93, kept);
+    with N = 2 the third bar after a hole is the first that may enter (decision 87); and the
+    architect confirmed the worked example independently.
 
 ## Open decisions
 

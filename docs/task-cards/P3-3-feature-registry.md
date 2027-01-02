@@ -1,6 +1,6 @@
 # P3-3: Feature registry
 
-Status: **approved (decision 84); built 2 January 2027, for review** (decision 94).
+Status: **approved (decision 84); built 2 January 2027, approved (decision 95)** (decision 94).
 Needs: P3-1, P3-2.
 
 Goal: each series is computed once, whoever asks for it, and a wrong request stops the start.

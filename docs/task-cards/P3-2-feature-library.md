@@ -1,6 +1,6 @@
 # P3-2: SMA, EMA, ATR and Supertrend
 
-Status: **approved (decision 84); built 2 January 2027, for review** (decision 93).
+Status: **approved (decision 84); built 2 January 2027, approved (decision 95)** (decision 93).
 Needs: P3-1.
 
 Goal: the four v1 indicators, each checked against an independent calculation. The one that
