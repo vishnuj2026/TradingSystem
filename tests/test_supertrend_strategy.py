@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -12,6 +13,20 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.test_engine import (
+    FRI,
+    MON,
+    MUHURAT_DAY,
+    SESSIONS,
+    WED,
+    config,
+    minute_ticks,
+    moment,
+    recorded,
+    stored_day,
+)
+from tests.test_parquet import record
+from trading.app.engine import RunStatus, build_engine
 from trading.app.fakes import EmptyPortfolio
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.config import StrategyConfig
@@ -19,6 +34,7 @@ from trading.core.events import BarEvent, FeatureValue, OrderIntent
 from trading.core.models import Position
 from trading.core.types import (
     AtmOffset,
+    BarDataset,
     BrokerName,
     InstrumentId,
     InstrumentKind,
@@ -30,6 +46,7 @@ from trading.core.types import (
     Timeframe,
     feature_key,
 )
+from trading.storage.parquet import ParquetMarketDataStore
 from trading.strategies.loader import StrategyError, discover, load
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -232,6 +249,50 @@ def test_only_what_is_held_long_is_exited() -> None:
 def test_with_no_trend_yet_only_the_exit_time_acts() -> None:
     assert step(made(), "11:00", None, book=Book(ce=75)) == []
     assert step(made(), "15:15", None, book=Book(ce=75)) == [("SELL", CE)]
+
+
+@pytest.mark.parametrize(("clock", "trend"), [("12:00", UP), ("12:00", None), ("15:15", UP)])
+def test_a_holding_with_no_option_type_raises(clock: str, trend: int | None) -> None:
+    class Unknown(Book):
+        def positions(self, strategy_id: StrategyId | None = None) -> Sequence[Position]:
+            odd = Position(SPOT, BrokerName("replay"), strategy_id, 75, Decimal(1))
+            return [*super().positions(strategy_id), odd]
+
+    with pytest.raises(StrategyError, match="st: a held instrument is not an option"):
+        step(made(), clock, trend, book=Unknown(ce=75))
+
+
+def test_in_the_engine_a_holding_with_no_option_type_disables_the_strategy(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "sessions-NSE.yaml").write_text(SESSIONS, encoding="utf-8")
+    index = replace(record("SPOT", kind=InstrumentKind.IDX), instrument_id=SPOT)
+    store = ParquetMarketDataStore(tmp_path / "market")
+    for day, count, opens in (
+        (WED, 375, moment(WED, 9, 15)),
+        (MUHURAT_DAY, 60, moment(MUHURAT_DAY, 18, 0)),
+        (FRI, 375, moment(FRI, 9, 15)),
+    ):
+        bars = [
+            replace(b, bar=replace(b.bar, instrument_id=SPOT))
+            for b in stored_day(day, count, opens)
+        ]
+        store.write_bars(BarDataset.BROKER_HISTORY, day, bars, {SPOT: index})
+    params = {**PARAMS, "underlying": "MADEUP", "period": 2}
+    engine = build_engine(
+        config(
+            calendar_dir=str(tmp_path),
+            features={"warmup_bars": 100},
+            strategies=[{"id": "st", "type": "supertrend", "params": params}],
+        ),
+        ticks=[replace(t, instrument_id=SPOT) for t in minute_ticks(moment(MON, 9, 15), 16)],
+        history=store,
+        portfolio=Book(ce=75),
+        option_type_of=lambda _: None,
+    )
+    engine.start()
+    assert engine.status is RunStatus.FAILED and engine.runners[0].disabled
+    assert not [e for e in recorded(engine, OrderIntent)]
 
 
 # --- Parameters -------------------------------------------------------------------------

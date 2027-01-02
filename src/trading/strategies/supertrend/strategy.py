@@ -2,6 +2,9 @@
 
 On each closed bar of the signal series, in this order:
 
+0. A held instrument with no option type raises `StrategyError`, which disables the strategy. It
+   sends nothing then, not even the exit at `exit_time`.
+
 1. From the first bar ending at or after `exit_time`: exit everything held, and enter nothing.
 2. A held CE while the trend is down, or a held PE while it is up, is exited. This reads `trend`,
    not `flipped`, so a flip hidden by a hole is still acted on (decision 87).
@@ -106,6 +109,9 @@ class SupertrendLong(PluginStrategy[SupertrendParams]):
         held = sorted(
             p.instrument_id for p in ctx.portfolio.positions(self.id) if p.quantity > 0
         )
+        sides = {each: ctx.option_type(each) for each in held}
+        if None in sides.values():
+            raise StrategyError(f"strategy {self.id}: a held instrument is not an option")
         end = bar.end_ts.astimezone(EXCHANGE_TZ).time()
         if end >= self._leaving:
             return tuple(self._out(bar, each) for each in held)
@@ -115,7 +121,6 @@ class SupertrendLong(PluginStrategy[SupertrendParams]):
         if trend is None:
             return ()
         wanted = OptionType.CE if trend == 1 else OptionType.PE
-        sides = {each: ctx.option_type(each) for each in held}
         opposite = OptionType.PE if wanted is OptionType.CE else OptionType.CE
         intents = [self._out(bar, each) for each, side in sides.items() if side is opposite]
         since = signal["bars_since_gap"]
