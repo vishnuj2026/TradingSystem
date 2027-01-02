@@ -1,8 +1,8 @@
 # Milestone M3 checklist (Phase 3)
 
 **M3 is not yet declared met.** Its three checks pass on made-up data, locally and in CI, and all
-Phase 3 cards are reviewed and approved. The first has not been shown on a year of real history.
-This is a snapshot of 2 January 2027.
+Phase 3 cards are reviewed and approved. The owner has also run the first on a year of stored
+history. This is a snapshot of 2 January 2027.
 
 M3 (implementation plan): "incremental and vectorised results match over a year of data; Supertrend
 matches the reference; a strategy receives nothing until its features are ready."
@@ -37,17 +37,26 @@ runs; missing bars after a restart; warm-up from stored history in the engine (`
 
 **CI** (read from GitHub's public API, 2 January; job logs not read): 63aeb3e, which holds all of
 P3-1 to P3-5 and of P2, passed all four jobs (Ubuntu with Python 3.11 and 3.12, Windows with 3.12,
-secret scan). So the golden replay has now run on Linux and on 3.11, which milestone-M2.md still
-lists as not done. Commits after 63aeb3e are not pushed and have not run.
+secret scan). So the golden replay has run on Linux and on 3.11. Commits after 63aeb3e are not pushed and have not run.
 
 **Locally**, on Windows with Python 3.12, at e3ff046: 1798 tests passed with the gitleaks binary,
 ruff and mypy clean.
 
+## The owner's run on stored history
+
+`tools/check_features.py` over the stored history, run by the owner (reported 2 January 2027; the
+counts are the owner's, and no agent ran it).
+
+- 250 days, 18,750 5m bars, 1 day left out.
+- Incremental and whole-series forms: **0 bars differ** for sma(20), ema(20), atr(10) and
+  supertrend(10,3).
+- Warm-up: with 50 bars the Supertrend trend differs on 5 of 18,675 bars; with 100, 200 and 500
+  bars, on none.
+
+This is **one stored year, compared with itself**, not with the owner's chart.
+
 ## What is unverified
 
-- **A year of real history.** `tools/check_features.py` compares the two forms over the stored 1m
-  bars and reports the warm-up lengths. No run of it on real data is recorded.
-- **Warm-up length.** Whether 500 bars is enough is what that tool's warm-up lines measure.
 - **The owner's chart:** how it seeds ATR and which band it compares (decision 85).
 - **Live volume:** index ticks may carry none; no v1 feature uses volume. Live bars have not been
   compared with broker history (decision 91).
@@ -63,15 +72,15 @@ ruff and mypy clean.
 - Reviewed and approved P3-1 to P3-3 (decision 95), and P3-4 and P3-5 (decision 104).
 - Confirmed the calendar dates that warm-up depends on in part (decision 92; circulars not read).
 - Pushed up to 63aeb3e.
+- Ran `check_features` over the stored history (above).
 
 ## What the owner must do
 
 Nothing here logs in or calls Zerodha.
 
-1. Run `.venv\Scripts\python.exe -m trading.tools.check_features` over the stored history and keep
-   the counts: any difference between the two forms, and the warm-up lines.
-2. After the first week of live data, compare flip times with the chart (decision 85).
-3. Decide whether M3 is met (and M2), and which commit gets the tag `m3`.
+1. After the first week of live data, compare flip times with the chart (decision 85). Card P4-3
+   asks for an earlier comparison on stored days.
+2. Decide whether M3 is met (and M2), and which commit gets the tag `m3`.
 
 ## Tag
 
