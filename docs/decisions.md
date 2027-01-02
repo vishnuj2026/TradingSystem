@@ -765,6 +765,24 @@ Owner and architect. Where one of these changes the specification, the specifica
         strike**, with the distance. The resolver reports it with a counter; no contract change
         (cards P5-6, P5-8).
 
+115. **Costs, settlement, slippage and the M5 lot** (owner, 2 January 2027). 4ac5f42 (fill
+     scope), the settle-step design and bf2a685 (with the lot size fix) are approved.
+     1. **The cost table** (`docs/cost-table-nifty-options.md`, by the architect) is the source of
+        the P5-4 cost file, `config/costs.yaml`: one row per date, each with its from-date and
+        source, rates as strings, and a refusal for a date before the first row. Rows from
+        2026-03-01 are verified against two contract notes; earlier rows are from circulars only
+        and stay labelled unverified in the file.
+     2. **Settlement** at expiry is a settle step, not a fill, and may be at price 0. An option
+        bought and exercised pays STT on its intrinsic value (0.125% to 2026-03-31, 0.15% from
+        2026-04-01), and the brokerage applies. The settle value comes from the stored spot, an
+        approximation of the exchange's closing value; the report says so.
+     3. **Slippage** is run as a grid (0.5, 1 and 2 index points per side) and all are reported.
+        The values are assumptions, labelled.
+     4. **Rounding** follows the contract notes: STT and stamp duty to whole rupees, the other
+        lines to paise.
+     5. **M5 lot:** a backtest trades a fixed 65 units a lot for every expiry, labelled a research
+        assumption, unless the owner decides otherwise.
+
 ## Open decisions
 
 - Second broker (deferred; blocks P1-7).

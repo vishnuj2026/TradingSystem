@@ -1,8 +1,8 @@
 # P5-4: Simulated broker
 
 Status: **draft approved by the owner, 2 January 2027** (decision 113). Nothing is built.
-Needs: P5-1, and **the cost table**: the architect researches it with dates and sources, and this
-card waits for it (decision 113). Nothing about rates, slippage or margin is guessed.
+Needs: P5-1, and the cost table: `docs/cost-table-nifty-options.md` (decision 115). Nothing
+about rates, slippage or margin is guessed.
 
 Goal: fill orders as pessimistically as the data allows, with costs, and the same way every run.
 
@@ -21,11 +21,18 @@ Requirements:
   open with slippage; LIMIT on trade-through; STOP refused; `fill_delay_bars`; unfilled at the
   session close is cancelled.
 - Slippage per instrument class, from config; prices rounded to the tick against the order.
-- Costs from a versioned table: brokerage, STT, exchange charges, GST, stamp duty, each with the
-  date from which it applies and its source. A date the table does not cover is a refusal.
+- **Costs** (decision 115): `config/costs.yaml`, made from `docs/cost-table-nifty-options.md`.
+  One row per date, each with its from-date, its source and whether it is verified; rates are
+  strings. A date before the first row is a refusal. Rows from 2026-03-01 are verified against
+  two contract notes; earlier rows are from circulars only and stay labelled unverified.
+  Brokerage, STT, exchange charge, SEBI fee, GST, stamp duty. STT and stamp duty are rounded to
+  whole rupees, the other lines to paise, as on the contract notes.
 - Rejects: no bar or quote, freeze quantity exceeded, not enough margin, and a client tag longer
   than 20 characters or with anything but letters and digits (decision 113).
-- Slippage is run as a grid of values, and every value's result is reported (decision 113).
+- Slippage is run as a grid, 0.5, 1 and 2 index points per side, and every value's result is
+  reported (decisions 113 and 115). The values are assumptions, and are labelled so.
+- **Lot size** (decision 115): an M5 backtest trades a fixed 65 units a lot for every expiry,
+  labelled a research assumption, unless the owner decides otherwise.
 - Signed positions: a sell may open a short (decision 106). The refusal of short strategies in a
   bar replay is the backtest runner's (P5-8), not here.
 - Expiry: an open position at its expiry's close is settled and counted.
@@ -50,8 +57,12 @@ That refusal stays. Settlement has its own path:
   fills and settlements in time order. Settling twice changes nothing.
 - The composition root runs it in a backtest. In paper and live the broker settles, and
   reconciliation, which has its own card, brings that in.
-- The price and the fees are inputs: intrinsic value from the stored spot is proposed (Open, 4),
-  and the charges come from the cost table. Neither is guessed.
+- **Price** (decision 115): intrinsic value from the stored spot. It approximates the exchange's
+  closing value, and the report says so.
+- **Charges** (decision 115): an option bought and exercised (intrinsic value above zero) pays STT
+  on its intrinsic value, 0.125% to 2026-03-31 and 0.15% from 2026-04-01, and brokerage. GST
+  applies to the brokerage. A short holding pays no exercise STT. The cost table says brokerage
+  also applies to an option that only expires, so a settlement at 0 pays it too.
 - The report counts and labels settlements (card P5-6).
 
 This adds to the files: portfolio/positions.py, portfolio/pnl.py, storage/sqlite.py,
@@ -68,19 +79,17 @@ Acceptance tests (made-up bars):
 - A settlement at 0 and above 0 closes long and short holdings with the hand-worked PnL; a
   negative price is refused; a restart gives the same result; settling twice changes nothing.
 
-Unverified: **every rate in the cost table**, the slippage values, freeze quantities, the margin
+Unverified: **the rates before 2026-03-01**, the slippage values, freeze quantities, the margin
 model, and the exchange's final settlement price. None is guessed: the tests use made-up values.
 
 Human review: the fill rules, the settle step and the cost table, since they decide what every result means.
 
 Open, for the owner:
-1. **The cost table's rates** with their dates and sources. Gate A needs them checked against
-   current charges.
-2. The slippage grid's values, per instrument class.
+1. (Answered by decision 115: the cost table.)
+2. (Answered by decision 115: slippage 0.5, 1 and 2 points.)
 3. Margin: proposed for v1, premium plus costs against a config capital for a buy; no model for a
    short, and the report says margin was not checked for it.
-4. Settlement at expiry: proposed, intrinsic value from the stored spot at the close, counted and
-   labelled. The exchange's rule is not verified.
+4. (Answered by decision 115: intrinsic value from the stored spot.)
 5. Bars of a contract resolved during the day: the replay delivers a new subscription only from
    the next day (decision 80). See card P5-8.
 
