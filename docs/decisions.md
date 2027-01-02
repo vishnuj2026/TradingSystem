@@ -708,6 +708,13 @@ Owner and architect. Where one of these changes the specification, the specifica
      - How the chart seeds its ATR and which band it compares is therefore **verified on those four
        days**, and on no others.
      - M4 still needs `run_signals` to match the separate calculation over the stored history.
+112. **Exits larger than the holding, and the option type lookup** (owner, 2 January 2027; the
+     owner's message calls it 111, which was already taken).
+     - An exit larger than the held quantity minus the working exit quantity is **clipped** to it,
+       not rejected (card P5-3; design spec 5.10 and 5.11). **Human review** when built.
+     - Every path that runs a strategy (backtest, paper, live) supplies the `option_type` lookup,
+       including for synthesised option-history records (card P5-5). Without it a strategy that
+       holds anything is disabled.
 
 ## Open decisions
 
