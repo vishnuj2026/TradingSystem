@@ -1,6 +1,6 @@
 # P3-1: Feature base
 
-Status: **DRAFT**, not approved. Nothing is built.
+Status: **approved (decision 84); built 2 January 2027, for review.**
 Needs: M2.
 
 Goal: one shape for every indicator, so that updating bar by bar and computing a whole series give
@@ -13,7 +13,7 @@ the same numbers.
 | `Feature.requires` was a class-level tuple of names | **Decided (decision 84):** an instance property (**contract change**), so `supertrend(10,3)` returns `("atr(10)",)`. | Nothing. |
 | The `Feature` contract has no whole-series method; the spec asks for both | Proposed: no contract change. Each library module has a plain function over a list of bars beside its class. | Nothing. |
 
-## Design (proposed)
+## Design
 
 - `features/base.py`: shared code on top of `core.interfaces.Feature`: parameter checks, a bar
   counter, `is_ready` as "counter >= warmup()".
