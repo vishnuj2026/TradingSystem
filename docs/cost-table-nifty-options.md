@@ -1,7 +1,7 @@
 # Cost table for NIFTY options at Zerodha: research, 2 January 2027
 
-Status: **the rows from 2026-03-01 are checked against two contract notes (April and October 2026); the rows
-before that are from circulars and public pages only.** For card P5-4. Nothing here is a broker API
+Status: **the row from 2026-04-01 is checked against two contract notes (April and October 2026); the rows
+before that, including March 2026, are from circulars and public pages only.** For card P5-4. Nothing here is a broker API
 fact; it is a table of charges. The March 2026 row itself is from the NSE circular: no note is dated in
 March. Exercise STT (an option bought and exercised) has not been checked against any note.
 
@@ -43,8 +43,9 @@ kept here.
 | Undated day, April 2026 or later (about Rs 3.0 lakh turnover, 67 orders) | Brokerage 1,340; exchange charge 106.31; STT 223; SEBI 0.30; stamp 5; GST 260.39 | Brokerage, STT 0.15%, stamp duty, SEBI fee and GST all match the table. The exchange charge fits 0.03553% and 0.03503% alike. |
 | 2026-10-05 (two buys: 200 x 10.50 and 65 x 16.00, buy value Rs 3,140, no sells) | Brokerage 40; exchange charge 1.12; GST 7.40; no STT; SEBI and stamp round to 0 | Exchange charge: 0.03553% gives 1.12, 0.03503% gives 1.10. **0.03553% is confirmed.** GST 18% of (40 + 1.12) = 7.40 matches. No STT on a buy is confirmed. |
 
-So the rows **2026-03-01** and **2026-04-01** are verified. Brokerage, SEBI fee, stamp duty and
-GST are verified for 2026. The rows before March 2026 are still from circulars only.
+So the row **2026-04-01** is verified. The row **2026-03-01** is not: it has the same exchange charge,
+but its STT (0.1%) rests on the circular, because no note is dated in March. Brokerage, SEBI fee, stamp
+duty and GST are verified for 2026. The rows before March 2026 are still from circulars only.
 
 Rounding seen on the notes: STT and stamp duty are rounded to whole rupees; the exchange charge,
 SEBI fee and GST to paise.
