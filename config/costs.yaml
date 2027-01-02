@@ -1,0 +1,60 @@
+# Charges on NSE index options bought or sold through Zerodha (card P5-4, decision 115).
+# Source: docs/cost-table-nifty-options.md. Rates are strings, in percent of the premium value
+# (price x units) unless the name says otherwise. Each row applies from its date to the next.
+# A date before the first row is refused.
+#
+# verified: checked against two of the owner's contract notes. Every other row is from circulars
+# and public pages only. No row's exercise STT has been checked against a contract note.
+# The flat brokerage, the SEBI fee and the stamp duty before 2026 are assumed unchanged.
+version: "2027-01-02"  # the date of the research
+rows:
+  - from: 2021-01-01
+    verified: false
+    source: "Zerodha bulletin 3 April 2023 (old values); NSE/FA/56129 of 24 March 2023"
+    brokerage_per_order: "20"
+    stt_sell_percent: "0.05"
+    exchange_percent: "0.053"
+    sebi_per_crore: "10"
+    stamp_buy_percent: "0.003"
+    gst_percent: "18"
+    exercise_stt_percent: "0.125"
+  - from: 2023-04-01
+    verified: false
+    source: "Zerodha bulletin 3 April 2023; the higher exchange charge of two readings"
+    brokerage_per_order: "20"
+    stt_sell_percent: "0.0625"
+    exchange_percent: "0.05"
+    sebi_per_crore: "10"
+    stamp_buy_percent: "0.003"
+    gst_percent: "18"
+    exercise_stt_percent: "0.125"
+  - from: 2024-10-01
+    verified: false
+    source: "Zerodha bulletins 28 September and 1 October 2024; NSE circular 27 September 2024"
+    brokerage_per_order: "20"
+    stt_sell_percent: "0.1"
+    exchange_percent: "0.03503"
+    sebi_per_crore: "10"
+    stamp_buy_percent: "0.003"
+    gst_percent: "18"
+    exercise_stt_percent: "0.125"
+  - from: 2026-03-01
+    verified: true
+    source: "NSE/FA/73061; zerodha.com/charges; two contract notes"
+    brokerage_per_order: "20"
+    stt_sell_percent: "0.1"
+    exchange_percent: "0.03553"
+    sebi_per_crore: "10"
+    stamp_buy_percent: "0.003"
+    gst_percent: "18"
+    exercise_stt_percent: "0.125"
+  - from: 2026-04-01
+    verified: true
+    source: "NSE circular FATAX73524; Zerodha bulletin 1 April 2026; two contract notes"
+    brokerage_per_order: "20"
+    stt_sell_percent: "0.15"
+    exchange_percent: "0.03553"
+    sebi_per_crore: "10"
+    stamp_buy_percent: "0.003"
+    gst_percent: "18"
+    exercise_stt_percent: "0.15"

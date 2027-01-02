@@ -15,6 +15,7 @@ from trading.core.clock import EXCHANGE_TZ
 from trading.core.errors import SafeMessageError
 from trading.core.events import FillEvent
 from trading.core.types import BrokerName, InstrumentId, Side, StrategyId
+from trading.storage.sqlite import Settlement
 
 _ZERO = Decimal(0)
 
@@ -92,6 +93,26 @@ class Book:
         holding = self._holdings.get(key) or Holding(*key)
         self._holdings[key] = traded(holding, fill)
         self._fills.add((fill.broker, fill.fill_id))
+
+    def settle(self, settlement: Settlement) -> None:
+        """The holding of an expired contract closes. Not a fill: the price may be zero. One
+        already flat, or not held, is left as it is.
+        """
+        if settlement.price < 0:
+            raise PortfolioError("a settlement price cannot be below zero")
+        self.roll_to(settlement.ts.astimezone(EXCHANGE_TZ).date())
+        key = (settlement.instrument_id, settlement.broker, settlement.strategy_id)
+        holding = self._holdings.get(key)
+        if holding is None or not holding.quantity:
+            return
+        result = (settlement.price - holding.avg_price) * holding.quantity - settlement.fees
+        self._holdings[key] = replace(
+            holding,
+            quantity=0,
+            avg_price=_ZERO,
+            realised_pnl=holding.realised_pnl + result,
+            day_realised=holding.day_realised + result,
+        )
 
     def holdings(self) -> Sequence[Holding]:
         """All of them, flat ones too, in a fixed order."""

@@ -1,6 +1,6 @@
 # P5-4: Simulated broker
 
-Status: **draft approved by the owner, 2 January 2027** (decision 113). Nothing is built.
+Status: **draft approved by the owner, 2 January 2027** (decision 113). **Built as a draft, not reviewed.**
 Needs: P5-1, and the cost table: `docs/cost-table-nifty-options.md` (decision 115). Nothing
 about rates, slippage or margin is guessed.
 
@@ -92,5 +92,31 @@ Open, for the owner:
 4. (Answered by decision 115: intrinsic value from the stored spot.)
 5. Bars of a contract resolved during the day: the replay delivers a new subscription only from
    the next day (decision 80). See card P5-8.
+
+## As built (draft)
+
+Choices made in building, each open to change at review:
+
+- The signal bar ends at the intent's `ts`. The first bar that can fill starts at or after that,
+  and not before the minute the order was placed in.
+- One fill an order, for the whole quantity: there is no volume model.
+- A LIMIT order fills at the limit, or at the open if better, with no slippage. STOP and
+  STOP_LIMIT are refused.
+- Only NSE index options are accepted (exchange NFO): the cost table covers nothing else.
+- Freeze quantity (units per underlying) and capital are config values the owner supplies. Margin
+  is checked at placement for the opening part of a buy only; a short is not checked.
+- Costs are rounded fill by fill. A contract note rounds a day's total, so the two can differ by a
+  rupee or so. Exercise STT has not been checked against a note.
+- The settle step fails the run if the held contract has no spot bar of its expiry day, as when a
+  run is restarted after that day. A spot bar before the close is used, with a warning.
+- A run that ends before the close of the expiry day settles nothing.
+- The broker nets a contract across strategies and the portfolio does not, so with two strategies
+  on opposite sides of one contract their settlement fees can differ. v1 runs one.
+- Not built: replacing slippage by a quoted spread (a bar's last bid and ask are those at its end,
+  which the next open does not have, and the stored data has none).
+- Nothing turns a ResolvedOrder into an order yet (P5-2, P5-3). The slippage grid is run by P5-8,
+  which also has to subscribe a contract's bars before an order, or it is refused for no price.
+- The fills database has schema 103 (the settlement table). A database of schema 102 is refused;
+  nothing has placed an order, so none holds real fills.
 
 Done when: pytest, ruff and mypy are clean, and the summary lists anything needing human review.

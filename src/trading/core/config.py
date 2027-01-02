@@ -8,14 +8,22 @@ problem, never the value.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 from trading.core.errors import SafeMessageError
-from trading.core.types import Mode
+from trading.core.types import InstrumentKind, Mode
 
 # Compared with the end of a key, ignoring case, '_' and '-'. So access_token, apiKey and
 # kite_api_secret are all refused.
@@ -93,6 +101,37 @@ class ResolverConfig(_Model):
     spot_max_age_seconds: Annotated[int, Field(strict=True, gt=0)]
 
 
+def _decimal_text(value: object) -> object:
+    if not isinstance(value, str | Decimal):
+        raise ValueError("write the number as a string, so that it is exact")
+    return value
+
+
+Amount = Annotated[Decimal, BeforeValidator(_decimal_text)]
+
+
+class SimulatorConfig(_Model):
+    """The simulated broker (card P5-4, decisions 114 and 115). The values are assumptions of
+    the run, not facts of an exchange.
+    """
+
+    # Index points of premium against the order, per instrument class.
+    slippage_points: dict[InstrumentKind, Annotated[Amount, Field(ge=0)]] = Field(min_length=1)
+    capital: Annotated[Amount, Field(gt=0)]  # what buys are checked against
+    # Underlying name to the most units one order may have.
+    freeze_quantity: dict[Name, Annotated[int, Field(strict=True, gt=0)]] = Field(min_length=1)
+    fill_delay_bars: Annotated[int, Field(strict=True, ge=0)] = 0
+    # From the end of the signal bar; an entry with no fill by then is cancelled.
+    entry_wait_seconds: Annotated[int, Field(strict=True, gt=0)] = 120
+    costs_file: Name = "config/costs.yaml"
+
+    @model_validator(mode="after")
+    def _some_bar_can_fill(self) -> Self:
+        if self.fill_delay_bars * 60 >= self.entry_wait_seconds:
+            raise ValueError("with this fill delay no entry could fill within its wait")
+        return self
+
+
 class RunConfig(_Model):
     mode: Mode
     feed: FeedConfig
@@ -104,6 +143,7 @@ class RunConfig(_Model):
     strategies: tuple[StrategyConfig, ...] = ()
     lot_size_policy: LotSizePolicy | None = None  # None: lot sizes come from instrument data
     resolver: ResolverConfig | None = None  # required when intents are to be resolved
+    simulator: SimulatorConfig | None = None  # None: no order broker is simulated
 
     @model_validator(mode="before")
     @classmethod

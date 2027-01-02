@@ -7,12 +7,15 @@ day_pnl is what was realised today, plus the change in unrealised since the day'
 of fees (decision 113). For a position opened today that starts at zero. For one carried over it
 starts at the first price of the day, which is stored so that a restart keeps it.
 
+At expiry the composition root calls settle (decision 114): a settlement is not a fill.
+
 The composition root subscribes on_fill, on_tick and on_bar, and calls restore() first.
 """
 
 from __future__ import annotations
 
 import logging
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
@@ -22,8 +25,9 @@ from trading.core.clock import EXCHANGE_TZ
 from trading.core.events import BarEvent, FillEvent, TickEvent
 from trading.core.interfaces import Clock, MarketDataView, PortfolioView
 from trading.core.models import Position
-from trading.core.types import InstrumentId, StrategyId, Timeframe
+from trading.core.types import BrokerName, InstrumentId, StrategyId, Timeframe
 from trading.portfolio.positions import Book, Holding, PortfolioError
+from trading.storage.sqlite import Settlement
 
 _MINUTE = Timeframe("1m")
 _ZERO = Decimal(0)
@@ -41,6 +45,11 @@ class FillStore(Protocol):
         """The first one of a day and instrument is kept."""
 
     def marks(self, day: date) -> Mapping[InstrumentId, Decimal]: ...
+
+    def add_settlement(self, settlement: Settlement) -> None:
+        """The first one of a holding is kept."""
+
+    def settlements(self) -> Sequence[Settlement]: ...
 
 
 class Portfolio(PortfolioView):
@@ -63,10 +72,15 @@ class Portfolio(PortfolioView):
         self._marks: dict[InstrumentId, Decimal] = {}  # the first price of self._day
 
     def restore(self) -> None:
-        """Rebuild from the stored fills. Nothing is published."""
+        """Rebuild from the stored fills and settlements, in time order. Nothing is published."""
         if self._store is not None:
+            settled = deque(sorted(self._store.settlements(), key=lambda s: s.ts))
             for fill in self._store.fills():
+                while settled and settled[0].ts < fill.ts:
+                    self._book.settle(settled.popleft())
                 self._book.apply(fill)
+            for settlement in settled:
+                self._book.settle(settlement)
         self._roll()
 
     def on_fill(self, fill: FillEvent) -> None:
@@ -83,6 +97,41 @@ class Portfolio(PortfolioView):
         # the run.
         if self._store is not None:
             self._store.add_fill(fill)
+
+    def settle(
+        self,
+        instrument_id: InstrumentId,
+        price: Decimal,
+        ts: datetime,
+        fees_for: Callable[[BrokerName, int], Decimal],
+    ) -> int:
+        """Close every holding of an expired contract at `price`, zero or above. `fees_for` gives
+        the fees of one holding from its broker and signed units. Returns how many were closed.
+        """
+        if price < 0:
+            raise PortfolioError("a settlement price cannot be below zero")
+        self._roll()
+        closed = [h for h in self._held(None) if h.instrument_id == instrument_id]
+        if closed and self._unmarked(instrument_id):
+            marked = self._price(instrument_id)
+            self._mark(instrument_id, price if marked is None else marked)
+        for holding in closed:
+            settlement = Settlement(
+                ts=ts,
+                instrument_id=instrument_id,
+                broker=holding.broker,
+                strategy_id=holding.strategy_id,
+                price=price,
+                fees=fees_for(holding.broker, holding.quantity),
+            )
+            self._book.settle(settlement)
+            if self._store is not None:
+                self._store.add_settlement(settlement)
+        return len(closed)
+
+    def realised_total(self) -> Decimal:
+        """Realised since the first fill, net of every fee."""
+        return sum((h.realised_pnl for h in self._book.holdings()), _ZERO)
 
     def on_tick(self, tick: TickEvent) -> None:
         self._first_price(tick.instrument_id, tick.price, tick.ts)

@@ -19,7 +19,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -40,7 +40,7 @@ from trading.core.types import (
 )
 
 SCHEMA_VERSION = 2
-FILLS_SCHEMA_VERSION = 102  # apart from the instrument database's, so neither opens the other
+FILLS_SCHEMA_VERSION = 103  # apart from the instrument database's, so neither opens the other
 BUSY_TIMEOUT_S = 10.0  # how long a connection waits for another one's lock
 
 _FILL_SCHEMA = (
@@ -69,6 +69,19 @@ _FILL_SCHEMA = (
         instrument_id TEXT NOT NULL,
         price TEXT NOT NULL,
         PRIMARY KEY (mode, scope, day, instrument_id)
+    )""",
+    """CREATE TABLE settlement (
+        seq INTEGER PRIMARY KEY,
+        mode TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        instrument_id TEXT NOT NULL,
+        broker TEXT NOT NULL,
+        strategy_id TEXT NOT NULL,
+        price TEXT NOT NULL,
+        fees TEXT NOT NULL,
+        UNIQUE (mode, scope, instrument_id, broker, strategy_id)
     )""",
 )
 
@@ -266,6 +279,20 @@ class SqliteInstrumentStore(_Database, InstrumentStore):
         return snapshot_id
 
 
+@dataclass(frozen=True, slots=True)
+class Settlement:
+    """A holding closed by the expiry of its contract (decision 114). Not a fill: no order was
+    placed, and the price may be zero. Kept with the fills, because a restart needs both.
+    """
+
+    ts: datetime
+    instrument_id: InstrumentId
+    broker: BrokerName
+    strategy_id: StrategyId
+    price: Decimal
+    fees: Decimal
+
+
 class SqliteFillStore(_Database):
     """The fills, and each day's first marks, of one namespace (card P5-5).
 
@@ -329,6 +356,46 @@ class SqliteFillStore(_Database):
                 instrument_id=InstrumentId(r["instrument_id"]),
                 side=Side(r["side"]),
                 quantity=r["quantity"],
+                price=Decimal(r["price"]),
+                fees=Decimal(r["fees"]),
+            )
+            for r in rows
+        )
+
+    def add_settlement(self, settlement: Settlement) -> None:
+        """The first one of a holding is kept."""
+        with self._transaction(write=True) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO settlement (mode, run_id, scope, ts, instrument_id,"
+                " broker, strategy_id, price, fees) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    self._mode,
+                    self._run_id,
+                    self._scope,
+                    settlement.ts.astimezone(UTC).isoformat(),
+                    settlement.instrument_id,
+                    settlement.broker,
+                    settlement.strategy_id,
+                    str(settlement.price),
+                    str(settlement.fees),
+                ),
+            )
+
+    def settlements(self) -> Sequence[Settlement]:
+        """In the order they were added. Empty, and nothing created, if there is no file."""
+        if not self._path.exists():
+            return ()
+        with self._transaction(write=False) as db:
+            rows = db.execute(
+                "SELECT * FROM settlement WHERE mode = ? AND scope = ? ORDER BY seq",
+                (self._mode, self._scope),
+            ).fetchall()
+        return tuple(
+            Settlement(
+                ts=datetime.fromisoformat(r["ts"]).astimezone(EXCHANGE_TZ),
+                instrument_id=InstrumentId(r["instrument_id"]),
+                broker=BrokerName(r["broker"]),
+                strategy_id=StrategyId(r["strategy_id"]),
                 price=Decimal(r["price"]),
                 fees=Decimal(r["fees"]),
             )

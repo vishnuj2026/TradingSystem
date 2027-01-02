@@ -240,3 +240,82 @@ def test_a_position_opened_today_and_restarted_is_not_flagged(tmp_path: Path) ->
     Run(path).fill(Side.BUY, 10, "100", instrument_id=PE)
     again = Run(path)
     assert again.held(PE).quantity == 10 and again.left == []
+
+
+# --- Settlement at expiry (card P5-4, decisions 114 and 115) --------------------------------
+
+
+def flat_fee(broker: BrokerName, quantity: int) -> Decimal:
+    return D(3)
+
+
+@pytest.mark.parametrize(
+    ("price", "long_result", "short_result"),
+    # Long 10 at 100 and short 4 at 100, a fee of 3 on each holding.
+    [("0", "-1003", "397"), ("130", "297", "-123")],
+)
+def test_a_settlement_closes_long_and_short_holdings(
+    price: str, long_result: str, short_result: str
+) -> None:
+    run = Run()
+    run.fill(Side.BUY, 10, "100")
+    run.fill(Side.SELL, 4, "100", strategy_id=B)
+
+    assert run.book.settle(CE, D(price), run.clock.now(), flat_fee) == 2
+
+    assert run.book.positions() == ()
+    assert run.book.day_pnl(A) == D(long_result)
+    assert run.book.day_pnl(B) == D(short_result)
+    assert run.book.realised_total() == D(long_result) + D(short_result)
+
+
+def test_a_settlement_leaves_other_contracts_and_settling_again_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    run = Run(tmp_path / "fills.sqlite")
+    run.fill(Side.BUY, 10, "100")
+    run.fill(Side.BUY, 5, "50", instrument_id=PE)
+    run.book.settle(CE, D("130"), run.clock.now(), flat_fee)
+
+    assert run.book.settle(CE, D("500"), run.clock.now(), flat_fee) == 0
+
+    assert [p.instrument_id for p in run.book.positions()] == [PE]
+    assert run.book.realised_total() == D(297)
+
+
+def test_a_negative_settlement_price_is_refused() -> None:
+    run = Run()
+    run.fill(Side.BUY, 10, "100")
+
+    with pytest.raises(PortfolioError):
+        run.book.settle(CE, D("-0.05"), run.clock.now(), flat_fee)
+
+    assert run.held().quantity == 10
+
+
+def test_a_restart_applies_fills_and_settlements_in_time_order(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    run = Run(path)
+    run.fill(Side.BUY, 10, "100")
+    run.to(MON, 15)
+    run.book.settle(CE, D("130"), run.clock.now(), flat_fee)
+    run.to(TUE)
+    run.fill(Side.BUY, 5, "50", instrument_id=PE)
+
+    again = Run(path, TUE)
+
+    assert [(p.instrument_id, p.quantity) for p in again.book.positions()] == [(PE, 5)]
+    assert again.book.realised_total() == run.book.realised_total() == D(297)
+    assert again.book.day_pnl() == D(0)
+    assert again.left == []
+
+
+def test_a_carried_holding_settled_today_counts_only_todays_change() -> None:
+    run = Run()
+    run.fill(Side.BUY, 10, "100")
+    run.to(TUE)
+    run.price(CE, "120")  # the day's first mark
+
+    run.book.settle(CE, D("130"), run.clock.now(), flat_fee)
+
+    assert run.book.day_pnl() == D(97)  # (130 - 120) x 10 - 3

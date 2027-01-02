@@ -737,3 +737,31 @@ def test_a_database_of_something_else_is_left_alone(tmp_path: Path) -> None:
     with pytest.raises(StorageError, match="schema version"):
         store = storage_module.SqliteFillStore(path, Mode.PAPER, "r", per_run=False)
         store.add_fill(made_up_fill("1"))
+
+
+def made_up_settlement(price: str = "12.50") -> storage_module.Settlement:
+    return storage_module.Settlement(
+        ts=datetime(2026, 1, 6, 15, 30, tzinfo=EXCHANGE_TZ),
+        instrument_id=InstrumentId("NFO:MADEUP:CE"), broker=BrokerName("simulated"),
+        strategy_id=StrategyId("st"), price=Decimal(price), fees=Decimal("23.60"),
+    )
+
+
+def test_a_settlement_is_read_back_and_the_first_one_is_kept(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    store = storage_module.SqliteFillStore(path, Mode.PAPER, "r", per_run=False)
+    assert store.settlements() == ()
+
+    store.add_settlement(made_up_settlement())
+    store.add_settlement(made_up_settlement("99"))
+
+    assert list(store.settlements()) == [made_up_settlement()]
+
+
+def test_settlements_have_the_scope_of_the_fills(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    backtest_store(path, "run-1").add_settlement(made_up_settlement())
+
+    assert backtest_store(path, "run-2").settlements() == ()
+    assert len(backtest_store(path, "run-1").settlements()) == 1
+    assert storage_module.SqliteFillStore(path, Mode.PAPER, "p", per_run=False).settlements() == ()

@@ -22,6 +22,12 @@ instrument data resolves nothing.
 The portfolio (card P5-5) is built from FillEvents and hears them before the strategies do. With a
 database of fills it is rebuilt at start(), before any strategy runs.
 
+With a simulator section in the configuration there is a simulated broker (card P5-4). It hears
+bars after the portfolio and before the strategies, and what it does goes on the bus. Nothing turns
+a ResolvedOrder into an order yet: that takes the risk engine and the order manager. An option held
+past the close of its expiry day is settled at its intrinsic value on the last stored spot bar of
+that day (decisions 114 and 115). The settle step is not a fill.
+
 Strategies are built and checked before anything runs (card P4-1). One that fails is disabled;
 the run goes on to the end and is marked FAILED.
 """
@@ -30,9 +36,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from functools import partial
 from pathlib import Path
@@ -57,7 +65,8 @@ from trading.app.profiles import (
 from trading.core.bus import Fault, InProcessEventBus
 from trading.core.calendar import CalendarError, load_calendar
 from trading.core.clock import EXCHANGE_TZ, RealClock, SimClock
-from trading.core.config import HubConfig, RunConfig
+from trading.core.config import HubConfig, RunConfig, SimulatorConfig
+from trading.core.errors import SafeMessageError
 from trading.core.events import (
     BarEvent,
     Event,
@@ -78,9 +87,10 @@ from trading.core.interfaces import (
     PortfolioView,
 )
 from trading.core.log_setup import make_run_id
-from trading.core.models import InstrumentSnapshot, TradingSession
+from trading.core.models import InstrumentRecord, InstrumentSnapshot, TradingSession
 from trading.core.types import (
     BarDataset,
+    BrokerName,
     InstrumentId,
     Mode,
     Need,
@@ -89,6 +99,8 @@ from trading.core.types import (
     Severity,
     Timeframe,
 )
+from trading.execution.brokers.costs import CostError, CostTable, load_costs
+from trading.execution.brokers.simulated import SimulatedBroker, intrinsic_value
 from trading.execution.resolver import FirstBarEnd, Resolver, TradedStrikes
 from trading.features.base import FeatureError
 from trading.features.engine import FeatureEngine, SessionFor
@@ -126,6 +138,115 @@ class RunStatus(StrEnum):
     FAILED = "FAILED"  # a critical fault or an error
 
 
+@dataclass(frozen=True)
+class _Simulation:
+    """What the simulated broker and the settle step are built from."""
+
+    settings: SimulatorConfig
+    costs: CostTable
+    data: InstrumentSnapshot
+    spot_instruments: Mapping[str, InstrumentId]
+
+
+class _Settler:
+    """The settle step (decision 114): after the close of a contract's expiry day, what is held of
+    it closes at its intrinsic value. The spot close stands for the exchange's closing value,
+    which is not stored, so the result is an approximation (decision 115).
+    """
+
+    def __init__(
+        self,
+        *,
+        clock: Clock,
+        market: MarketDataView,
+        portfolio: Portfolio,
+        broker: SimulatedBroker,
+        simulation: _Simulation,
+        session_for: SessionFor,
+        report_delay: timedelta,
+    ) -> None:
+        self._clock = clock
+        self._market = market
+        self._portfolio = portfolio
+        self._broker = broker
+        self._costs = simulation.costs
+        self._spots = simulation.spot_instruments
+        self._records = {r.instrument_id: r for r in simulation.data.records}
+        self._session_for = session_for
+        self._report_delay = report_delay
+        self._pending: dict[InstrumentId, datetime] = {}  # contract -> close of its expiry day
+
+    def restore(self) -> None:
+        """After the portfolio's restore: give the broker what is held, and watch its expiry."""
+        positions = self._portfolio.positions()
+        self._broker.restore(positions, self._portfolio.realised_total())
+        for position in positions:
+            self._watch(position.instrument_id)
+
+    def on_fill(self, fill: FillEvent) -> None:
+        self._watch(fill.instrument_id)
+
+    def sweep(self) -> None:
+        """At the end of the data: a contract whose expiry day has closed is settled. One whose
+        day has not closed stays held.
+        """
+        now = self._clock.now()
+        for instrument_id, close in tuple(self._pending.items()):
+            if close <= now:
+                self._settle(instrument_id)
+
+    def _record(self, instrument_id: InstrumentId) -> InstrumentRecord:
+        record = self._records.get(instrument_id)
+        if record is None:
+            raise SettlementError("a held contract is not in this run's instrument data")
+        return record
+
+    def _watch(self, instrument_id: InstrumentId) -> None:
+        if instrument_id in self._pending:
+            return
+        expiry = self._record(instrument_id).expiry
+        if expiry is None:
+            return
+        session = self._session_for(instrument_id, expiry)
+        if session is None:
+            raise SettlementError("the calendar has no session on a contract's expiry day")
+        self._pending[instrument_id] = session.close
+        # Just after the last bar of the day is published.
+        due = session.close + self._report_delay + timedelta(milliseconds=1)
+        self._clock.call_at(due, partial(self._settle, instrument_id), critical=True)
+
+    def _settle(self, instrument_id: InstrumentId) -> None:
+        close = self._pending.pop(instrument_id, None)
+        if close is None:  # the sweep or the timer has done it
+            return
+        self._broker.cancel_contract(instrument_id, "the contract expired")
+        record = self._record(instrument_id)
+        expiry, strike, opt_type = record.expiry, record.strike, record.opt_type
+        if expiry is None or strike is None or opt_type is None:
+            raise SettlementError("only an option can be settled")
+        spot = self._spots.get(record.underlying or "")
+        bars = () if spot is None else self._market.bars(spot, MINUTE_BARS, 1)
+        if not bars or bars[-1].start_ts.astimezone(EXCHANGE_TZ).date() != expiry:
+            raise SettlementError("there is no spot bar of the expiry day to settle against")
+        if bars[-1].end_ts != close:
+            _log.warning("%s is settled on a spot bar before the close", instrument_id)
+        price = intrinsic_value(opt_type, strike, bars[-1].close)
+        fees: list[Decimal] = []
+
+        def fees_for(_broker: BrokerName, quantity: int) -> Decimal:
+            fees.append(self._costs.settlement(expiry, price, quantity).total)
+            return fees[-1]
+
+        count = self._portfolio.settle(instrument_id, price, close, fees_for)
+        self._broker.settled(instrument_id, price, sum(fees, Decimal(0)))
+        if count:
+            _log.info("%s expired: %d holding(s) settled", instrument_id, count)
+
+
+class SettlementError(SafeMessageError):
+    """An expired contract cannot be settled."""
+
+
 class Engine:
     """Build one with build_engine()."""
 
@@ -150,6 +271,7 @@ class Engine:
         fill_store: SqliteFillStore | None,
         option_type_of: OptionTypeOf,
         resolver_for: Callable[[MarketDataView], ContractResolver] | None,
+        simulation: _Simulation | None,
     ) -> None:
         self.run_id = run_id
         self.log_file = log_file
@@ -221,6 +343,30 @@ class Engine:
                 for strategy in strategies
             )
         self.resolver = None if resolver_for is None else resolver_for(self.hub)
+        self.broker: SimulatedBroker | None = None
+        self._settler: _Settler | None = None
+        if simulation is not None:
+            assert self.portfolio is not None  # build_engine refuses one that is passed in
+            self.broker = SimulatedBroker(
+                clock=self.clock,
+                market=self.hub,
+                master=SnapshotInstrumentMaster(simulation.data),
+                records=simulation.data.records,
+                session_for=session_for,
+                settings=simulation.settings,
+                costs=simulation.costs,
+                report_delay=self.hub.bar_delay,
+                emit=self.bus.publish,
+            )
+            self._settler = _Settler(
+                clock=self.clock,
+                market=self.hub,
+                portfolio=self.portfolio,
+                broker=self.broker,
+                simulation=simulation,
+                session_for=session_for,
+                report_delay=self.hub.bar_delay,
+            )
         self.feed = ReplayFeed(
             source,
             self.clock,
@@ -243,6 +389,9 @@ class Engine:
             self.bus.subscribe(FillEvent, self.portfolio.on_fill, critical=True)
             self.bus.subscribe(TickEvent, self.portfolio.on_tick, critical=True)
             self.bus.subscribe(BarEvent, self.portfolio.on_bar, critical=True)
+        if self.broker is not None and self._settler is not None:
+            self.bus.subscribe(FillEvent, self._settler.on_fill, critical=True)
+            self.bus.subscribe(BarEvent, self.broker.on_bar, critical=True)
         if self.features is not None:
             self.bus.subscribe(BarEvent, self.features.on_bar, critical=False)
         self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
@@ -264,10 +413,14 @@ class Engine:
             self._restore()
             if self.portfolio is not None:
                 self.portfolio.restore()
+            if self._settler is not None:
+                self._settler.restore()
             self._warm_up()
             for runner in self.runners:
                 runner.start()
             asyncio.run(self._replay())
+            if self._running():
+                self._end_of_data()
         except Exception:
             self.status = RunStatus.FAILED
             raise
@@ -282,6 +435,18 @@ class Engine:
             runner.disabled for runner in self.runners
         ):
             self.status = RunStatus.FAILED
+
+    def _end_of_data(self) -> None:
+        """Cancel what is still working and settle what has expired."""
+        if self.broker is None or self._settler is None:
+            return
+        self.broker.end_of_data()
+        self._dispatch()
+        try:
+            self._settler.sweep()
+        except Exception as error:  # as for the same failure on the timer
+            self.bus.report_critical_failure(self._settler, error, self.clock.now())
+        self._dispatch()
 
     def resume_strategies(self) -> None:
         """After a fault reset: close the feature gates, and have each strategy's on_resume
@@ -541,6 +706,9 @@ def build_engine(
     `instrument_data` is what intents are resolved against; without it none is. A backtest
     replays bars, so it also takes `first_bar_end`, the end of a contract's first 1m bar of a
     day: only a contract that has traded by then may be chosen (card D-1).
+
+    A `simulator` section of the configuration adds the simulated broker (card P5-4). It needs
+    `instrument_data`, the cost file it names and the run's own portfolio.
     """
     check_profile(config, confirm_live=confirm_live)
     if config.mode is not Mode.BACKTEST:
@@ -575,6 +743,9 @@ def build_engine(
         resolver_for = _resolver_for(
             config, calendar, instrument_data, first_bar_end, strategies, frozenset(instruments)
         )
+    simulation = None
+    if config.simulator is not None:
+        simulation = _simulation(config, config.simulator, instrument_data, portfolio)
     needs = (*needs, *(need for strategy in strategies for need in strategy.needs))
     try:
         registry = FeatureRegistry(needs) if needs else None
@@ -606,7 +777,28 @@ def build_engine(
         # Without strategies nothing asks.
         option_type_of=_no_option_type if option_type_of is None else option_type_of,
         resolver_for=resolver_for,
+        simulation=simulation,
     )
+
+
+def _simulation(
+    config: RunConfig,
+    settings: SimulatorConfig,
+    data: InstrumentSnapshot | None,
+    portfolio: PortfolioView | None,
+) -> _Simulation:
+    refuse = f"{config.mode} cannot start:"
+    if data is None:
+        raise ProfileError(f"{refuse} a simulated broker needs instrument data")
+    if portfolio is not None:
+        raise ProfileError(f"{refuse} a run with a simulated broker keeps its own portfolio")
+    try:
+        costs = load_costs(Path(settings.costs_file))
+    except CostError as error:
+        raise ProfileError(f"{refuse} {error}") from None
+    settings_of_spots = {} if config.resolver is None else config.resolver.spot_instruments
+    spots = {name: InstrumentId(spot) for name, spot in settings_of_spots.items()}
+    return _Simulation(settings, costs, data, spots)
 
 
 def _resolver_for(
