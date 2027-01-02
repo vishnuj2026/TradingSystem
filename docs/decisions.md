@@ -524,6 +524,20 @@ Owner and architect. Where one of these changes the specification, the specifica
     P6-1).
 92. **Owner, 2 January 2027, on the calendar data:** confirmed the 2026 NSE holidays, the
     2024-01-22 holiday and the 2021 to 2023 Muhurat sessions. The circulars were not read.
+93. **P3-1 and P3-2 as built** (2 January 2027). Choices made while building; **the owner has not
+    confirmed these**.
+    - One decimal context for both forms: 28 digits, half even.
+    - Warm-up: `sma(n)` n bars; `ema(n)`, `atr(n)` 5n; `supertrend(p,m)` 5p. Outputs are None until
+      their value is defined, which is earlier than ready.
+    - The true range of the very first bar is high minus low, and is part of the ATR's seed.
+    - The close is compared with the final band of the same bar, not of the bar before. Charting
+      scripts differ in this, which can move a flip by a bar; how the owner's chart does it is
+      unknown.
+    - The reference in `tests/features_reference.py` works in exact fractions, so it agrees with the
+      library within 1e-15, not digit for digit. Trend and flips agree exactly. The two forms of
+      the library agree exactly.
+    - `tools/check_features.py` compares the two forms over stored 1m history (counts only). It does
+      not compare with the reference or the chart.
 
 ## Open decisions
 

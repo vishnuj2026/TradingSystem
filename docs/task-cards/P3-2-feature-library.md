@@ -1,6 +1,6 @@
 # P3-2: SMA, EMA, ATR and Supertrend
 
-Status: **DRAFT**, not approved. Nothing is built.
+Status: **approved (decision 84); built 2 January 2027, for review** (decision 93).
 Needs: P3-1.
 
 Goal: the four v1 indicators, each checked against an independent calculation. The one that
@@ -15,7 +15,7 @@ matters is Supertrend(10,3) on 5-minute NIFTY 50 spot bars.
 | The trend before the first flip (the spec does not say) | **Decided (decision 85):** on the first bar with an ATR, up if the close is above hl2, else down; `flipped` false. | Nothing. |
 | A new dependency (such as TA-Lib) as the reference | Proposed: none. | Nothing. |
 
-## Design (proposed)
+## Design
 
 - `sma(n)`: mean of the last n closes. Warm-up n.
 - `ema(n)`: seeded with the SMA of the first n closes, factor 2/(n+1). Warm-up 5n.
@@ -35,6 +35,7 @@ stored futures history), which needs a flag on `Feature` (**contract change**).
 
 - src/trading/features/library/{sma,ema,atr,supertrend}.py
 - tests/test_features.py, tests/features_reference.py
+- src/trading/tools/check_features.py, tests/test_check_features.py (the local check)
 
 Read first: design spec 5.6 and 5.8.
 
@@ -47,5 +48,8 @@ Read first: design spec 5.6 and 5.8.
 - Worked example for Supertrend, checked by hand, committed as numbers.
 - The owner's local check over a year of stored NIFTY 50 prints counts of differences only, never
   prices. Nothing stored is committed (decision 51).
+
+The local check, 2 January 2027: 250 regular sessions, 18,750 5m bars, 1 stored day left out, no
+bar differs in any of the four (`python -m trading.tools.check_features`).
 
 Done when: pytest, ruff and mypy are clean.
