@@ -748,6 +748,22 @@ Owner and architect. Where one of these changes the specification, the specifica
           the broker; the safety net alerts on a reject).
      7. P5-7 step 1 (one weekly zip, time and size measured) is built right after P5-1, and the M5
         import is the 2024 expiries only.
+114. **Fills, exits and the report** (owner, 2 January 2027). P5-1 (532766f) and P5-5 (a91c305)
+     are approved.
+     1. **Fill scope:** a backtest scopes its stored fills to the `run_id`, so each run starts with
+        an empty portfolio; paper and live scope by mode, so a position survives overnight. A
+        restart within one backtest `run_id` restores that run's fills (card P5-5).
+     2. **A `ResolutionReject` for an exit** raises a critical alert (a position is left
+        unmanaged), and the next bar's exit is resolved again; the safety net is the backstop
+        (cards P5-2, P5-3).
+     3. **Settlement at expiry** may be at price 0, which the book refuses for a fill. It has its
+        own path: a settle step, not a fill, decided on card P5-4 before building.
+     4. **An entry has a maximum wait for a fill** (config, proposed 2 minutes); beyond it the
+        order is cancelled and counted as a skipped entry. The value is chosen at P5-8 (cards
+        P5-4, P5-8).
+     5. **The report counts the entries where the ATM strike chosen was not the nearest listed
+        strike**, with the distance. The resolver reports it with a counter; no contract change
+        (cards P5-6, P5-8).
 
 ## Open decisions
 

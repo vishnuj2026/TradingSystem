@@ -22,6 +22,12 @@ Requirements:
 - PnL in index points per lot, with rupees at the fixed lot as a second column (decision 102),
   both before and after costs.
 - Slippage is run as a grid of values, and all are reported side by side (decision 113).
+- **Entries where the ATM strike chosen was not the nearest listed strike** (decision 114):
+  their number, and how many at each distance in points. Nearest listed: of the listed strikes
+  of that expiry and side, the one closest to spot, the lower of a tie. The resolver counts it
+  (card P5-8).
+- Settlements at expiry, counted and labelled (card P5-4).
+- Entries cancelled for want of a fill in time are among the skipped entries (card P5-4).
 - Labelled **approximate**; option history results say research only. Fills assumed from 1m bars.
 - Counts: entries skipped by reason; unpriceable exits, results with and without them, flagged
   above 1% (decision 99); days the expiry-day rule could not be tested; disabled strategies and a

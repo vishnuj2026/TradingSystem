@@ -44,6 +44,15 @@ Requirements:
   **unverified** that the broker accepts it). The safety net alerts on a reject.
 - Held quantity is that of the strategy, instrument and broker, from the portfolio.
 
+## An exit that does not resolve (decision 114)
+
+- A ResolutionReject for an exit raises a **critical** SystemAlert: a position is left unmanaged.
+  The event carries only the `intent_id`, so whoever raises the alert keeps the intent to know it
+  was an exit; no contract change.
+- The rejection is not retried. The next bar's exit is a new intent and is resolved again
+  (decision 109). The safety net (card P5-2) is the backstop.
+- An entry's rejection raises no alert.
+
 ## A feature-engine failure with an open position (decision 104 item 5)
 
 - While the account is reduce-only, the order manager sends only cancels and flatten orders, and
@@ -58,6 +67,8 @@ Acceptance tests (with the fake broker and fake clock):
 - A timeout with the order in the book is not sent again; without it, it is sent once.
 - A restart in the middle of an order neither loses nor repeats it.
 - Reduce-only rejects a queued entry and passes a flatten.
+- A rejected exit alerts at critical severity and the next bar's exit is resolved; a rejected
+  entry does not alert.
 - The same run twice gives the same orders and tags.
 
 Unverified: the tag limit (forum only); odd-lot exits; Zerodha's order statuses, update stream, modify and cancel behaviour.

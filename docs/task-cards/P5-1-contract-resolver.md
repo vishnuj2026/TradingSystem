@@ -1,6 +1,6 @@
 # P5-1: Contract resolver
 
-Status: **draft approved by the owner, 2 January 2027** (decision 113). Nothing is built.
+Status: **draft approved by the owner, 2 January 2027** (decision 113). Built (532766f) and approved (decision 114).
 Needs: Phase 4 (done), D-1 (approved). P5-7 for a run on real option data, not for the code.
 
 Goal: turn one intent into one canonical contract, once.

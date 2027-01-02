@@ -40,6 +40,10 @@ Requirements:
   working exit quantity. Stale working exits are cancelled first; an unconfirmed cancel still
   counts as working and alerts the owner (decision 27).
 - Critical subscribers. A failure in a check rejects the order; it never passes it.
+- **An exit that does not resolve** (decision 114): a ResolutionReject for an exit leaves a
+  position unmanaged and raises a critical alert (card P5-3 wires it). The next bar's exit is
+  resolved again. The safety net is the backstop: it builds exits from held ids and does not
+  depend on the resolver.
 
 Decided for v1, long only (decision 113):
 - A feature-engine failure with a position: flatten at once, for the whole account.
@@ -52,6 +56,7 @@ Acceptance tests (with the fake clock and fake broker):
 - The safety net with a partly filled exit sends only the rest; with an unconfirmed cancel it
   waits and alerts; with the strategy disabled and the features failed it still flattens.
 - A short position is reduced by a buy.
+- With every exit rejected by the resolver, the safety net still flattens.
 
 Unverified: freeze quantities; order rate limits; how margin is computed; the broker's
 auto-square-off time; Zerodha stop orders. None is guessed; each is a config value or left out.

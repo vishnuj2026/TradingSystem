@@ -11,7 +11,7 @@ Read first: CLAUDE.md; docs/design-spec.md 5.4, 5.14 and 8; decisions 43, 64, 74
 102, 104 to 106 and 112; cards D-1, P5-4 and P5-7.
 
 Files to create or change: src/trading/tools/run_backtest.py, core/config.py, app/engine.py,
-feeds/replay.py (see Open), tests/test_run_backtest.py, tests/test_replay.py,
+feeds/replay.py (see Open), execution/resolver.py, tests/test_resolver.py, tests/test_run_backtest.py, tests/test_replay.py,
 tests/golden_replay/, config/example-backtest.yaml.
 
 Do not change: contract files.
@@ -31,6 +31,12 @@ Requirements:
 - **A subscription takes effect at once** (decision 113): a contract chosen during the day gets
   the bars that end after the subscription time, and none ending at or before it.
 - Slippage is run as a grid of values, and all are reported (decision 113).
+- **The maximum wait of an entry for a fill is chosen here** (decision 114; proposed 2 minutes).
+  Beyond it the order is cancelled and counted as a skipped entry (card P5-4).
+- **ATM not the nearest listed strike** (decision 114): the resolver keeps a counter of entries
+  resolved by AtmOffset whose ATM is not the nearest listed strike, by distance. The runner
+  writes it with the run's records for the report (card P5-6). No contract change.
+- Each run starts with an empty portfolio: its fills are scoped to its `run_id` (card P5-5).
 
 ## Fills on stored bars
 
@@ -96,6 +102,9 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
   report twice.
 - A bar replay: never a fill on the signal bar; a contract chosen mid-day fills on its next bar.
 - No bar ending at or before the subscription time is delivered, and two such runs are equal.
+- An entry with no bar within the wait is counted as skipped.
+- A made-up day where the ATM traded strike is not the nearest listed one is counted with its
+  distance.
 - The left-out days, the holdout refusal, the short-strategy refusal and the FAILED mark.
 - The manifest holds every field above.
 
