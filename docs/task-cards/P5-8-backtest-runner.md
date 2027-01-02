@@ -32,6 +32,10 @@ Requirements:
   the bars that end after the subscription time, and none ending at or before it.
 - Slippage is run as a grid, 0.5, 1 and 2 **premium points** per side (points of the option's
   price, not of the index; decisions 113, 115 and 116), and all are reported.
+- **A second grid on `fill_delay_bars`, 0 and 1**, both reported (owner, 2 January 2027): a fill at
+  the open of the decision minute is optimistic. Proposed: the two grids are crossed, so each
+  slippage value is run at each delay, six results. With a 2-minute entry wait, delay 1 leaves one
+  bar that can fill an entry, so it also skips more entries.
 - **The maximum wait of an entry for a fill is chosen here** (decision 114; proposed 2 minutes).
   Beyond it the order is cancelled and counted as a skipped entry (card P5-4).
 - **ATM not the nearest listed strike** (decision 114): the resolver keeps a counter of entries
