@@ -522,6 +522,8 @@ Owner and architect. Where one of these changes the specification, the specifica
 91. **Live bars against Zerodha's history** (owner, 2 January 2027): after recorded days exist,
     compare the 1m bars built from live ticks with Zerodha's 1m history for the same day (card
     P6-1).
+92. **Owner, 2 January 2027, on the calendar data:** confirmed the 2026 NSE holidays, the
+    2024-01-22 holiday and the 2021 to 2023 Muhurat sessions. The circulars were not read.
 
 ## Open decisions
 

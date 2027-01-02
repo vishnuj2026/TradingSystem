@@ -6,7 +6,7 @@ This folder holds the official holiday, session and expiry data.
 
 | File | Checked by the owner |
 |---|---|
-| `sessions-NSE.yaml` | 2027 against the circulars, 30 December 2026. 2021 to 2026 against 1-minute index history, 1 January 2027 (not against the circulars). |
+| `sessions-NSE.yaml` | 2027 against the circulars, 30 December 2026. 2021 to 2026 against 1-minute index history, 1 January 2027 (not against the circulars). The 2026 holidays, the 2024-01-22 holiday and the 2021 to 2023 Muhurat sessions confirmed, 2 January 2027 (circulars not read). |
 | `expiry-NIFTY.yaml` | 2027 only, 30 December 2026. 2021 to 2026 not checked. |
 | `sessions-BSE.yaml` | 2021 to 2026 sessions against 1-minute SENSEX history, 2 January 2027. The holidays are copied from NSE; nothing is checked against BSE notices. |
 | `expiry-SENSEX.yaml` | No. It starts on 2025-09-01; earlier dates raise an error. |
@@ -24,8 +24,8 @@ taken from a circular.
 - [x] Add the NSE and BSE special sessions of 2021 to 2026.
 - [ ] Add the 2027 Muhurat session (timings not announced). Until then the calendar treats it as
       closed.
-- [ ] Owner: check the circulars of 2021-11-04, 2022-10-24 and 2023-11-12 (derived from candles)
-      and of the 2024-01-22 holiday.
+- [x] Owner: confirmed the 2026 NSE holidays, the 2024-01-22 holiday and the 2021 to 2023 Muhurat
+      sessions (2021-11-04, 2022-10-24, 2023-11-12), 2 January 2027. Circulars not read.
 - [ ] Cross-check the weekend special sessions against the option data: any weekend date with
       rows that has no session here is a missed special session.
 - [ ] Add SENSEX expiry history (rules before 2025-09-01).
