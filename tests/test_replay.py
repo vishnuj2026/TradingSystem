@@ -353,6 +353,27 @@ def test_bars_of_one_minute_are_not_late_for_each_other_with_no_grace() -> None:
     assert len(rig.published) == 4 and rig.hub.late_bars == 0
 
 
+@pytest.mark.parametrize("grace_ms", [0, 1000])
+def test_ticks_and_stored_bars_in_one_run_keep_the_tick_grace_and_the_bar_delay(
+    grace_ms: int,
+) -> None:
+    rig = Rig(at(9, 15), bar_grace_ms=grace_ms)
+    grace = timedelta(milliseconds=grace_ms)
+    delay = max(grace, timedelta(microseconds=1))
+    assert (rig.hub.tick_grace, rig.hub.bar_delay) == (grace, delay)
+    feed_bar(rig, minute_bar(A, 0))
+    rig.send(tick(at(9, 16, 5), B))
+    feed_bar(rig, minute_bar(A, 1))
+    rig.run_to(at(9, 17, 2))
+    assert (rig.hub.tick_grace, rig.hub.bar_delay) == (grace, delay)  # neither has changed
+    assert [(b.instrument_id, b.end_ts) for b in rig.published] == [
+        (A, at(9, 16)),
+        (A, at(9, 17)),
+        (B, at(9, 17)),
+    ]
+    assert (rig.hub.late_bars, rig.hub.late_ticks) == (0, 0)
+
+
 def test_a_repeated_or_older_bar_is_counted_and_changes_nothing() -> None:
     rig = Rig(at(9, 15))
     feed_bar(rig, minute_bar(A, 1))

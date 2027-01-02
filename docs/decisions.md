@@ -472,6 +472,14 @@ Owner and architect. Where one of these changes the specification, the specifica
       sessions.
     - BSE 2021 to 2026 counts as verified sessions in `instruments/checks.py`, checked against
       SENSEX 1-minute history. BSE 2027 does not.
+83. **Tick grace and bar delay in the hub** (2 January 2027, on the owner's instruction).
+    - `MarketDataHub.on_bar` no longer overwrites the tick grace. The grace stays the configured
+      value (`tick_grace`); the boundary timer has its own wait, which becomes `bar_delay` once a
+      stored bar has been fed.
+    - The two differ only with `bar_grace_ms: 0`, by one microsecond: there is one boundary timer,
+      so after the first stored bar the tick bars of a mixed run are closed after the bar delay
+      too. Also with no grace, a first stored bar that arrives at a boundary a tick has already set
+      a timer for is counted late.
 
 ## Open decisions
 

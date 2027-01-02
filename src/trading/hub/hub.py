@@ -71,7 +71,8 @@ class MarketDataHub(MarketDataView):
         self._clock = clock
         self._bus = bus
         self._session_for = session_for
-        self._grace = timedelta(milliseconds=settings.bar_grace_ms)
+        self._grace = timedelta(milliseconds=settings.bar_grace_ms)  # the ticks'; never changes
+        self._wait = self._grace  # of the boundary timer: the bar delay once bars are fed
         self._quote_max_age = timedelta(milliseconds=settings.quote_max_age_ms)
         self._recent_size = settings.recent_ticks
         self._bars_size = settings.closed_bars
@@ -221,6 +222,11 @@ class MarketDataHub(MarketDataView):
     # --- Bars as input ----------------------------------------------------------------------
 
     @property
+    def tick_grace(self) -> timedelta:
+        """How long after a boundary a tick for the bar before it may still arrive."""
+        return self._grace
+
+    @property
     def bar_delay(self) -> timedelta:
         """How long after its end a bar given to on_bar is published."""
         return max(self._grace, _SHORTEST_DELAY)
@@ -245,7 +251,7 @@ class MarketDataHub(MarketDataView):
             self.out_of_session_bars += 1
             return
         # The other bars of this minute must arrive before it is closed, even with no grace.
-        self._grace = self.bar_delay
+        self._wait = self.bar_delay
         builder = self._builder(session)
         self._publish(builder.on_bar(bar))
         self._close_at(bar.end_ts)
@@ -265,7 +271,7 @@ class MarketDataHub(MarketDataView):
             self._arm(boundary)
 
     def _arm(self, boundary: datetime) -> None:
-        self._timer = self._clock.call_at(boundary + self._grace, self._on_timer, critical=True)
+        self._timer = self._clock.call_at(boundary + self._wait, self._on_timer, critical=True)
 
     def _on_timer(self) -> None:
         boundary = self._boundary
