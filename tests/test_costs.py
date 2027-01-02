@@ -19,14 +19,14 @@ COSTS = Path(__file__).parents[1] / "config" / "costs.yaml"
 APRIL = date(2026, 4, 1)
 
 
-def test_the_rows_are_dated_and_only_those_from_march_2026_are_verified() -> None:
+def test_the_rows_are_dated_and_only_those_from_april_2026_are_verified() -> None:
     table = load_costs(COSTS)
 
     assert [(r.from_date, r.verified) for r in table.rows] == [
         (date(2021, 1, 1), False),
         (date(2023, 4, 1), False),
         (date(2024, 10, 1), False),
-        (date(2026, 3, 1), True),
+        (date(2026, 3, 1), False),
         (date(2026, 4, 1), True),
     ]
     assert all(r.source for r in table.rows)

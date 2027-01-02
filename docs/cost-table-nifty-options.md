@@ -62,7 +62,7 @@ One lot of 65 units bought and sold at Rs 100 premium (Rs 6,500 each side):
 
 Flat brokerage (Rs 40 for the two orders, plus GST on it) is about two thirds of it, so **charges
 are nearly the same in every year and depend little on the premium**. Slippage is the larger
-unknown: one index point each side is about 2 points a round trip, twice the charges.
+unknown: one premium point (one rupee on the option's price per unit) each side is 2 points a round trip, twice the charges.
 
 ## Notes and what is not verified
 

@@ -24,9 +24,9 @@ Requirements:
   not of the index; decision 116); prices rounded to the tick against the order.
 - **Costs** (decision 115): `config/costs.yaml`, made from `docs/cost-table-nifty-options.md`.
   One row per date, each with its from-date, its source and whether it is verified; rates are
-  strings. A date before the first row is a refusal. Rows from 2026-03-01 are verified against
-  two contract notes (April and October 2026; the March 2026 row itself rests on the NSE circular
-  only); earlier rows are from circulars only and stay labelled unverified.
+  strings. A date before the first row is a refusal. Rows from 2026-04-01 are verified against
+  two contract notes (April and October 2026). The March 2026 row rests on the NSE circular only
+  (owner, 2 January 2027); it and earlier rows are labelled unverified.
   Brokerage, STT, exchange charge, SEBI fee, GST, stamp duty. STT and stamp duty are rounded to
   whole rupees, the other lines to paise, as on the contract notes.
 - Rejects: no bar or quote, freeze quantity exceeded, not enough margin, and a client tag longer

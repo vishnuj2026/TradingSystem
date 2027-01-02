@@ -3,9 +3,10 @@
 # (price x units) unless the name says otherwise. Each row applies from its date to the next.
 # A date before the first row is refused.
 #
-# verified: checked against two of the owner's contract notes, of April and October 2026. The
-# 2026-03-01 row is marked so although no note is dated in March: it rests on the NSE circular
-# only. Every other row is from circulars and public pages only. No row's exercise STT has been checked against a contract note.
+# verified: checked against two of the owner's contract notes, of April and October 2026. No note
+# is dated in March 2026, so the 2026-03-01 row rests on the NSE circular only and is not marked
+# so. Every other unmarked row is from circulars and public pages only. No row's exercise STT has
+# been checked against a contract note.
 # The flat brokerage, the SEBI fee and the stamp duty before 2026 are assumed unchanged.
 version: "2027-01-02"  # the date of the research
 rows:
@@ -40,7 +41,7 @@ rows:
     gst_percent: "18"
     exercise_stt_percent: "0.125"
   - from: 2026-03-01
-    verified: true
+    verified: false
     source: "NSE circular NSE/FA/73061 only; the contract notes are April and October 2026"
     brokerage_per_order: "20"
     stt_sell_percent: "0.1"
