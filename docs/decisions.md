@@ -494,6 +494,11 @@ Owner and architect. Where one of these changes the specification, the specifica
       `flipped` is false.
     - The owner compares flip times, not values, with their chart after the first week. The
       chart's ATR method is still unknown.
+86. **Warm-up** (owner, 2 January 2027).
+    - A series is warmed with the larger of `warmup()` and a config value, default 500 bars.
+    - Startup refuses a warm-up longer than the hub's `closed_bars`.
+    - Muhurat and dr_drill days are left out of warm-up and of backtests.
+    - For card P3-4; not built yet.
 
 ## Open decisions
 

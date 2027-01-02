@@ -10,8 +10,8 @@ Goal: a strategy gets no value that is not warm, and is told when bars are missi
 | Item | State | Blocks |
 |---|---|---|
 | **The hub takes stored bars of the clock's day only** | So warm-up from stored history is impossible today. Proposed: a new hub method (below); not on `MarketDataView`, so no contract change. | Warm-up. |
-| How many bars to warm up with | Owner to decide. Proposed: the larger of `warmup()` and a config value, default 500 (the hub's `closed_bars`), about 7 sessions of 5m bars. See "Why not 50". | Parity of paper and backtest. |
-| Muhurat and drill days in warm-up | Owner to decide. Proposed: left out, as a backtest leaves them out (decision 74). | Same. |
+| How many bars to warm up with | **Decided (decision 86):** the larger of `warmup()` and a config value, default 500, about 7 sessions of 5m bars. Startup refuses more than the hub's `closed_bars`. See "Why not 50". | Nothing. |
+| Muhurat and drill days in warm-up | **Decided (decision 86):** left out of warm-up and of backtests. | Nothing. |
 | Days with no stored bars (refused or unexplained days, decision 69) | Proposed: warm up across them, count them and warn once with the dates. | Nothing. |
 | Today's bars before a restart, if there is no journal | Only stored history of earlier days exists. Broker backfill needs P6. | Warm-up after a restart without a journal. |
 | No calendar before 2021 | A run starting at the first days of 2021 is not ready until enough bars arrive. | Nothing. |
@@ -64,6 +64,8 @@ Read first: design spec 5.5, 5.6 and 6 ("Startup order"); decisions 60, 69, 71, 
   timeframe that lost a bar, and nowhere else. A night, a weekend, a holiday and a pause are not
   holes.
 - Fewer stored bars than needed: not ready, and one warning with the counts.
+- A warm-up longer than the hub's `closed_bars` refuses startup.
+- Muhurat and drill days are in no warm-up.
 - The owner's local check prints, for some warm-up lengths, on how many 5m bars of stored NIFTY 50
   the trend differs from a continuous run. Counts only.
 
