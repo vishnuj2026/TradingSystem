@@ -1,6 +1,7 @@
 # P4-1: Strategy base class, context and loader
 
-Status: **built, for review** (approved 2 January 2027, decision 105; as built, decision 107).
+Status: **approved** as built (2 January 2027; decisions 105 and 107), with the entry id change of
+decision 108.
 Needs: Phase 3 (built and approved, decisions 95 and 104).
 
 Goal: a strategy is a plug-in that is loaded from config, gets bars only when its features are warm,
@@ -58,9 +59,11 @@ Files to create or change:
 - An intent whose `strategy_id` is not the strategy's own, or an `intent_id` already used, counts
   as a failure of the strategy.
 - `intent_id` is built from the strategy id, the signal bar's end, the purpose (entry or exit),
-  and the held `instrument_id` (exit) or the side (entry), never from a random number or the wall
-  clock (decision 105). Two replays give the same intents, and two exits on one bar differ. Two
-  entries on the same side on one bar share an id, so the second is refused.
+  and the held `instrument_id` (exit) or the side with a fixed-order string of the whole spec
+  (entry: underlying, kind, option type, expiry rule, strike rule), never from a random number,
+  the wall clock or an object address (decisions 105 and 108). Two replays give the same intents.
+  Two exits, or two entries of different specs (a straddle, a put spread), differ on one bar. Two
+  identical entries on one bar share an id, so the second is refused.
 - Nothing ties entry to BUY or exit to SELL: a strategy may sell to open (decision 106).
 
 ### The missing-bar rule (decisions 71 and 87; human review)
@@ -114,6 +117,8 @@ sees a hole.
 - `on_fill` gets only its own strategy's fills.
 - Two replays publish identical intents in identical order.
 - Two exits of different instruments on one bar have different `intent_id`s.
+- A straddle (CE and PE, same side) and two PEs of different strikes publish both entries on one
+  bar; an identical pair is refused.
 - `on_resume` is called once, before the first bar after the gates re-open.
 - A backtest with a disabled strategy ends FAILED.
 - A failing feature: no strategy is called again, and the hook is called once.

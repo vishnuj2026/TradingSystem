@@ -623,7 +623,8 @@ Owner and architect. Where one of these changes the specification, the specifica
         is decided in P5-2). A backtest with a disabled strategy runs to the end and is marked
         FAILED. No timers in v1. The `bars_since_gap` output is enough.
      2. **`intent_id`** is built from the strategy id, the signal bar's end, the purpose, and the
-        held instrument id (exits) or the side (entries), so that two exits on one bar differ.
+        held instrument id (exits) or the side and the whole spec (entries, as changed by
+        decision 108), so that two exits, or two different entries, on one bar differ.
      3. **P4-2:** enter only on a bar with `flipped`; the expiry-day rule is in the resolver (P5-1);
         Muhurat and drill days in paper and live need a rule before P6-2; an exit time that is not
         a bar end is refused.
@@ -651,6 +652,16 @@ Owner and architect. Where one of these changes the specification, the specifica
      - A failed feature engine silences every callback, `on_fill` and `on_stop` included.
      - After a reset no tick is delivered before `on_resume`.
      - The last 10,000 intent ids of each strategy are remembered for the reuse check.
+108. **Entry ids, order tags and positions** (owner, 2 January 2027).
+     1. The entry `intent_id` key is the side plus a fixed-order string of the whole spec
+        (underlying, option type, expiry rule, strike rule), not the side alone. No random number,
+        no clock, no object address. Two entries with an identical spec and side on one bar are a
+        true duplicate and are still refused. As built, the spec's `kind` is in the string too.
+     2. The `intent_id` is not the broker's order tag. The tag is derived from it (short, and
+        within what the broker allows, which the adapter notes must confirm first), and the
+        mapping is kept. The broker's limit is not to be guessed (card P5-3).
+     3. After a feature failure a strategy's `on_fill` is silent, so the risk engine and order
+        manager use the portfolio's positions, never anything a strategy remembers (card P5-2).
 
 ## Open decisions
 

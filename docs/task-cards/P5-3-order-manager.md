@@ -10,6 +10,13 @@ Scope: P5-3 in docs/implementation-plan.md, design spec 5.11, decisions 23, 25 a
 Selling to open must not be ruled out (decision 106): reducing exposure is judged against the
 signed position, not by the order's side.
 
+## Order tags (decision 108)
+
+- The `intent_id` is **not** the broker's order tag. It is long and readable.
+- The tag is derived from it: short, and within the length and characters the broker allows. The
+  adapter notes must confirm that limit **before this is built**; it is not guessed.
+- The mapping between tag and `intent_id` is kept, and survives a restart.
+
 ## A feature-engine failure with an open position (decision 104 item 5)
 
 - While the account is reduce-only, the order manager sends only cancels and flatten orders, and

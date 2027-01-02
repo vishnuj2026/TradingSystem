@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -17,15 +17,25 @@ from trading.core.config import StrategyConfig
 from trading.core.events import BarEvent, FeatureValue, OrderIntent
 from trading.core.interfaces import Context
 from trading.core.types import (
+    AbsoluteStrike,
+    AtmOffset,
+    DeltaTarget,
     InstrumentId,
     InstrumentKind,
     InstrumentSpec,
     Need,
+    OptionType,
+    PremiumTarget,
     Side,
     StrategyId,
     Timeframe,
 )
-from trading.strategies.base import PluginStrategy, StrategyParams, intent_id
+from trading.strategies.base import (
+    PluginStrategy,
+    StrategyParams,
+    entry_key,
+    intent_id,
+)
 from trading.strategies.loader import StrategyError, discover, load
 
 ID = InstrumentId("NSE:MADEUP")
@@ -132,13 +142,53 @@ def test_the_helpers_build_intents_for_the_signal_bar() -> None:
     spec = InstrumentSpec(underlying="MADEUP", kind=InstrumentKind.IDX)
     bought = strategy.entry(bar(), Side.BUY, spec, 2)
     assert (bought.strategy_id, bought.side, bought.lots, bought.spec) == ("s1", Side.BUY, 2, spec)
-    assert bought.ts == END and bought.intent_id == intent_id(strategy.id, END, "entry", "BUY")
+    assert bought.ts == END
+    assert bought.intent_id == intent_id(strategy.id, END, "entry", entry_key(Side.BUY, spec))
     one = strategy.exit(bar(), InstrumentId("NFO:MADEUP:A"), Side.SELL, 1)
     two = strategy.exit(bar(), InstrumentId("NFO:MADEUP:B"), Side.SELL, 1)
     assert one.instrument_id == "NFO:MADEUP:A" and one.spec is None
     assert one.intent_id == intent_id(strategy.id, END, "exit", "NFO:MADEUP:A")
     assert one.intent_id != two.intent_id
     assert strategy.entry(bar(), Side.SELL, spec, 1).intent_id != bought.intent_id
+
+
+def option(**changes: Any) -> InstrumentSpec:
+    given: dict[str, Any] = {
+        "underlying": "MADEUP", "kind": InstrumentKind.OPT, "opt_type": OptionType.PE,
+        "expiry_rule": "weekly_nearest", "strike_rule": AtmOffset(0), **changes,
+    }
+    return InstrumentSpec(**given)
+
+
+def test_the_entry_key_is_the_side_and_the_whole_spec_in_a_fixed_order() -> None:
+    assert entry_key(Side.BUY, option()) == "BUY,MADEUP,OPT,PE,weekly_nearest,atm:0"
+    index = InstrumentSpec(underlying="MADEUP", kind=InstrumentKind.IDX)
+    assert entry_key(Side.SELL, index) == "SELL,MADEUP,IDX,-,-,-"
+    dated = option(expiry_rule=date(2031, 1, 9), strike_rule=AbsoluteStrike(Decimal("100.0")))
+    assert entry_key(Side.BUY, dated) == "BUY,MADEUP,OPT,PE,2031-01-09,strike:100"
+
+
+def test_specs_that_differ_in_any_part_have_different_entry_keys() -> None:
+    specs = [
+        option(),
+        option(underlying="OTHER"),
+        option(opt_type=OptionType.CE),
+        option(expiry_rule="monthly"),
+        option(strike_rule=AtmOffset(-1)),
+        option(strike_rule=AbsoluteStrike(Decimal(100))),
+        option(strike_rule=AbsoluteStrike(Decimal(200))),
+        option(strike_rule=PremiumTarget(Decimal(100), Decimal(5))),
+        option(strike_rule=PremiumTarget(Decimal(100), Decimal(6))),
+        option(strike_rule=DeltaTarget(Decimal(100), Decimal(5))),
+    ]
+    keys = [entry_key(Side.BUY, spec) for spec in specs]
+    assert len(set(keys)) == len(specs)
+
+
+def test_equal_specs_written_differently_have_one_entry_key() -> None:
+    one = option(strike_rule=PremiumTarget(Decimal("35"), Decimal("2.5")))
+    two = option(strike_rule=PremiumTarget(Decimal("35.00"), Decimal("2.50")))
+    assert entry_key(Side.SELL, one) == entry_key(Side.SELL, two)
 
 
 PLUGIN = """

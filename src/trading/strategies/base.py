@@ -8,15 +8,27 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from collections.abc import Sequence
-from datetime import UTC, datetime
-from typing import ClassVar, Generic, Literal, TypeVar
+from datetime import UTC, date, datetime
+from typing import ClassVar, Generic, Literal, TypeVar, assert_never
 
 from pydantic import BaseModel, ConfigDict
 
 from trading.core.errors import SafeMessageError
 from trading.core.events import BarEvent, OrderIntent
 from trading.core.interfaces import Strategy
-from trading.core.types import InstrumentId, InstrumentSpec, Need, Side, StrategyId
+from trading.core.types import (
+    AbsoluteStrike,
+    AtmOffset,
+    DeltaTarget,
+    InstrumentId,
+    InstrumentSpec,
+    Need,
+    PremiumTarget,
+    Side,
+    StrategyId,
+    StrikeRule,
+    format_strike,
+)
 
 Purpose = Literal["entry", "exit"]
 
@@ -38,11 +50,41 @@ class StrategyParams(BaseModel):
 P = TypeVar("P", bound=StrategyParams)
 
 
-def intent_id(strategy_id: StrategyId, bar_end: datetime, purpose: Purpose, key: str) -> str:
-    """`key` is the held instrument id for an exit and the side for an entry (decision 105).
+def _strike_key(rule: StrikeRule) -> str:
+    match rule:
+        case AbsoluteStrike(strike):
+            return f"strike:{format_strike(strike)}"
+        case AtmOffset(steps):
+            return f"atm:{steps}"
+        case PremiumTarget(premium, tolerance):
+            return f"premium:{format_strike(premium)}:{format_strike(tolerance)}"
+        case DeltaTarget(delta, tolerance):
+            return f"delta:{format_strike(delta)}:{format_strike(tolerance)}"
+        case _:
+            assert_never(rule)
 
-    Built from the signal alone, so a replay gives the same id. Two entries on the same side on
-    one bar therefore share an id, and the second is refused.
+
+def entry_key(side: Side, spec: InstrumentSpec) -> str:
+    """The side and the whole spec in a fixed order, "-" for a part it has not (decision 108)."""
+    expiry = spec.expiry_rule
+    strike = spec.strike_rule
+    return ",".join(
+        (
+            side.value,
+            spec.underlying,
+            spec.kind.value,
+            "-" if spec.opt_type is None else spec.opt_type.value,
+            "-" if expiry is None else expiry.isoformat() if isinstance(expiry, date) else expiry,
+            "-" if strike is None else _strike_key(strike),
+        )
+    )
+
+
+def intent_id(strategy_id: StrategyId, bar_end: datetime, purpose: Purpose, key: str) -> str:
+    """`key` is the held instrument id for an exit and `entry_key` for an entry.
+
+    Built from the signal alone, so a replay gives the same id (decisions 105 and 108). Two
+    identical entries on one bar share an id, and the second is refused.
     """
     return f"{strategy_id}|{bar_end.astimezone(UTC).isoformat()}|{purpose}|{key}"
 
@@ -64,7 +106,7 @@ class PluginStrategy(Strategy, Generic[P]):
         """New exposure, decided on `bar`."""
         return OrderIntent(
             ts=bar.end_ts,
-            intent_id=intent_id(self.id, bar.end_ts, "entry", side.value),
+            intent_id=intent_id(self.id, bar.end_ts, "entry", entry_key(side, spec)),
             strategy_id=self.id,
             side=side,
             lots=lots,

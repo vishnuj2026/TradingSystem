@@ -19,6 +19,8 @@ signed position, not by the order's side.
   resolver. The end-of-day safety net is on the same path.
 - With no open position the kill switch is enough (it blocks new orders and cancels open ones).
 - It must be built and tested before paper (P6-2).
+- After a feature failure a strategy's `on_fill` is silent. The risk engine and the order manager
+  use the **portfolio's positions**, never anything a strategy remembers (decision 108).
 
 ## Open
 

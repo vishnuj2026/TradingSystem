@@ -40,8 +40,11 @@ from trading.core.events import (
 from trading.core.interfaces import Context, InstrumentError
 from trading.core.models import Position
 from trading.core.types import (
+    AtmOffset,
     BrokerName,
     InstrumentId,
+    InstrumentKind,
+    InstrumentSpec,
     Need,
     OptionType,
     Severity,
@@ -107,8 +110,18 @@ class Probe(PluginStrategy[Params]):
             ts=bar.end_ts, intent_id="x", strategy_id=StrategyId("other"), side=Side.SELL,
             lots=1, instrument_id=CE,
         )
+        def buy(opt_type: OptionType, steps: int = 0) -> OrderIntent:
+            spec = InstrumentSpec(
+                underlying="MADEUP", kind=InstrumentKind.OPT, opt_type=opt_type,
+                expiry_rule="weekly_nearest", strike_rule=AtmOffset(steps),
+            )
+            return self.entry(bar, Side.BUY, spec, 1)
+
         wanted: dict[str, Sequence[Any]] = {
             "": (),
+            "straddle": (buy(OptionType.CE), buy(OptionType.PE)),
+            "spread": (buy(OptionType.PE), buy(OptionType.PE, -2)),
+            "identical": (buy(OptionType.PE), buy(OptionType.PE)),
             "exits": (one, two),
             "foreign": (one, foreign),
             "twice": (one, one),
@@ -320,7 +333,22 @@ def test_intents_are_published_and_two_replays_give_the_same_ones(tmp_path: Path
     assert len(ids) == len(set(ids)) == 12  # 2 strategies, 3 bars of 5m, 2 exits each
 
 
-@pytest.mark.parametrize("emit", ["foreign", "twice", "junk"])
+@pytest.mark.parametrize("emit", ["straddle", "spread"])
+def test_two_entries_on_one_side_of_different_specs_both_publish_the_same_ids_each_run(
+    tmp_path: Path, emit: str
+) -> None:
+    runs = []
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        engine = run_of(tmp_path / name, ({"emit": emit},))
+        engine.start()
+        assert engine.status is RunStatus.FINISHED
+        runs.append([i.intent_id for i in intents(engine)])
+    assert runs[0] == runs[1]
+    assert len(runs[0]) == len(set(runs[0])) == 6  # 3 bars of 5m, 2 entries each
+
+
+@pytest.mark.parametrize("emit", ["foreign", "twice", "identical", "junk"])
 def test_a_wrong_intent_disables_the_strategy_and_publishes_none_of_the_call(
     tmp_path: Path, emit: str
 ) -> None:
