@@ -19,7 +19,7 @@ Requirements:
 - Equity curve, drawdown, Sharpe, Sortino, win rate, monthly and daily PnL, results by year.
 - Trade log: for each trade the intent beside the resolved contract, signal bar, fill bar, fill
   price, slippage, costs and PnL.
-- PnL in index points per lot, with rupees at the fixed lot as a second column (decision 102),
+- PnL in premium points per lot, with rupees at the fixed lot as a second column (decision 102),
   both before and after costs.
 - Slippage is run as a grid of values, and all are reported side by side (decision 113). The
   report names the unit: premium points (the option's price) per side, not index points, and
