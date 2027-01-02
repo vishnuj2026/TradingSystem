@@ -7,6 +7,9 @@ Needs: P5-1, P5-2.
 Scope: P5-3 in docs/implementation-plan.md, design spec 5.11, decisions 23, 25 and 27. All of it is
 **human review**.
 
+Selling to open must not be ruled out (decision 105): reducing exposure is judged against the
+signed position, not by the order's side.
+
 ## A feature-engine failure with an open position (decision 104 item 5)
 
 - While the account is reduce-only, the order manager sends only cancels and flatten orders, and

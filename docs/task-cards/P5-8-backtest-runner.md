@@ -58,6 +58,8 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
     strategy that sells to open**, until the owner chooses a rule for short exits (decision 104).
     Proposed for when the card is completed: the first SELL intent that would open or enlarge a
     short position ends the run as FAILED.
+  - That check lives in the backtest runner only. No contract, simulated broker, portfolio or report
+    may assume a long position (decision 105).
   - This replaces "the order waits for the next one" below only for exits; how long an exit waits
     before it is unpriceable is decided with this card.
 - **PnL** is in index points per lot, with rupees at the fixed policy lot in a second column

@@ -53,8 +53,10 @@ Files to create or change:
   Phase 4.**
 - An intent whose `strategy_id` is not the strategy's own, or an `intent_id` already used, counts
   as a failure of the strategy.
-- `intent_id` is built from the strategy id, the signal bar's end and the purpose (entry or exit),
-  never from a random number or the wall clock, so that two replays give the same intents.
+- `intent_id` is built from the strategy id, the signal bar's end, the purpose (entry or exit),
+  the side, and the held `instrument_id` (exit) or the spec (entry), never from a random number or
+  the wall clock. Two replays give the same intents, and two legs on one bar get different ids.
+- Nothing ties entry to BUY or exit to SELL: a strategy may sell to open (decision 105).
 
 ### The missing-bar rule (decisions 71 and 87; human review)
 

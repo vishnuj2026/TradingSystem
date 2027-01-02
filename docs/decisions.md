@@ -615,6 +615,12 @@ Owner and architect. Where one of these changes the specification, the specifica
         P5-3.
      6. Every series a strategy trades on needs at least one feature, so that `bars_since_gap`
         exists for it (card P4-1). This narrows the third point of decision 103.
+105. **The short-premium strategy, and selling to open** (owner, 2 January 2027). The owner's
+     short-premium Supertrend strategy is **not scheduled**, to be built after M5
+     (`docs/strategies/short-premium-supertrend.md`). **No Phase 4 or 5 contract may rule out
+     selling to open.** The refusal of decision 104.4 is a check in the backtest runner only, to be
+     removed when a rule for short exits exists; it is not part of any contract, strategy base,
+     resolver, risk engine, order manager, simulated broker or portfolio.
 
 ## Open decisions
 

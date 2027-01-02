@@ -21,7 +21,8 @@ Requirements:
   `strategies`: its own Supertrend from the stored bars, then the strategy's rules (cutoff, exit
   time, both sides, holes).
 - Because there are no orders, a stand-in book in the tool treats every intent as filled at once and
-  is the strategy's `PortfolioView`. No price is taken from it.
+  is the strategy's `PortfolioView`. Quantity is signed (BUY adds, SELL subtracts), so that a short
+  is not ruled out (decision 105). No price is taken from it.
 - Prints counts, and the date and time of each difference. No price. Writes the signal list under
   `data/` only (private, not committed).
 - Exit code 0 only if the two lists are equal: times, side, option type, entry or exit.
