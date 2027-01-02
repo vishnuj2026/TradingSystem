@@ -48,19 +48,41 @@ the plan pulls forward to follow Phase 2.
 
 ## Phase 3 blockers
 
-As of 2 January 2027. P3-1 to P3-3 are built and approved (decision 95); P3-4 and P3-5 are **built and
-await review** (decision 103). M3 needs P3-4. M2 is not yet declared met.
+As of 2 January 2027. P3-1 to P3-5 are built and approved (decisions 95 and 104). M3 is in
+docs/milestone-M3.md and is not yet declared met; nor is M2.
 
 | Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
 |---|---|---|---|---|
 | 1 | P3-1 feature base | M2 | built, approved | none |
 | 2 | P3-2 SMA, EMA, ATR, Supertrend | P3-1 | built, approved. **Unverified:** how the owner's chart seeds ATR and which band it compares; volume of live index ticks | compare flip times with the chart after the first week (decision 85) |
 | 3 | P3-3 registry | P3-1, P3-2 | built, approved | none |
-| 4 | P3-4 warm-up, readiness, missing bars | P3-1 to P3-3, P2-5 | built. **Not measured:** how many warm-up bars are enough (check_features now reports it) | review of the gate, restart and gap handling; run check_features |
-| 5 | P3-5 FeatureEvent and slower timeframes | P3-3, P3-4 | built | review of the gate and failure handling |
-| later | P4-1 missing bar (strategy side) | P3-4 | none (decision 87) | human review when built; N to revisit in paper trading |
+| 4 | P3-4 warm-up, readiness, missing bars | P3-1 to P3-3, P2-5 | built, approved. **Not measured:** how many warm-up bars are enough (check_features reports it) | run check_features |
+| 5 | P3-5 FeatureEvent and slower timeframes | P3-3, P3-4 | built, approved | none |
+## Phase 4 blockers
 
-P5-7 has a DRAFT card (option history import). P5-8 has an early DRAFT card: the rule for fills on stored bars and the option data's limits.
+As of 2 January 2027. All three cards are drafts; nothing is built. M4: the signal list matches an
+independent calculation exactly, and a broken strategy is disabled without stopping the engine.
+
+| Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
+|---|---|---|---|---|
+| 1 | P4-1 strategy base, context, loader | Phase 3 (done) | none unverified blocks it | approve the card and the `on_resume` contract change; open points 1 to 5 (disabled strategy with a position, backtest status, timers, CE or PE of a held contract, `bars_since_gap`) |
+| 2 | P4-2 Supertrend strategy | P4-1 and its open point 4 | **unverified:** the chart's ATR seeding and band; the broker's auto-square-off time | approve; entry only on a flip; expiry-day rule; Muhurat in paper and live; exit time on a bar end |
+| 3 | P4-3 signal run and check | P4-1, P4-2, stored history | **unverified:** that both calculations read the spec as the owner's chart does | approve; run it; compare some flips with the chart |
+
+**Human review in Phase 4:** missing-bar handling, restart and the resume step, exits and their
+instrument ids, intent ids, and what happens to an open position when features or a strategy fail.
+Nothing in Phase 4 sends an order, changes risk limits or the kill switch, reconciles, or reads a
+credential.
+
+## Later cards, drafted early
+
+| Card | Holds | Needs first |
+|---|---|---|
+| P5-2 risk engine (draft) | decision 104 item 5 | P5-1, P5-5; **human review**; before paper |
+| P5-3 order manager (draft) | decision 104 item 5 | P5-1, P5-2; **human review**; before paper |
+| P5-7 option history import (approved) | decisions 97 to 101 and 104 | its contract change; first one weekly zip, measured |
+| P5-8 backtest runner (draft) | fill rule and option data limits | P5-1 to P5-6 |
+| D-1 strike list (approved note) | decision 104 item 2 | none |
 
 ## Card template
 

@@ -1,0 +1,23 @@
+# P5-3: Order manager
+
+Status: **DRAFT**, not complete. Written early, on 2 January 2027, to hold decision 104 item 5. The
+rest is drafted before Phase 5 starts. Nothing is built.
+Needs: P5-1, P5-2.
+
+Scope: P5-3 in docs/implementation-plan.md, design spec 5.11, decisions 23, 25 and 27. All of it is
+**human review**.
+
+## A feature-engine failure with an open position (decision 104 item 5)
+
+- While the account is reduce-only, the order manager sends only cancels and flatten orders, and
+  rejects any other order that does not reduce exposure, **including orders approved or queued
+  before the failure**.
+- Exits never go past flat, counting working exit quantity (decision 27).
+- Flatten orders use held instrument ids and need no feature, strategy or resolver.
+- The reduce-only state must survive a restart, as the kill switch does.
+
+## Open
+
+- How the state is set and cleared, and by whom.
+- The same state for a disabled strategy's position (card P4-1, open point 1).
+- Marking an order as an exit may need a contract change (decision 27).
