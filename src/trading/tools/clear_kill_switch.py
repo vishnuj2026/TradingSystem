@@ -1,4 +1,4 @@
-"""Clear the kill switch (card P5-2, decision 116).
+"""Clear the kill switch and a kept reduce-only (cards P5-2 and P5-3, decision 116).
 
 Run it with the run stopped: a running engine does not read the switch again. It prints the record,
 asks for a typed confirmation, and keeps who cleared it and why in the same database.
@@ -80,14 +80,19 @@ def run(argv: Sequence[str], *, terminal: Terminal, clock: Clock) -> int:
     of = f"mode {args.mode.value}" + (f", run {args.run_id}" if per_run else "")
     try:
         record = store.kill_record()
-        if record is None:
+        reduce_only = store.reduce_only_reason()
+        if record is None and reduce_only is None:
             terminal.show(f"the kill switch is off for {of}; nothing changed")
             return 1
-        on_since = record.ts.astimezone(EXCHANGE_TZ)
-        terminal.show(f"the kill switch is on for {of}")
-        terminal.show(f"  since: {on_since:%Y-%m-%d %H:%M:%S} IST")
-        terminal.show(f"  triggered by: {record.triggered_by}")
-        terminal.show(f"  reason: {record.reason}")
+        if record is not None:
+            on_since = record.ts.astimezone(EXCHANGE_TZ)
+            terminal.show(f"the kill switch is on for {of}")
+            terminal.show(f"  since: {on_since:%Y-%m-%d %H:%M:%S} IST")
+            terminal.show(f"  triggered by: {record.triggered_by}")
+            terminal.show(f"  reason: {record.reason}")
+        if reduce_only is not None:
+            terminal.show(f"only orders that reduce pass for {of}")
+            terminal.show(f"  reason: {reduce_only}")
         terminal.show("Check the positions and open orders first. The run must be stopped.")
         if not terminal.interactive():
             terminal.show("error: the confirmation has to be typed in a terminal")

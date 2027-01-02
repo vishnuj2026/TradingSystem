@@ -26,6 +26,8 @@ from trading.core.types import (
     InstrumentKind,
     Mode,
     OptionType,
+    OrderStatus,
+    OrderType,
     Side,
     StrategyId,
     cash_id,
@@ -812,3 +814,60 @@ def test_a_lockout_is_read_back_for_its_day_only(tmp_path: Path) -> None:
     assert again.lockouts(date(2026, 1, 7)) == frozenset()
     live = storage_module.SqliteFillStore(path, Mode.LIVE, "r", per_run=False)
     assert live.lockouts(day) == frozenset()
+
+
+def made_up_order(tag: str, status: OrderStatus = OrderStatus.NEW) -> storage_module.StoredOrder:
+    at = datetime(2026, 1, 6, 10, 0, tzinfo=EXCHANGE_TZ)
+    return storage_module.StoredOrder(
+        client_tag=tag, intent_id=f"intent-{tag}", intent_ts=at, strategy_id=StrategyId("one"),
+        broker=BrokerName("simulated"), instrument_id=cash_id("NSE", "MADEUP"), side=Side.SELL,
+        order_type=OrderType.LIMIT, limit_price=Decimal("10.05"), lots=2, quantity=130,
+        lot_size=65, purpose="exit", status=status, filled_qty=0, broker_order_id=None,
+        reason=None, created=at, updated=at,
+    )
+
+
+def test_an_order_keeps_its_latest_state_and_every_step_of_it(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    store = backtest_store(path, "a")
+    new = made_up_order("TAG1")
+    sent = replace(new, status=OrderStatus.SUBMITTED, broker_order_id="B-1")
+    store.save_order(new)
+    store.save_order(sent)
+    assert backtest_store(path, "a").open_orders() == (sent,)
+    assert backtest_store(path, "b").open_orders() == ()
+    with sqlite3.connect(path) as db:
+        rows = db.execute(
+            "SELECT status, mode, run_id, intent_id, instrument_id FROM order_event ORDER BY seq"
+        ).fetchall()
+    db.close()
+    assert [r[0] for r in rows] == ["NEW", "SUBMITTED"]
+    assert rows[0][1:] == ("backtest", "a", "intent-TAG1", "NSE:MADEUP")
+
+
+def test_a_finished_order_is_open_until_its_fills_are_in(tmp_path: Path) -> None:
+    store = backtest_store(tmp_path / "fills.sqlite", "a")
+    done = replace(made_up_order("TAG1", OrderStatus.FILLED), filled_qty=130)
+    store.save_order(done)
+    store.save_order(made_up_order("TAG2", OrderStatus.REJECTED))
+    assert store.open_orders() == (done,)
+    assert store.add_order_fill("TAG1", BrokerName("simulated"), "F1", 65) is True
+    assert store.add_order_fill("TAG1", BrokerName("simulated"), "F1", 65) is False
+    assert store.order_filled("TAG1") == 65
+    store.add_order_fill("TAG1", BrokerName("simulated"), "F2", 65)
+    assert store.open_orders() == ()
+
+
+def test_reduce_only_is_kept_until_the_operator_clears_it(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    at = datetime(2026, 1, 6, 10, 0, tzinfo=EXCHANGE_TZ)
+    store = backtest_store(path, "a")
+    assert store.reduce_only_reason() is None
+    store.set_reduce_only("made-up fault", at)
+    store.set_reduce_only("a later one", at)
+    assert backtest_store(path, "a").reduce_only_reason() == "made-up fault"
+    assert store.clear_kill_recorded("made-up name", "made-up why", at) is True
+    assert store.reduce_only_reason() is None
+    [kept] = store.kill_clears()
+    assert (kept.record.reason, kept.record.triggered_by) == ("made-up fault", "reduce_only")
+    assert store.clear_kill_recorded("made-up name", "made-up why", at) is False

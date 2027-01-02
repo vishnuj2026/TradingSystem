@@ -20,6 +20,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StrictBool,
     ValidationError,
     model_validator,
 )
@@ -190,6 +191,8 @@ class RiskConfig(_Model):
         if self.daily_loss_action is None and any(limit is not None for limit in limits):
             raise ValueError("daily_loss_action is required with a daily loss limit")
         return self
+    safety_net_time: ClockTime | None = None  # exchange time; what is held is closed then
+    flatten_on_kill: StrictBool | None = None  # whether the kill switch also closes what is held
 
     def missing_limits(self) -> list[str]:
         return [name for name in type(self).model_fields if getattr(self, name) is None]

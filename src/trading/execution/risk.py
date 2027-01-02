@@ -12,6 +12,9 @@ looks at it again.
 What a reached daily loss limit does is `daily_loss_action`: kill_switch, or lockout_day, which
 blocks entries until the next day and is kept across a restart.
 
+Reduce-only after a fault of this run's own logic is kept across a restart until the operator
+clears it; after a feed or broker fault it lasts for the run.
+
 check() decides an order once and records its intent; check_send() is asked again just before
 each order is sent, so that one queued before a fault does not leave.
 
@@ -115,6 +118,7 @@ class RiskEngine(RiskEngineBase):
         self._kill = KillSwitch(clock, state, emit)
         self._ready = False
         self._fault = ""  # why the account may only reduce
+        self._kept = ""  # the same, as kept across a restart
         self._connection_alerted = False
         self._blocked: set[StrategyId] = set()
         rate = settings.max_orders_per_minute
@@ -126,9 +130,13 @@ class RiskEngine(RiskEngineBase):
         self._locked: set[str] = set()  # of self._locked_day
 
     def restore(self) -> None:
-        """Read the kill switch. Nothing passes before this."""
+        """Read the kill switch and a kept reduce-only. Nothing passes before this."""
         if self._kill.on:
             _log.critical("the kill switch is still on")
+        self._kept = self._state.reduce_only_reason() or ""
+        if self._kept:
+            self._fault = self._kept
+            _log.critical("still reduce only: %s", self._kept)
         self._read_held()
         self._ready = True
 
@@ -144,11 +152,32 @@ class RiskEngine(RiskEngineBase):
     def clear_kill_switch(self, cleared_by: str) -> None:
         self._kill.clear(cleared_by)
 
-    def reduce_only(self, reason: str) -> None:
-        """After a fault: only orders that reduce pass, for the rest of the run."""
+    @property
+    def kept_reduce_only(self) -> str:
+        """Why the account may only reduce, across restarts; empty if it may not be so."""
+        return self._kept
+
+    def reduce_only(self, reason: str, *, keep: bool = True) -> None:
+        """After a fault: only orders that reduce pass. With `keep` this holds across a restart,
+        until the operator clears it; without, for the rest of the run.
+        """
         if not self._fault:
             self._fault = reason
             _log.critical("reduce only: %s", reason)
+        if not keep or self._kept:
+            return
+        self._kept = reason
+        now = self._clock.now()
+        try:
+            self._state.set_reduce_only(reason, now)
+        except StorageError:
+            _log.exception("reduce only is on but not saved")
+            self._alert(now, "reduce only is on but not saved: a restart would not have it")
+
+    def entries_blocked(self, strategy_id: StrategyId) -> str | None:
+        """Why no entry of this strategy may open now, so that a working one can be cancelled."""
+        found = self._why_blocked(strategy_id)
+        return None if found is None else found[1]
 
     def connection_fault(self, what: str) -> None:
         """A feed or broker fault (decision 116): no more entries, and one critical alert.
@@ -157,7 +186,7 @@ class RiskEngine(RiskEngineBase):
         if self._connection_alerted:
             return
         self._connection_alerted = True
-        self.reduce_only(what)
+        self.reduce_only(what, keep=False)
         self._alert(self._clock.now(), f"{what}: no more entries, and nothing is flattened now")
 
     def block_strategy(self, strategy_id: StrategyId) -> None:
@@ -321,17 +350,24 @@ class RiskEngine(RiskEngineBase):
         return False
 
     def _require_may_open(self, order: ResolvedOrder) -> None:
+        found = self._why_blocked(order.intent.strategy_id)
+        if found is not None:
+            raise _Refusal(*found)
+
+    def _why_blocked(self, strategy_id: StrategyId) -> tuple[str, str] | None:
+        """The check and the reason."""
         if self._kill.on:
-            raise _Refusal("kill_switch", "the kill switch is on")
+            return "kill_switch", "the kill switch is on"
         locked = self._lockouts()
         if _ACCOUNT in locked:
-            raise _Refusal("daily_loss", "the daily loss limit was reached today")
-        if order.intent.strategy_id in locked:
-            raise _Refusal("daily_loss_strategy", "the strategy's daily loss limit was reached")
+            return "daily_loss", "the daily loss limit was reached today"
+        if strategy_id in locked:
+            return "daily_loss_strategy", "the strategy's daily loss limit was reached"
         if self._fault:
-            raise _Refusal("reduce_only", self._fault)
-        if order.intent.strategy_id in self._blocked:
-            raise _Refusal("strategy_disabled", "the strategy is disabled")
+            return "reduce_only", self._fault
+        if strategy_id in self._blocked:
+            return "strategy_disabled", "the strategy is disabled"
+        return None
 
     def _require_window(self, order: ResolvedOrder) -> None:
         window = self._settings.trading_window

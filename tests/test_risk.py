@@ -750,6 +750,8 @@ def test_the_missing_limits_are_named() -> None:
         "max_daily_loss", "daily_loss_action", "max_quote_age_seconds", "max_orders_per_minute",
         "trading_window",
         "freeze_quantity",
+        "safety_net_time",
+        "flatten_on_kill",
     ]
 
 
@@ -859,3 +861,24 @@ def test_failed_features_make_the_account_reduce_only() -> None:
     run._on_features_failed("made up")
     order = Rig().order()
     assert refused(run.risk.check(order)) == "reduce_only"
+
+
+def test_reduce_only_is_kept_across_a_restart_and_a_connection_fault_is_not() -> None:
+    state = MemoryRiskState()
+    Rig(state=state).risk.connection_fault("the made-up session is failed")
+    assert Rig(state=state).risk.entries_blocked(ONE) is None
+    Rig(state=state).risk.reduce_only("the feature engine failed")
+    again = Rig(state=state)
+    assert again.risk.kept_reduce_only == "the feature engine failed"
+    assert again.risk.entries_blocked(ONE) is not None
+
+
+def test_entries_blocked_says_why_and_is_silent_otherwise() -> None:
+    rig = Rig()
+    assert rig.risk.entries_blocked(ONE) is None
+    rig.risk.block_strategy(ONE)
+    assert rig.risk.entries_blocked(ONE) == "the strategy is disabled"
+    assert rig.risk.entries_blocked(TWO) is None
+    rig.risk.trigger_kill_switch("made up", "operator")
+    assert rig.risk.entries_blocked(TWO) == "the kill switch is on"
+    assert rig.events and not [e for e in rig.events if isinstance(e, RiskReject)]

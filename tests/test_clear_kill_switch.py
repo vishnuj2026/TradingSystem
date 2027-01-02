@@ -103,3 +103,14 @@ def test_who_and_why_may_not_be_empty(tmp_path: Path, name: str) -> None:
     store(path).set_kill(RECORD)
     assert clear(path, Terminal(), name, "  ") == 2
     assert store(path).kill_record() == RECORD
+
+
+def test_it_also_clears_a_kept_reduce_only(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    store(path).set_reduce_only("made-up fault", NOW)
+    terminal = Terminal()
+    assert clear(path, terminal) == 0
+    assert "made-up fault" in "\n".join(terminal.lines)
+    assert store(path).reduce_only_reason() is None
+    [kept] = store(path).kill_clears()
+    assert kept.record.triggered_by == "reduce_only"

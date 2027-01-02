@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -17,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from tests import test_simulated_broker as sim
 from tests.test_parquet import SPOT, record
 from trading.app import cli
 from trading.app.engine import Engine, RunStatus, build_engine, log_file_path
@@ -24,7 +26,7 @@ from trading.app.fakes import FAKE_INSTRUMENT, FAKE_START, FakeNotifier, fake_ti
 from trading.app.profiles import ProfileError, storage_namespace
 from trading.core.bus import InProcessEventBus
 from trading.core.clock import EXCHANGE_TZ, SimClock
-from trading.core.config import RunConfig, load_config
+from trading.core.config import RiskConfig, RunConfig, load_config
 from trading.core.events import (
     BarEvent,
     Event,
@@ -33,6 +35,7 @@ from trading.core.events import (
     FillEvent,
     KillSwitchTriggered,
     OrderIntent,
+    OrderUpdate,
     ResolutionReject,
     ResolvedOrder,
     SystemAlert,
@@ -58,6 +61,7 @@ from trading.core.types import (
     cash_id,
     feature_key,
 )
+from trading.execution.tags import order_tag
 from trading.storage.parquet import ParquetMarketDataStore
 from trading.storage.sqlite import SqliteInstrumentStore
 from trading.strategies.base import PluginStrategy, StrategyParams
@@ -1004,3 +1008,136 @@ def test_the_lookup_of_the_run_is_used_when_it_gives_one() -> None:
 def test_a_run_with_strategies_and_no_lookup_is_refused() -> None:
     with pytest.raises(ProfileError, match="option_type"):
         resolving(None, resolver=None)
+
+
+# --- the order manager in the engine (card P5-3) ---
+
+RISK = {"daily_loss_action": "lockout_day", "safety_net_time": "15:20", "flatten_on_kill": True}
+
+
+def trading(
+    bars: Sequence[BarEvent],
+    *,
+    on_spot: Mapping[datetime, Any] | None = None,
+    notifier: FakeNotifier | None = None,
+    **kwargs: Any,
+) -> Engine:
+    """A backtest with a simulator and the risk engine. The CE is bought as the first spot bar
+    closes, and `on_spot` runs at the end of the spot bar that starts at its key.
+    """
+
+    def source(wanted: AbstractSet[InstrumentId]) -> Iterator[tuple[datetime, BarEvent]]:
+        return iter([(b.end_ts, b) for b in bars])
+
+    engine = build_engine(
+        sim.engine_config().model_copy(update={"risk": RiskConfig.model_validate(RISK)}),
+        source=source,
+        instruments=(sim.SPOT, sim.CE, sim.PE),
+        instrument_data=sim.SNAPSHOT,
+        first_bar_end=lambda _i, _d: None,
+        notifier=notifier,
+        **kwargs,
+    )
+    done: set[datetime] = set()
+
+    def place(event: BarEvent) -> None:
+        if event.instrument_id != sim.SPOT:
+            return
+        if not done:
+            engine.bus.publish(bought_ce(engine, event.end_ts))
+            done.add(event.start_ts)
+        action = (on_spot or {}).get(event.start_ts)
+        if action is not None:
+            action(engine)
+
+    engine.bus.subscribe(BarEvent, place, critical=False)
+    engine.start()
+    return engine
+
+
+def bought_ce(engine: Engine, ts: datetime) -> ResolvedOrder:
+    intent = OrderIntent(
+        ts=ts, intent_id="made-up-entry", strategy_id=StrategyId("s"), side=Side.BUY, lots=1,
+        spec=InstrumentSpec(
+            underlying="NIFTY", kind=InstrumentKind.OPT, opt_type=OptionType.CE,
+            expiry_rule="weekly_nearest", strike_rule=AtmOffset(0),
+        ),
+    )
+    return ResolvedOrder(
+        ts=engine.clock.now(), intent=intent, instrument_id=sim.CE, quantity=sim.LOT,
+        lot_size=sim.LOT, client_tag=order_tag(intent.intent_id),
+    )
+
+
+def session_bars(*starts: datetime) -> list[BarEvent]:
+    return [b for start in starts for b in sim.minute(start, "100")]
+
+
+def fills(engine: Engine) -> list[tuple[Side, int]]:
+    return [(e.side, e.quantity) for e in recorded(engine, FillEvent) if isinstance(e, FillEvent)]
+
+
+MORNING = (sim.at(9, 15), sim.at(9, 16), sim.at(9, 17))
+LATE = (sim.at(15, 19), sim.at(15, 20), sim.at(15, 21))
+
+
+def test_an_order_goes_through_risk_to_the_simulator_and_fills() -> None:
+    engine = trading(session_bars(*MORNING))
+
+    assert engine.status is RunStatus.FINISHED
+    assert fills(engine) == [(Side.BUY, sim.LOT)]
+    assert engine.portfolio is not None
+    assert [p.quantity for p in engine.portfolio.positions()] == [sim.LOT]
+    assert engine.oms is not None and engine.oms.working() == ()
+
+
+def test_the_safety_net_closes_what_is_held() -> None:
+    engine = trading(session_bars(*MORNING, *LATE))
+
+    assert engine.status is RunStatus.FINISHED
+    assert fills(engine) == [(Side.BUY, sim.LOT), (Side.SELL, sim.LOT)]
+    assert engine.portfolio is not None and engine.portfolio.positions() == ()
+
+
+def test_a_kill_cancels_flattens_and_the_run_goes_on_to_the_end() -> None:
+    notifier = FakeNotifier()
+    engine = trading(
+        session_bars(*MORNING, sim.at(9, 18), sim.at(9, 19)),
+        on_spot={sim.at(9, 17): lambda e: e.kill("made up")},
+        notifier=notifier,
+    )
+
+    assert engine.status is RunStatus.KILLED
+    assert fills(engine) == [(Side.BUY, sim.LOT), (Side.SELL, sim.LOT)]
+    assert engine.clock.now() >= sim.at(9, 20)
+    assert len(notifier.messages) == 1
+
+
+def test_a_failed_feature_engine_flattens_at_once() -> None:
+    engine = trading(
+        session_bars(*MORNING, sim.at(9, 18), sim.at(9, 19)),
+        on_spot={sim.at(9, 17): lambda e: e._on_features_failed("made up")},
+    )
+
+    assert fills(engine) == [(Side.BUY, sim.LOT), (Side.SELL, sim.LOT)]
+
+
+def test_the_same_day_twice_gives_the_same_orders_and_fills() -> None:
+    def one_run() -> list[Event]:
+        engine = trading(session_bars(*MORNING, *LATE))
+        return recorded(engine, OrderUpdate) + recorded(engine, FillEvent)
+
+    first = one_run()
+    assert len(first) > 2 and first == one_run()
+
+
+def test_a_restart_keeps_the_position_and_sends_nothing_again(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    trading(session_bars(*MORNING), fills_db=path, run_id="r1")
+
+    again = trading(session_bars(sim.at(9, 18), sim.at(9, 19)), fills_db=path, run_id="r1")
+
+    assert again.status is RunStatus.FINISHED
+    assert fills(again) == []  # the same intent has been approved before
+    assert again.portfolio is not None
+    assert [p.quantity for p in again.portfolio.positions()] == [sim.LOT]

@@ -1,7 +1,7 @@
 """The kill switch (spec 5.10, card P5-2): on until the operator clears it, across restarts.
 
 It holds the state and says that it was triggered. Blocking orders is the risk engine's part;
-cancelling open ones and flattening belong to the order manager (card P5-3), which hears
+cancelling open ones and flattening belong to the order manager, which hears
 KillSwitchTriggered.
 """
 
@@ -34,6 +34,10 @@ class RiskState(Protocol):
 
     def has_intent(self, intent_id: str) -> bool: ...
 
+    def reduce_only_reason(self) -> str | None: ...
+
+    def set_reduce_only(self, reason: str, ts: datetime) -> None: ...
+
     def lockouts(self, day: date) -> frozenset[str]: ...
 
     def add_lockout(self, day: date, strategy_id: str, ts: datetime) -> None: ...
@@ -46,6 +50,7 @@ class MemoryRiskState:
 
     def __init__(self, intents: int = _INTENTS) -> None:
         self._record: KillRecord | None = None
+        self._reduce_only: str | None = None
         self._intents: set[str] = set()
         self._oldest: deque[str] = deque()
         self._limit = intents
@@ -60,6 +65,12 @@ class MemoryRiskState:
 
     def clear_kill(self) -> None:
         self._record = None
+
+    def reduce_only_reason(self) -> str | None:
+        return self._reduce_only
+
+    def set_reduce_only(self, reason: str, ts: datetime) -> None:
+        self._reduce_only = self._reduce_only or reason
 
     def has_intent(self, intent_id: str) -> bool:
         return intent_id in self._intents

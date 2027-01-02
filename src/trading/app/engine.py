@@ -16,22 +16,25 @@ fault of the bus: the run goes on, so that ticks are still journaled, the owner 
 and a backtest ends FAILED.
 
 With instrument data, each OrderIntent goes to the contract resolver (card P5-1) and comes back
-on the bus as a ResolvedOrder or a ResolutionReject. Nothing acts on either yet. A run with no
-instrument data resolves nothing.
+on the bus as a ResolvedOrder or a ResolutionReject. A run with no instrument data resolves nothing.
 
 The portfolio (card P5-5) is built from FillEvents and hears them before the strategies do. With a
 database of fills it is rebuilt at start(), before any strategy runs.
 
 With a simulator section in the configuration there is a simulated broker (card P5-4). It hears
-bars after the portfolio and before the strategies, and what it does goes on the bus. Nothing turns
-a ResolvedOrder into an order yet: that takes the risk engine and the order manager. An option held
-past the close of its expiry day is settled at its intrinsic value on the last stored spot bar of
-that day (decisions 114 and 115). The settle step is not a fill.
+bars after the portfolio and before the strategies, and what it does goes on the bus. An option
+held past the close of its expiry day is settled at its intrinsic value on the last stored spot bar
+of that day (decisions 114 and 115). The settle step is not a fill.
 
 With a risk section there is a risk engine and kill switch (card P5-2). It watches the day's loss,
-is told of a failed feature engine or a disabled strategy, and keeps the kill switch. Nothing asks
-it about an order yet, and a kill still stops the run: the order manager (card P5-3) changes both,
-so that it can cancel and flatten. A kill switch found on at start() does not stop the run.
+is told of a failed feature engine or a disabled strategy, and keeps the kill switch.
+
+With both there is an order manager (card P5-3): a ResolvedOrder is checked, sent and followed to
+its end. A kill then cancels and flattens and the run goes on to its end, marked KILLED; a failed
+feature engine flattens the account; a disabled strategy's own positions are flattened; and the
+safety net closes what is held at its configured time. Without an order manager nothing turns a
+ResolvedOrder into an order, and a kill stops the run. A kill switch found on at start() does not
+stop the run.
 
 Strategies are built and checked before anything runs (card P4-1). One that fails is disabled;
 the run goes on to the end and is marked FAILED.
@@ -41,7 +44,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -79,6 +82,9 @@ from trading.core.events import (
     FillEvent,
     KillSwitchTriggered,
     OrderIntent,
+    OrderUpdate,
+    ResolutionReject,
+    ResolvedOrder,
     SessionStatusChanged,
     SystemAlert,
     TickEvent,
@@ -104,13 +110,17 @@ from trading.core.types import (
     SessionKind,
     SessionState,
     Severity,
+    StrategyId,
     Timeframe,
 )
 from trading.execution.brokers.costs import CostError, CostTable, load_costs
 from trading.execution.brokers.simulated import SimulatedBroker, intrinsic_value
 from trading.execution.killswitch import MemoryRiskState
+from trading.execution.oms import MemoryOrderStore, OrderManager
 from trading.execution.resolver import FirstBarEnd, Resolver, TradedStrikes
 from trading.execution.risk import RiskEngine
+from trading.execution.router import Router
+from trading.execution.squareoff import SafetyNet
 from trading.features.base import FeatureError
 from trading.features.engine import FeatureEngine, SessionFor
 from trading.features.registry import FeatureRegistry
@@ -300,6 +310,11 @@ class Engine:
         self._instruments = tuple(instruments)
         self._notifier = notifier
         self._notified: list[object] = []  # what the owner has already been told about
+        self._calendar = calendar
+        self._killed = False  # while running, with an order manager
+        self.risk: RiskEngine | None = None
+        self.oms: OrderManager | None = None
+        self._safety_net: SafetyNet | None = None
 
         self.bus = InProcessEventBus(self._on_fault)
         if resume_at is None:
@@ -388,7 +403,6 @@ class Engine:
                 session_for=session_for,
                 report_delay=self.hub.bar_delay,
             )
-        self.risk: RiskEngine | None = None
         if risk is not None:
             underlyings = {r.instrument_id: r.underlying for r in risk.data.records}
             self.risk = RiskEngine(
@@ -402,7 +416,27 @@ class Engine:
                 state=MemoryRiskState() if fill_store is None else fill_store,
                 emit=self.bus.publish,
                 margin=None if self.broker is None else self.broker.margin,
+                working=lambda: () if self.oms is None else self.oms.working(),
             )
+        if risk is not None and self.risk is not None and self.broker is not None:
+            self.oms = OrderManager(
+                clock=self.clock,
+                portfolio=portfolio,
+                master=SnapshotInstrumentMaster(risk.data),
+                risk=self.risk,
+                router=Router((self.broker,)),
+                store=MemoryOrderStore() if fill_store is None else fill_store,
+                emit=self.bus.publish,
+                flatten_on_kill=bool(risk.settings.flatten_on_kill),
+            )
+            at = risk.settings.safety_net_time
+            if at is not None:
+                self._safety_net = SafetyNet(
+                    clock=self.clock,
+                    at=at,
+                    session_on=lambda day: calendar.session(REPLAY_EXCHANGE, day),
+                    fire=self.oms.square_off,
+                )
         self.feed = ReplayFeed(
             source,
             self.clock,
@@ -433,6 +467,16 @@ class Engine:
             self.bus.subscribe(FillEvent, self.risk.on_fill, critical=True)
             self.bus.subscribe(BarEvent, self.risk.on_bar, critical=True)
             self.bus.subscribe(SessionStatusChanged, self._on_session, critical=True)
+        # After the risk engine, and before the resolver and the strategies.
+        if self.oms is not None:
+            self.bus.subscribe(OrderIntent, self.oms.on_intent, critical=True)
+            self.bus.subscribe(ResolvedOrder, self.oms.on_resolved, critical=True)
+            self.bus.subscribe(OrderUpdate, self.oms.on_update, critical=True)
+            self.bus.subscribe(FillEvent, self.oms.on_fill, critical=True)
+            self.bus.subscribe(ResolutionReject, self.oms.on_resolution_reject, critical=True)
+            self.bus.subscribe(BarEvent, self.oms.on_bar, critical=True)
+            self.bus.subscribe(SessionStatusChanged, self.oms.on_session, critical=True)
+            self.bus.subscribe(KillSwitchTriggered, self.oms.on_kill_switch, critical=True)
         if self.features is not None:
             self.bus.subscribe(BarEvent, self.features.on_bar, critical=False)
         self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
@@ -457,6 +501,10 @@ class Engine:
             if self._settler is not None:
                 self._settler.restore()
             self._restore_risk()
+            if self.oms is not None:
+                _complete(self.oms.restore())
+            if self._safety_net is not None:
+                self._safety_net.start()
             self._warm_up()
             for runner in self.runners:
                 runner.start()
@@ -469,7 +517,7 @@ class Engine:
         finally:
             self._flush_journal()
         if self._running():
-            self.status = RunStatus.FINISHED
+            self.status = RunStatus.KILLED if self._killed else RunStatus.FINISHED
         self._stop_strategies()
         self._mark_clean_stop()
         # Only after the journal is marked: it heard the whole day.
@@ -482,6 +530,8 @@ class Engine:
         """Cancel what is still working and settle what has expired."""
         if self.broker is None or self._settler is None:
             return
+        if self.oms is not None:
+            self.oms.close()
         self.broker.end_of_data()
         self._dispatch()
         try:
@@ -507,13 +557,17 @@ class Engine:
 
     def kill(self, reason: str = "operator") -> None:
         """The kill switch. The risk engine, if there is one, keeps it on until it is cleared.
-        The run still stops: cancelling and flattening come with the order manager (card P5-3).
+        With an order manager a running run goes on, so that it can cancel and flatten.
         """
         if self.risk is not None:
             self.risk.trigger_kill_switch(reason, "operator")
-        _log.critical("kill switch: %s; stopping", reason)
-        if self.status is not RunStatus.FAILED:
-            self.status = RunStatus.KILLED
+        if self.oms is not None and self._running():
+            _log.critical("kill switch: %s", reason)
+            self._killed = True
+        else:
+            _log.critical("kill switch: %s; stopping", reason)
+            if self.status is not RunStatus.FAILED:
+                self.status = RunStatus.KILLED
         self._notify_once(_KILL_SOURCE, f"kill switch: {reason}")
 
     def _running(self) -> bool:
@@ -634,7 +688,15 @@ class Engine:
     def _dispatch(self) -> None:
         # After an unreportable failure the bus does not know it should hold non-critical
         # handlers back, so nothing more is delivered.
-        if not self.clock.reporter_failed:
+        if self.clock.reporter_failed:
+            return
+        self.bus.dispatch_pending()
+        # What the order manager queued goes to the broker, and what that says is delivered.
+        while self.oms is not None and self.oms.pending and not self.clock.reporter_failed:
+            try:
+                _complete(self.oms.send_next())
+            except Exception as error:
+                self.bus.report_critical_failure(self.oms, error, self.clock.now())
             self.bus.dispatch_pending()
 
     def _heartbeat(self) -> None:
@@ -673,12 +735,22 @@ class Engine:
     def _on_features_failed(self, message: str) -> None:
         if self.risk is not None:
             self.risk.reduce_only("the feature engine failed")
+        self._flatten(None, "the feature engine failed")
         self._notify_once(self.features, message)
 
     def _on_strategy_failed(self, strategy: PluginStrategy[Any], message: str) -> None:
         if self.risk is not None:
             self.risk.block_strategy(strategy.id)
+        self._flatten(strategy.id, "the strategy is disabled")
         self._notify_once(strategy, message)
+
+    def _flatten(self, strategy_id: StrategyId | None, reason: str) -> None:
+        if self.oms is None:
+            return
+        try:
+            self.oms.flatten(strategy_id, reason)
+        except Exception as error:
+            self.bus.report_critical_failure(self.oms, error, self.clock.now())
 
     def _on_kill_switch(self, event: KillSwitchTriggered) -> None:
         self.kill(f"{event.triggered_by}: {event.reason}")
@@ -692,6 +764,8 @@ class Engine:
     def _fail(self, source: object, message: str) -> None:
         _log.critical("%s; stopping", message)
         self.status = RunStatus.FAILED
+        if self.risk is not None:  # decision 21: nothing new opens after a critical fault
+            self.risk.reduce_only("a critical fault", keep=False)
         self._notify_once(source, message)
 
     def _notify_once(self, source: object, message: str) -> None:
@@ -702,6 +776,16 @@ class Engine:
             self._notifier.notify(message)
         except Exception:
             _log.critical("the notifier failed: the owner has not been told", exc_info=True)
+
+
+def _complete(work: Coroutine[Any, Any, None]) -> None:
+    """Run a coroutine that a replay's broker answers without waiting."""
+    try:
+        work.send(None)
+    except StopIteration:
+        return
+    work.close()
+    raise RuntimeError("in a replay the broker must answer at once")
 
 
 def _is_minute_of(session: TradingSession, bar: BarEvent) -> bool:

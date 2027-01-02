@@ -52,3 +52,5 @@ resolver:
 #   max_orders_per_minute: 100                # PLACEHOLDER
 #   trading_window: {start: "09:15", end: "15:30"}   # PLACEHOLDER, entries only
 #   freeze_quantity: {NIFTY: 100000}          # PLACEHOLDER, not the exchange's figure
+#   safety_net_time: "15:20"                  # PLACEHOLDER, what is held is closed then
+#   flatten_on_kill: true                     # whether the kill switch also closes what is held

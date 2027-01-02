@@ -35,12 +35,14 @@ from trading.core.types import (
     InstrumentKind,
     Mode,
     OptionType,
+    OrderStatus,
+    OrderType,
     Side,
     StrategyId,
 )
 
 SCHEMA_VERSION = 2
-FILLS_SCHEMA_VERSION = 106  # apart from the instrument database's, so neither opens the other
+FILLS_SCHEMA_VERSION = 107  # apart from the instrument database's, so neither opens the other
 BUSY_TIMEOUT_S = 10.0  # how long a connection waits for another one's lock
 
 _FILL_SCHEMA = (
@@ -117,7 +119,75 @@ _FILL_SCHEMA = (
         ts TEXT NOT NULL,
         PRIMARY KEY (mode, scope, intent_id)
     )""",
+    """CREATE TABLE reduce_only (
+        mode TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        PRIMARY KEY (mode, scope)
+    )""",
+    """CREATE TABLE orders (
+        mode TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        client_tag TEXT NOT NULL,
+        intent_id TEXT NOT NULL,
+        intent_ts TEXT NOT NULL,
+        strategy_id TEXT NOT NULL,
+        broker TEXT NOT NULL,
+        instrument_id TEXT NOT NULL,
+        side TEXT NOT NULL,
+        order_type TEXT NOT NULL,
+        limit_price TEXT,
+        lots INTEGER NOT NULL,
+        quantity INTEGER NOT NULL,
+        lot_size INTEGER NOT NULL,
+        purpose TEXT NOT NULL,
+        status TEXT NOT NULL,
+        filled_qty INTEGER NOT NULL,
+        broker_order_id TEXT,
+        reason TEXT,
+        created TEXT NOT NULL,
+        updated TEXT NOT NULL,
+        UNIQUE (mode, scope, client_tag)
+    )""",
+    """CREATE TABLE order_event (
+        seq INTEGER PRIMARY KEY,
+        mode TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        client_tag TEXT NOT NULL,
+        intent_id TEXT NOT NULL,
+        intent_ts TEXT NOT NULL,
+        strategy_id TEXT NOT NULL,
+        broker TEXT NOT NULL,
+        instrument_id TEXT NOT NULL,
+        side TEXT NOT NULL,
+        order_type TEXT NOT NULL,
+        limit_price TEXT,
+        lots INTEGER NOT NULL,
+        quantity INTEGER NOT NULL,
+        lot_size INTEGER NOT NULL,
+        purpose TEXT NOT NULL,
+        status TEXT NOT NULL,
+        filled_qty INTEGER NOT NULL,
+        broker_order_id TEXT,
+        reason TEXT,
+        created TEXT NOT NULL,
+        updated TEXT NOT NULL
+    )""",
+    """CREATE TABLE order_fill (
+        mode TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        broker TEXT NOT NULL,
+        fill_id TEXT NOT NULL,
+        client_tag TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        PRIMARY KEY (mode, scope, broker, fill_id)
+    )""",
 )
+
+_FINAL = (OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED)
 
 _SCHEMA = (
     """CREATE TABLE snapshot (
@@ -346,9 +416,81 @@ class KillClear:
     record: KillRecord  # what was cleared
 
 
+@dataclass(frozen=True, slots=True)
+class StoredOrder:
+    """An order as the order manager keeps it (card P5-3): the intent, the resolved contract and
+    where it has got to. `purpose` is "entry", "exit" or "flatten".
+    """
+
+    client_tag: str
+    intent_id: str
+    intent_ts: datetime
+    strategy_id: StrategyId
+    broker: BrokerName
+    instrument_id: InstrumentId
+    side: Side
+    order_type: OrderType
+    limit_price: Decimal | None
+    lots: int
+    quantity: int
+    lot_size: int
+    purpose: str
+    status: OrderStatus
+    filled_qty: int
+    broker_order_id: str | None
+    reason: str | None
+    created: datetime
+    updated: datetime
+
+
+_ORDER_COLUMNS = tuple(StoredOrder.__dataclass_fields__)
+
+
+def _order_values(order: StoredOrder) -> tuple[object, ...]:
+    def text(value: object) -> object:
+        if isinstance(value, datetime):
+            return value.astimezone(UTC).isoformat()
+        if isinstance(value, Decimal):
+            return str(value)
+        if isinstance(value, Side | OrderType | OrderStatus):
+            return value.value
+        return value
+
+    return tuple(text(getattr(order, name)) for name in _ORDER_COLUMNS)
+
+
+def _stored_order(row: sqlite3.Row) -> StoredOrder:
+    def when(name: str) -> datetime:
+        return datetime.fromisoformat(row[name]).astimezone(EXCHANGE_TZ)
+
+    limit = row["limit_price"]
+    return StoredOrder(
+        client_tag=row["client_tag"],
+        intent_id=row["intent_id"],
+        intent_ts=when("intent_ts"),
+        strategy_id=StrategyId(row["strategy_id"]),
+        broker=BrokerName(row["broker"]),
+        instrument_id=InstrumentId(row["instrument_id"]),
+        side=Side(row["side"]),
+        order_type=OrderType(row["order_type"]),
+        limit_price=None if limit is None else Decimal(limit),
+        lots=row["lots"],
+        quantity=row["quantity"],
+        lot_size=row["lot_size"],
+        purpose=row["purpose"],
+        status=OrderStatus(row["status"]),
+        filled_qty=row["filled_qty"],
+        broker_order_id=row["broker_order_id"],
+        reason=row["reason"],
+        created=when("created"),
+        updated=when("updated"),
+    )
+
+
 class SqliteFillStore(_Database):
-    """The fills, each day's first marks (card P5-5), and the risk engine's state: the kill
-    switch, the day's lockouts and the intents it has approved (card P5-2), of one namespace.
+    """The fills, each day's first marks (card P5-5), the risk engine's state: the kill switch,
+    reduce-only, the day's lockouts and the intents it has approved (card P5-2), and the order
+    manager's orders (card P5-3), of one namespace.
 
     Bound to the mode and run that write. With `per_run`, only what was written under the same
     run_id is read back, so a new run starts empty and a restart of it finds its own. Without,
@@ -490,34 +632,118 @@ class SqliteFillStore(_Database):
             )
 
     def clear_kill_recorded(self, cleared_by: str, reason: str, at: datetime) -> bool:
-        """Clear it and keep who did, why and what was cleared, in one transaction. False, and
-        nothing changed, if it is off.
+        """Clear the kill switch and a kept reduce-only, and keep who did, why and what was
+        cleared, in one transaction. False, and nothing changed, if neither is on.
         """
+        where = (self._mode, self._scope)
         with self._transaction(write=True) as db:
+            cleared = [
+                (row["ts"], row["reason"], row["triggered_by"])
+                for row in db.execute(
+                    "SELECT * FROM kill_switch WHERE mode = ? AND scope = ?", where
+                )
+            ]
+            cleared += [
+                (row["ts"], row["reason"], "reduce_only")
+                for row in db.execute(
+                    "SELECT * FROM reduce_only WHERE mode = ? AND scope = ?", where
+                )
+            ]
+            for record in cleared:
+                db.execute(
+                    "INSERT INTO kill_clear (mode, scope, cleared_at, cleared_by, clear_reason,"
+                    " ts, reason, triggered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (*where, at.astimezone(UTC).isoformat(), cleared_by, reason, *record),
+                )
+            db.execute("DELETE FROM kill_switch WHERE mode = ? AND scope = ?", where)
+            db.execute("DELETE FROM reduce_only WHERE mode = ? AND scope = ?", where)
+        return bool(cleared)
+
+    def reduce_only_reason(self) -> str | None:
+        """None while not kept. Reading creates nothing."""
+        if not self._path.exists():
+            return None
+        with self._transaction(write=False) as db:
             row = db.execute(
-                "SELECT ts, reason, triggered_by FROM kill_switch WHERE mode = ? AND scope = ?",
+                "SELECT reason FROM reduce_only WHERE mode = ? AND scope = ?",
                 (self._mode, self._scope),
             ).fetchone()
-            if row is None:
-                return False
+        return None if row is None else str(row["reason"])
+
+    def set_reduce_only(self, reason: str, ts: datetime) -> None:
+        """The first reason is kept."""
+        with self._transaction(write=True) as db:
             db.execute(
-                "INSERT INTO kill_clear (mode, scope, cleared_at, cleared_by, clear_reason, ts,"
-                " reason, triggered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    self._mode,
-                    self._scope,
-                    at.astimezone(UTC).isoformat(),
-                    cleared_by,
-                    reason,
-                    row["ts"],
-                    row["reason"],
-                    row["triggered_by"],
-                ),
+                "INSERT OR IGNORE INTO reduce_only VALUES (?, ?, ?, ?)",
+                (self._mode, self._scope, ts.astimezone(UTC).isoformat(), reason),
             )
+
+    def save_order(self, order: StoredOrder) -> None:
+        """The order as it is now, and a line of its history if its status is new."""
+        names = ", ".join(("mode", "scope", "run_id", *_ORDER_COLUMNS))
+        marks = ", ".join("?" * (3 + len(_ORDER_COLUMNS)))
+        changes = ", ".join(f"{name} = excluded.{name}" for name in _ORDER_COLUMNS)
+        values = (self._mode, self._scope, self._run_id, *_order_values(order))
+        with self._transaction(write=True) as db:
+            row = db.execute(
+                "SELECT status FROM orders WHERE mode = ? AND scope = ? AND client_tag = ?",
+                (self._mode, self._scope, order.client_tag),
+            ).fetchone()
             db.execute(
-                "DELETE FROM kill_switch WHERE mode = ? AND scope = ?", (self._mode, self._scope)
+                f"INSERT INTO orders ({names}) VALUES ({marks})"
+                f" ON CONFLICT (mode, scope, client_tag) DO UPDATE SET {changes}",
+                values,
             )
-        return True
+            if row is None or row["status"] != order.status.value:
+                db.execute(f"INSERT INTO order_event ({names}) VALUES ({marks})", values)
+
+    def has_order(self, client_tag: str) -> bool:
+        if not self._path.exists():
+            return False
+        with self._transaction(write=False) as db:
+            row = db.execute(
+                "SELECT 1 FROM orders WHERE mode = ? AND scope = ? AND client_tag = ?",
+                (self._mode, self._scope, client_tag),
+            ).fetchone()
+        return row is not None
+
+    def add_order_fill(
+        self, client_tag: str, broker: BrokerName, fill_id: str, quantity: int
+    ) -> bool:
+        """False if this fill, by broker and fill_id, has been counted before."""
+        with self._transaction(write=True) as db:
+            added = db.execute(
+                "INSERT OR IGNORE INTO order_fill VALUES (?, ?, ?, ?, ?, ?)",
+                (self._mode, self._scope, broker, fill_id, client_tag, quantity),
+            ).rowcount
+        return added == 1
+
+    def order_filled(self, client_tag: str) -> int:
+        """The quantity of the fills counted for an order."""
+        if not self._path.exists():
+            return 0
+        with self._transaction(write=False) as db:
+            row = db.execute(
+                "SELECT COALESCE(SUM(quantity), 0) FROM order_fill"
+                " WHERE mode = ? AND scope = ? AND client_tag = ?",
+                (self._mode, self._scope, client_tag),
+            ).fetchone()
+        return int(row[0])
+
+    def open_orders(self) -> Sequence[StoredOrder]:
+        """Orders that are not final, or whose fills are not all in, oldest first."""
+        if not self._path.exists():
+            return ()
+        marks = ", ".join("?" * len(_FINAL))
+        with self._transaction(write=False) as db:
+            rows = db.execute(
+                "SELECT * FROM orders WHERE mode = ? AND scope = ? AND (status NOT IN"
+                f" ({marks}) OR filled_qty > (SELECT COALESCE(SUM(f.quantity), 0)"
+                " FROM order_fill AS f WHERE f.mode = orders.mode AND f.scope = orders.scope"
+                " AND f.client_tag = orders.client_tag)) ORDER BY rowid",
+                (self._mode, self._scope, *(status.value for status in _FINAL)),
+            ).fetchall()
+        return tuple(_stored_order(row) for row in rows)
 
     def kill_clears(self) -> Sequence[KillClear]:
         """Every recorded clearing, oldest first."""
