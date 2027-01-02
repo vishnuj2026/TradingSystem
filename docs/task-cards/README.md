@@ -38,7 +38,7 @@ been tried on the real account. Build order: P2-6 step A, then P2-1.
 | 7 | P2-7 golden replay | built, for review | P2-5 | **unverified:** what a real day looks like | none |
 | 8 | P2-6 step B, import | approved | P2-4 for writing; parser and checker first | **unverified:** whether past candles are revised | verify the 2026 NSE holidays |
 | any | A-1 data audit | approved; passes for research only (decision 97) | none | provenance and terms unknown; strikes only near spot | none |
-| later | D-1 strike list design | draft, waits for the A-1 decision | A-1 | **unverified:** no past instrument dumps | choose the rule |
+| later | D-1 strike list design | note written, not approved | A-1 (done) | **unverified:** no past instrument dumps | approve the rule and four choices on the card |
 
 P4-1 has an early DRAFT card, holding only the rule about missing bars (decision 71). P6-1 has one
 too, holding the rule that a silent live feed is a gap in the journal (decision 79).
