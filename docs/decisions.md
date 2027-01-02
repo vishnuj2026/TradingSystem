@@ -799,6 +799,25 @@ Owner and architect. Where one of these changes the specification, the specifica
      4. **`daily_loss_action`** (`lockout_day` or `kill_switch`) is required with a daily loss
         limit. The backtest config uses `lockout_day` (card P5-2).
 
+117. **P5-3 accepted, and what live needs** (owner, 2 January 2027). The choices made in P5-3
+     (21d8eb9) are accepted, and it is approved as a draft. The requirements below are for paper
+     and live. None is built now; they are on cards P6-1 and P7-2.
+     - a. A send that fails is sent again only after an error that proves the order never reached
+       the broker. After a timeout or an unknown result: wait, read the order book, reconcile,
+       and never send again blindly. A flatten sent twice in error opens a short. A repeated tag
+       is not assumed to stop a duplicate at the broker.
+     - b. An illegal change of order state (for example CANCELLED then FILLED) in live and paper:
+       a critical alert, the stored state is kept, a reconcile is started, and the run does not
+       stop. A backtest still raises.
+     - c. Positions with no `strategy_id` are flattened by a kill and by the safety net;
+       reconciliation attributes them to a strategy or flags them.
+     - d. A notifier that reaches the owner is a blocker for paper and live.
+     - e. A FAILED run with positions open: flatten before stopping, or alert loudly. Which, is
+       decided on the P6 card.
+     - f. Half-day and Muhurat sessions get their own safety time.
+     - g. A cancel goes to the order's own broker (the router's `broker_for`), not to the single
+       broker, before a second broker exists.
+
 ## Open decisions
 
 - Second broker (deferred; blocks P1-7).

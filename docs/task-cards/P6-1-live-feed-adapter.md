@@ -24,6 +24,17 @@ the day's lockouts and the approved intents.
 A fault of the feed calls the risk engine's `connection_fault`: no more entries, one critical
 alert, no flatten.
 
+## Before paper or live runs (decision 117)
+
+- **A notifier that reaches the owner.** Paper and live do not start with the fake one (also
+  decision 32 (a)). This blocks both.
+- **A FAILED run with positions open** must not just stop. **To decide before this card is
+  approved:** flatten before stopping, or keep the positions and alert loudly.
+- **Half-day and Muhurat sessions** have their own safety time. Today `safety_net_time` is one
+  time of day, and a session that ends before it is not closed by it.
+
+The order-handling requirements of decision 117 are on card P7-2.
+
 ## A silent feed is a gap (owner, 2 January 2027)
 
 A run that stops cleanly writes `_stop.jsonl`, and compaction then counts the day as heard until
