@@ -9,6 +9,7 @@
 | task-cards/ | One card per task: goal, files to touch, acceptance tests | Start every session from one card |
 | runbook-m1-login.md | What the owner does for the real M1 login: sample dumps, variable names, steps | Before P1-2 and P1-5 |
 | milestone-M0.md | Phase 0 acceptance items, their tests, and what CI has run | To check what Phase 0 covers |
+| milestone-M3.md | Phase 3: what is built, verified and unverified, and what the owner did | Before declaring M3, and before Phase 4 |
 
 Source of truth: if documents disagree, the specification wins, then decisions.md, then the plan.
 The contract files (src/trading/core/types.py, events.py, models.py, interfaces.py) define the module boundaries in code.
