@@ -11,7 +11,7 @@ import pytest
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.events import TickEvent
 from trading.core.models import TradingSession
-from trading.core.types import BrokerName, InstrumentId, Timeframe
+from trading.core.types import BrokerName, InstrumentId, SessionKind, Timeframe
 from trading.hub.bar_builder import BarBuilder, ClosedBar, bar_end
 
 DAY = date(2031, 3, 3)
@@ -412,3 +412,72 @@ def test_built_bars_and_start_stamped_candles_agree() -> None:
 def test_an_unusable_timeframe_is_refused_at_once() -> None:
     with pytest.raises(ValueError):
         BarBuilder(SESSION, [Timeframe("1d")])
+
+
+# --- A session with a pause -------------------------------------------------------------
+
+PAUSED = TradingSession(
+    "NSE", DAY, at(9, 15), at(12, 30), SessionKind.DR_DRILL, (at(10, 0), at(11, 30))
+)
+
+
+@pytest.mark.parametrize("ts", [at(10, 0), at(10, 45), at(11, 29, 59)])
+def test_a_tick_in_the_pause_is_outside_the_session(ts: datetime) -> None:
+    builder = BarBuilder(PAUSED)
+    assert builder.on_tick(tick(ts)) == ()
+    assert (builder.out_of_session_ticks, builder.open_bars) == (1, 0)
+
+
+def test_bars_end_at_the_pause_and_each_window_aligns_to_its_own_open() -> None:
+    builder = BarBuilder(PAUSED, (HOUR,))
+    closed = feed(builder, [tick(at(9, 59, 30)), tick(at(11, 30)), tick(at(12, 29, 59))])
+    closed += builder.close_due(at(12, 30))
+
+    hours = [(c.bar.start_ts, c.bar.end_ts) for c in of(closed, HOUR)]
+    assert hours == [(at(9, 15), at(10, 0)), (at(11, 30), at(12, 30))]
+
+
+def test_the_timer_closes_the_last_bar_before_the_pause() -> None:
+    builder = BarBuilder(PAUSED, (FIFTEEN,))
+    builder.on_tick(tick(at(9, 59, 30)))
+
+    closed = builder.close_due(at(10, 0))
+
+    assert [(c.bar.timeframe, c.bar.end_ts) for c in closed] == [
+        (ONE, at(10, 0)),
+        (FIFTEEN, at(10, 0)),
+    ]
+    assert builder.open_bars == 0
+
+
+def test_a_tick_from_before_the_pause_is_late_once_the_timer_has_passed_into_it() -> None:
+    builder = BarBuilder(PAUSED)
+    builder.on_tick(tick(at(9, 20)))
+    builder.close_due(at(10, 40))
+
+    assert builder.on_tick(tick(at(9, 59, 30), instrument=OTHER)) == ()
+    assert builder.late_ticks == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "timeframe", "end"),
+    [
+        (at(9, 15), HOUR, at(10, 0)),
+        (at(9, 45), FIFTEEN, at(10, 0)),
+        (at(11, 30), ONE, at(11, 31)),
+        (at(11, 30), HOUR, at(12, 30)),
+        (at(11, 30), FIFTEEN, at(11, 45)),
+    ],
+)
+def test_bar_end_in_a_session_with_a_pause(
+    start: datetime, timeframe: Timeframe, end: datetime
+) -> None:
+    assert bar_end(start, timeframe, PAUSED) == end
+
+
+@pytest.mark.parametrize(
+    ("start", "timeframe"), [(at(10, 0), ONE), (at(11, 15), HOUR), (at(10, 15), HOUR)]
+)
+def test_no_bar_starts_in_a_pause(start: datetime, timeframe: Timeframe) -> None:
+    with pytest.raises(ValueError, match="not the start"):
+        bar_end(start, timeframe, PAUSED)

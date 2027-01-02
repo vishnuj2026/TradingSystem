@@ -28,10 +28,13 @@ weekend: [saturday, sunday]
 regular: {{open: "09:15", close: "15:30"}}
 holidays: [2031-01-08]
 special_sessions:
-  - {{date: 2031-01-11, open: "18:00", close: "19:00"}}
+  - {{date: 2031-01-11, kind: muhurat, open: "18:00", close: "19:00"}}
+  - {{date: 2031-01-18, kind: dr_drill, open: "09:15", close: "12:30",
+     pause: {{from: "10:00", to: "11:30"}}}}
 """
 MON, TUE, HOLIDAY, THU = (date(2031, 1, d) for d in (6, 7, 8, 9))
 SPECIAL = date(2031, 1, 11)  # a Saturday
+TWO_WINDOWS = date(2031, 1, 18)  # a Saturday, 09:15-10:00 and 11:30-12:30
 Row = list[Any]
 
 
@@ -193,6 +196,25 @@ def test_a_special_session_uses_its_own_hours(tree: Tree) -> None:
     (day,) = tree.read().days
 
     assert (day.refused, day.outside) == (frozenset(), ())
+
+
+def test_the_pause_of_a_session_is_outside_it_and_not_missing(tree: Tree) -> None:
+    both = full_day(TWO_WINDOWS, minutes=45) + full_day(TWO_WINDOWS, "11:30", 60)
+    tree.save(both, TWO_WINDOWS, TWO_WINDOWS)
+
+    (day,) = tree.read().days
+
+    assert (day.refused, day.outside, day.missing_minutes) == (frozenset(), (), 0)
+    assert len(day.bars) == 105
+
+
+def test_a_candle_in_the_pause_is_outside_the_session(tree: Tree) -> None:
+    tree.save([row(TWO_WINDOWS, "09:59"), row(TWO_WINDOWS, "10:00")], TWO_WINDOWS, TWO_WINDOWS)
+
+    (day,) = tree.read().days
+
+    assert [stamp.strftime("%H:%M") for stamp in day.outside] == ["10:00"]
+    assert day.missing_minutes == 104
 
 
 def test_without_a_calendar_the_regular_hours_are_assumed(tree: Tree) -> None:

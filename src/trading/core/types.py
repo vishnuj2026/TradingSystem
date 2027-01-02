@@ -74,6 +74,14 @@ class BarDataset(StrEnum):
     BROKER_HISTORY = "broker_history"
 
 
+class SessionKind(StrEnum):
+    """What sort of trading session a day has."""
+
+    REGULAR = "regular"
+    MUHURAT = "muhurat"
+    DR_DRILL = "dr_drill"  # a scheduled disaster-recovery session
+
+
 class FeedState(StrEnum):
     CONNECTED = "CONNECTED"
     DEGRADED = "DEGRADED"

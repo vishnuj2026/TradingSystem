@@ -175,7 +175,7 @@ def _day(
         if start.second or start.microsecond:
             reasons.add(OFF_MINUTE)
             off_minute.append((start.second, start.microsecond))
-        covered = session is not None and session.open <= start < session.close
+        covered = session is not None and session.window_at(start) is not None
         if covered:
             inside += 1
         else:
@@ -213,7 +213,8 @@ def _day(
         )
     missing: int | None = None
     if session is not None and (inside or not outside):
-        missing = (session.close - session.open) // _MINUTE - inside
+        expected = sum((b - a) // _MINUTE for a, b in session.windows)
+        missing = expected - inside
     return DayCandles(
         day,
         len(rows),

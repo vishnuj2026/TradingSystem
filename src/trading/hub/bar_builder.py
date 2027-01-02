@@ -3,8 +3,9 @@
 A plain object: ticks or a timer go in, closed bars come out. It does not publish and has no clock,
 so the same ticks give the same bars live and in replay.
 
-A bar of length n starts a whole number of n after the session open and holds the ticks with
-start <= ts < end. The last bar of a session ends at the close and may be short. A minute without a
+A bar of length n starts a whole number of n after the open of its window and holds the ticks with
+start <= ts < end. A session has one window, or two with a pause between them; each aligns to its
+own open. The last bar of a window ends where the window does and may be short. A minute without a
 tick has no bar. A closed bar is never changed: a tick for it is counted in `late_ticks` and left
 out (decision 58). There is no grace here; whoever calls `close_due` waits first.
 
@@ -41,9 +42,12 @@ def timeframe_length(timeframe: Timeframe) -> timedelta:
 def _window(
     ts: datetime, length: timedelta, session: TradingSession
 ) -> tuple[datetime, datetime]:
-    """The bar that holds ts, which is within the session."""
-    start = session.open + (ts - session.open) // length * length
-    return start, min(start + length, session.close)
+    """The bar that holds ts, which is within a window of the session."""
+    window = session.window_at(ts)
+    assert window is not None
+    opens, closes = window
+    start = opens + (ts - opens) // length * length
+    return start, min(start + length, closes)
 
 
 def bar_end(start: datetime, timeframe: Timeframe, session: TradingSession) -> datetime:
@@ -54,7 +58,7 @@ def bar_end(start: datetime, timeframe: Timeframe, session: TradingSession) -> d
     length = timeframe_length(timeframe)
     if start.utcoffset() is None:
         raise ValueError("the timestamp has no timezone")
-    if session.open <= start < session.close:
+    if session.window_at(start) is not None:
         first, end = _window(start, length, session)
         if first == start:
             return end
@@ -147,7 +151,7 @@ class BarBuilder:
         if not (tick.price.is_finite() and tick.price > 0):
             self.bad_price_ticks += 1
             return ()
-        if not self._session.open <= tick.ts < self._session.close:
+        if self._session.window_at(tick.ts) is None:
             self.out_of_session_ticks += 1
             return ()
         instrument = tick.instrument_id
@@ -187,12 +191,13 @@ class BarBuilder:
         """Close every bar that ends at or before `through`, for all instruments."""
         if through.utcoffset() is None:
             raise ValueError("the timestamp has no timezone")
-        if through >= self._session.close:
-            passed = self._session.close
-        elif through > self._session.open:
+        if self._session.window_at(through) is not None:
             passed = _window(through, _MINUTE, self._session)[0]
-        else:
-            return ()
+        else:  # the end of the last window that is over: the close, or the start of the pause
+            over = [closes for _, closes in self._session.windows if closes <= through]
+            if not over:
+                return ()
+            passed = over[-1]
         self._timer_to = max(self._timer_to, passed)
         instruments = {*self._minutes, *(instrument for instrument, _ in self._aggregates)}
         return self._close(through, tuple(instruments))

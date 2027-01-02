@@ -14,5 +14,5 @@ holidays:
   - 2031-03-05
   - 2031-04-09
 special_sessions:
-  - {date: 2031-02-16, open: "12:00", close: "13:00"}  # a Sunday
-  - {date: 2031-04-09, open: "18:00", close: "19:00"}  # on a holiday
+  - {date: 2031-02-16, kind: regular, open: "12:00", close: "13:00"}  # a Sunday
+  - {date: 2031-04-09, kind: regular, open: "18:00", close: "19:00"}  # on a holiday

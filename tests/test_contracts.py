@@ -11,7 +11,7 @@ import pytest
 
 from trading.core import interfaces
 from trading.core.events import BarEvent, OrderIntent, TickEvent
-from trading.core.models import Session, StoredBar, WriteCounts
+from trading.core.models import Session, StoredBar, TradingSession, WriteCounts
 from trading.core.types import (
     AtmOffset,
     BarDataset,
@@ -21,6 +21,7 @@ from trading.core.types import (
     InstrumentSpec,
     Need,
     OptionType,
+    SessionKind,
     Side,
     StrategyId,
     Timeframe,
@@ -247,6 +248,13 @@ def test_the_market_data_store_has_the_approved_methods() -> None:
         assert allow["allow_shrink"].default is False
         assert allow["allow_shrink"].kind is inspect.Parameter.KEYWORD_ONLY
     assert [f.name for f in dataclasses.fields(WriteCounts)] == ["replaced", "written"]
+
+
+def test_a_trading_session_has_a_kind_and_an_optional_pause() -> None:
+    assert [k.value for k in SessionKind] == ["regular", "muhurat", "dr_drill"]
+    fields = dataclasses.fields(TradingSession)
+    assert [f.name for f in fields] == ["exchange", "day", "open", "close", "kind", "pause"]
+    assert [f.default for f in fields[4:]] == [SessionKind.REGULAR, None]
 
 
 def test_stored_bars_name_their_dataset_and_are_immutable() -> None:

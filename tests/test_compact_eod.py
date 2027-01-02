@@ -336,10 +336,16 @@ def test_ticks_on_a_day_without_a_session_refuse_the_day(tmp_path: Path) -> None
     assert not day.market.exists()
 
 
+SPECIAL = (
+    "holidays: []\nspecial_sessions:\n"
+    '  - {{date: 2031-01-06, kind: regular, open: "{}", close: "{}"}}\n'
+)
+
+
 def test_each_exchange_keeps_the_hours_of_its_cash_market_that_day(tmp_path: Path) -> None:
     """NFO follows NSE and BFO follows BSE, special sessions included."""
-    nse = 'holidays: []\nspecial_sessions:\n  - {date: 2031-01-06, open: "09:15", close: "09:17"}\n'
-    bse = 'holidays: []\nspecial_sessions:\n  - {date: 2031-01-06, open: "09:16", close: "09:18"}\n'
+    nse = SPECIAL.format("09:15", "09:17")
+    bse = SPECIAL.format("09:16", "09:18")
     day = Day(tmp_path, calendar_of(tmp_path, "special", NSE=nse, BSE=bse))
     bfo = record("BCALL", exchange="BFO")
     instruments = {**INSTRUMENTS, bfo.instrument_id: bfo}

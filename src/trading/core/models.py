@@ -17,6 +17,7 @@ from trading.core.types import (
     InstrumentId,
     InstrumentKind,
     OptionType,
+    SessionKind,
     StrategyId,
 )
 
@@ -74,12 +75,29 @@ class Session:
 
 @dataclass(frozen=True, slots=True)
 class TradingSession:
-    """One trading session of an exchange. open is included, close is not."""
+    """One trading session of an exchange. open is included, close is not.
+
+    A session with a pause trades in two windows: from open to the pause, and from its end to
+    close. The pause's start is not in the session, its end is.
+    """
 
     exchange: str
     day: date
     open: datetime
     close: datetime
+    kind: SessionKind = SessionKind.REGULAR
+    pause: tuple[datetime, datetime] | None = None  # strictly between open and close
+
+    @property
+    def windows(self) -> tuple[tuple[datetime, datetime], ...]:
+        """(open, close) of each stretch of trading, in order."""
+        if self.pause is None:
+            return ((self.open, self.close),)
+        return (self.open, self.pause[0]), (self.pause[1], self.close)
+
+    def window_at(self, ts: datetime) -> tuple[datetime, datetime] | None:
+        """The window that holds ts, or None if there is no trading at ts."""
+        return next(((a, b) for a, b in self.windows if a <= ts < b), None)
 
 
 @dataclass(frozen=True, slots=True)

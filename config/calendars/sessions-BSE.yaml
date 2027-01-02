@@ -173,4 +173,4 @@ holidays:
   - 2027-12-25  # Christmas (weekend)
 special_sessions:
   # Saturday 1 Feb 2025 Union Budget session, normal hours (NSE/MSD/66381 dated 30 Jan 2025; NSE/CMTR/65729).
-  - {date: 2025-02-01, open: "09:15", close: "15:30"}
+  - {date: 2025-02-01, kind: regular, open: "09:15", close: "15:30"}

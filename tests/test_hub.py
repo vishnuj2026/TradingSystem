@@ -15,9 +15,9 @@ from trading.core.config import HubConfig
 from trading.core.events import BarEvent, TickEvent
 from trading.core.interfaces import FeedAdapter, MarketDataView
 from trading.core.models import FeedHealth, TradingSession
-from trading.core.types import BrokerName, InstrumentId, Timeframe
+from trading.core.types import BrokerName, InstrumentId, SessionKind, Timeframe
 from trading.hub.bar_builder import ClosedBar
-from trading.hub.hub import MarketDataHub
+from trading.hub.hub import MarketDataHub, SessionFor
 
 DAY = date(2027, 1, 4)
 A = InstrumentId("NSE:AAA")
@@ -67,7 +67,9 @@ def tick(
 class Rig:
     """A hub on a simulated clock and a real bus, driven like the replay driver does."""
 
-    def __init__(self, start: datetime | None = None, **settings: int) -> None:
+    def __init__(
+        self, start: datetime | None = None, hours: SessionFor = session_for, **settings: int
+    ) -> None:
         self.bus = InProcessEventBus(lambda fault: None)
         self.clock = SimClock(
             start or at(9, 0),
@@ -75,7 +77,7 @@ class Rig:
             lambda: self.bus.faulted,
             lambda: None,
         )
-        self.hub = MarketDataHub(self.clock, self.bus, HubConfig(**settings), session_for)
+        self.hub = MarketDataHub(self.clock, self.bus, HubConfig(**settings), hours)
         self.published: list[BarEvent] = []
         self.bus.subscribe(TickEvent, self.hub.on_tick, critical=True)
         self.bus.subscribe(BarEvent, self.published.append, critical=True)
@@ -407,3 +409,26 @@ def test_a_callback_gets_every_closed_bar_with_its_sources_in_publish_order() ->
         (A, ["other"]),
         (B, ["fake"]),
     ]
+
+
+def paused_day(instrument: InstrumentId, day: date) -> TradingSession | None:
+    pause = (at(10, 0, day=day), at(11, 30, day=day))
+    return TradingSession(
+        "NSE", day, at(9, 15, day=day), at(12, 30, day=day), SessionKind.DR_DRILL, pause
+    )
+
+
+def test_a_pause_takes_no_ticks_and_ends_the_bars_before_it() -> None:
+    rig = Rig(hours=paused_day)
+    rig.hub.register_need(A, M5)
+    rig.send(tick(at(9, 59, 1)))
+    rig.run_to(at(10, 5))
+    assert rig.names() == [(A, M1, at(10, 0)), (A, M5, at(10, 0))]
+
+    rig.send(tick(at(10, 30)))
+    assert rig.hub.out_of_session_ticks == 1
+
+    rig.send(tick(at(11, 30, 1)))
+    rig.run_to(at(11, 36))
+    assert rig.names()[2:] == [(A, M1, at(11, 31)), (A, M5, at(11, 35))]
+    assert [b.start_ts for b in rig.published[2:]] == [at(11, 30), at(11, 30)]

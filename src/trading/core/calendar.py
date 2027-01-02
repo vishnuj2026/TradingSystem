@@ -29,7 +29,7 @@ from trading.core.clock import EXCHANGE_TZ
 from trading.core.errors import SafeMessageError
 from trading.core.interfaces import Calendar
 from trading.core.models import TradingSession
-from trading.core.types import ExpiryRule
+from trading.core.types import ExpiryRule, SessionKind
 
 _DAY = timedelta(days=1)
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -73,8 +73,27 @@ class _Hours(_Model):
         return self
 
 
+class _Pause(_Model):
+    start: Time = Field(alias="from")
+    end: Time = Field(alias="to")
+
+    @model_validator(mode="after")
+    def _ordered(self) -> _Pause:
+        if self.start >= self.end:
+            raise ValueError("pause: from must be before to")
+        return self
+
+
 class _Special(_Hours):
     date: Day
+    kind: SessionKind  # required: a special session says what it is
+    pause: _Pause | None = None
+
+    @model_validator(mode="after")
+    def _pause_inside(self) -> _Special:
+        if self.pause and not (self.open < self.pause.start and self.pause.end < self.close):
+            raise ValueError("a pause must be inside the session, with trading on both sides")
+        return self
 
 
 class _Covers(_Model):
@@ -191,22 +210,30 @@ class FileCalendar(Calendar):
 
     def session(self, exchange: str, day: date) -> TradingSession | None:
         found = self._exchange(exchange, day)
-        hours: _Hours | None = found.special.get(day)
-        if hours is None:
-            if day in found.holidays or _WEEKDAYS[day.weekday()] in found.data.weekend:
-                return None
-            hours = found.data.regular
-        return TradingSession(
-            exchange,
-            day,
-            datetime.combine(day, hours.open, EXCHANGE_TZ),
-            datetime.combine(day, hours.close, EXCHANGE_TZ),
-        )
+
+        def moment(at: time) -> datetime:
+            return datetime.combine(day, at, EXCHANGE_TZ)
+
+        special = found.special.get(day)
+        if special is not None:
+            pause = special.pause
+            return TradingSession(
+                exchange,
+                day,
+                moment(special.open),
+                moment(special.close),
+                special.kind,
+                None if pause is None else (moment(pause.start), moment(pause.end)),
+            )
+        if day in found.holidays or _WEEKDAYS[day.weekday()] in found.data.weekend:
+            return None
+        hours = found.data.regular
+        return TradingSession(exchange, day, moment(hours.open), moment(hours.close))
 
     def is_open(self, exchange: str, ts: datetime) -> bool:
         local = _local(ts)
         session = self.session(exchange, local.date())
-        return session is not None and session.open <= local < session.close
+        return session is not None and session.window_at(local) is not None
 
     def trading_days(self, exchange: str, start: date, end: date) -> Sequence[date]:
         self._exchange(exchange, start)

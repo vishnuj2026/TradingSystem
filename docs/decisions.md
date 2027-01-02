@@ -417,6 +417,14 @@ Owner and architect. Where one of these changes the specification, the specifica
     - A day with candles outside the calendar's sessions is written and counted (decision 69). This
       includes muhurat and dr_drill days: leaving them out is the backtest's job (decision 74).
     - A day that would shrink stops the run; the days before it stay stored.
+77. **A special session has a kind and may have a pause.**
+    - `TradingSession` (a contract) gains `kind` (`regular`, `muhurat`, `dr_drill`; normal days are
+      regular) and `pause` (default none). `Calendar.session` is unchanged.
+    - The file keeps one entry per date. `kind` is required on a special session, `pause` optional.
+    - Nothing trades in the pause: ticks there are out of session, bars before it end at it, and the
+      bars after it align to the second window's own open.
+    - NSE gains 2024-03-02 and 2024-05-18 (`dr_drill`, 09:15-10:00 and 11:30-12:30). The owner notes
+      5% price bands and no intraday products at brokers on those days; the calendar holds neither.
 
 ## Open decisions
 

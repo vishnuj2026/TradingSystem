@@ -16,6 +16,7 @@ from trading.core.clock import EXCHANGE_TZ
 from trading.core.errors import SafeMessageError
 from trading.core.interfaces import Calendar
 from trading.core.models import TradingSession
+from trading.core.types import SessionKind
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = ROOT / "tests" / "fixtures" / "calendars"
@@ -306,6 +307,78 @@ def test_a_missing_or_empty_folder_raises(tmp_path: Path) -> None:
             load_calendar(folder)
 
 
+PAUSED = (
+    'holidays: [2031-01-14]\nspecial_sessions:\n  - {date: 2031-01-11, kind: dr_drill, '
+    'open: "09:15", close: "12:30", pause: {from: "10:00", to: "11:30"}}\n'
+)
+
+
+def with_special(tmp_path: Path, old: str = "", new: str = "") -> FileCalendar:
+    assert old in PAUSED
+    text = SESSIONS.replace("holidays: [2031-01-14]\n", PAUSED.replace(old, new) if old else PAUSED)
+    return load_calendar(write(tmp_path, text))
+
+
+def test_a_special_session_has_a_kind_and_may_have_a_pause(tmp_path: Path) -> None:
+    saturday = date(2031, 1, 11)
+    calendar = with_special(tmp_path)
+
+    session = calendar.session("NSE", saturday)
+    assert session is not None
+    assert session.kind is SessionKind.DR_DRILL
+    assert session.pause is not None
+    assert [f"{t:%H:%M}" for t in session.pause] == ["10:00", "11:30"]
+    assert [(f"{a:%H:%M}", f"{b:%H:%M}") for a, b in session.windows] == [
+        ("09:15", "10:00"),
+        ("11:30", "12:30"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("hhmm", "is_open"),
+    [
+        ("09:14", False),
+        ("09:15", True),
+        ("09:59", True),
+        ("10:00", False),
+        ("11:29", False),
+        ("11:30", True),
+        ("12:29", True),
+        ("12:30", False),
+    ],
+)
+def test_the_exchange_is_not_open_during_a_pause(
+    tmp_path: Path, hhmm: str, is_open: bool
+) -> None:
+    ts = datetime.combine(date(2031, 1, 11), time.fromisoformat(hhmm), EXCHANGE_TZ)
+    assert with_special(tmp_path).is_open("NSE", ts) is is_open
+
+
+def test_a_normal_day_is_regular_and_has_no_pause(tmp_path: Path) -> None:
+    session = with_special(tmp_path).session("NSE", date(2031, 1, 13))
+    assert session is not None
+    assert (session.kind, session.pause) == (SessionKind.REGULAR, None)
+    assert session.windows == ((session.open, session.close),)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("kind: dr_drill, ", "", "kind"),
+        ("kind: dr_drill", "kind: holiday_trading", "kind"),
+        ('from: "10:00"', 'from: "09:15"', "inside"),
+        ('to: "11:30"', 'to: "12:30"', "inside"),
+        ('from: "10:00"', 'from: "11:30"', "before"),
+        ('from: "10:00", ', "", "from"),
+    ],
+)
+def test_a_bad_special_session_is_refused(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    with pytest.raises(CalendarError, match=message):
+        with_special(tmp_path, old, new)
+
+
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
@@ -484,7 +557,7 @@ def test_the_files_say_what_the_owner_has_checked(real: FileCalendar) -> None:
 
 @pytest.mark.parametrize(
     ("year", "count"),
-    [(2021, 248), (2022, 248), (2023, 246), (2024, 247), (2025, 249), (2026, 247), (2027, 251)],
+    [(2021, 248), (2022, 248), (2023, 246), (2024, 249), (2025, 249), (2026, 247), (2027, 251)],
 )
 def test_nse_trading_days_per_year(real: FileCalendar, year: int, count: int) -> None:
     days = real.trading_days("NSE", date(year, 1, 1), date(year, 12, 31))
@@ -496,25 +569,31 @@ def test_22_january_2024_is_a_holiday(real: FileCalendar, exchange: str) -> None
     assert real.session(exchange, date(2024, 1, 22)) is None
 
 
-@pytest.mark.parametrize(
-    ("day", "opens", "closes"),
-    [
-        (date(2021, 11, 4), "18:15", "19:15"),
-        (date(2022, 10, 24), "18:15", "19:15"),
-        (date(2023, 11, 12), "18:15", "19:15"),
-        (date(2024, 1, 20), "09:15", "15:30"),
-        (date(2024, 11, 1), "18:00", "19:00"),
-        (date(2025, 10, 21), "13:45", "14:45"),
-        (date(2026, 2, 1), "09:15", "15:30"),
-        (date(2026, 11, 8), "14:20", "15:30"),
-    ],
-)
-def test_the_nse_special_sessions(
-    real: FileCalendar, day: date, opens: str, closes: str
+TWO = "09:15-10:00 11:30-12:30"
+SPECIAL_SESSIONS = [
+    (date(2021, 11, 4), "muhurat", "18:15-19:15"),
+    (date(2022, 10, 24), "muhurat", "18:15-19:15"),
+    (date(2023, 11, 12), "muhurat", "18:15-19:15"),
+    (date(2024, 1, 20), "regular", "09:15-15:30"),
+    (date(2024, 3, 2), "dr_drill", TWO),
+    (date(2024, 5, 18), "dr_drill", TWO),
+    (date(2024, 11, 1), "muhurat", "18:00-19:00"),
+    (date(2025, 2, 1), "regular", "09:15-15:30"),
+    (date(2025, 10, 21), "muhurat", "13:45-14:45"),
+    (date(2026, 2, 1), "regular", "09:15-15:30"),
+    (date(2026, 11, 8), "muhurat", "14:20-15:30"),
+]
+
+
+@pytest.mark.parametrize("exchange", ["NSE"])
+@pytest.mark.parametrize(("day", "kind", "hours"), SPECIAL_SESSIONS)
+def test_the_special_sessions(
+    real: FileCalendar, exchange: str, day: date, kind: str, hours: str
 ) -> None:
-    session = real.session("NSE", day)
+    session = real.session(exchange, day)
     assert session is not None
-    assert (f"{session.open:%H:%M}", f"{session.close:%H:%M}") == (opens, closes)
+    assert session.kind == kind
+    assert " ".join(f"{a:%H:%M}-{b:%H:%M}" for a, b in session.windows) == hours
 
 
 def test_the_2025_saturday_budget_session(real: FileCalendar) -> None:

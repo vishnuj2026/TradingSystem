@@ -21,9 +21,9 @@ taken from a circular.
 - [ ] Check BSE separately, against BSE's own notices, for every year. Check the SENSEX expiry
       rule too.
 - [ ] Check the regular session hours.
-- [x] Add the NSE special sessions of 2021 to 2026 that have one window.
-- [ ] Add 2024-03-02 and 2024-05-18 (two windows each; needs a format change) and the 2027
-      Muhurat session (timings not announced). Until then the calendar treats them as closed.
+- [x] Add the NSE special sessions of 2021 to 2026.
+- [ ] Add the 2027 Muhurat session (timings not announced). Until then the calendar treats it as
+      closed.
 - [ ] Owner: check the circulars of 2021-11-04, 2022-10-24 and 2023-11-12 (derived from candles)
       and of the 2024-01-22 holiday.
 - [ ] Cross-check the weekend special sessions against the option data: any weekend date with
@@ -61,11 +61,15 @@ regular: {open: "<HH:MM>", close: "<HH:MM>"}   # IST, quoted
 holidays:                                       # required; write [] if there are none
   - <YYYY-MM-DD>
 special_sessions:                               # optional; weekends allowed
-  - {date: <YYYY-MM-DD>, open: "<HH:MM>", close: "<HH:MM>"}
+  - {date: <YYYY-MM-DD>, kind: <regular, muhurat or dr_drill>, open: "<HH:MM>", close: "<HH:MM>"}
+  - {date: <YYYY-MM-DD>, kind: <kind>, open: "<HH:MM>", close: "<HH:MM>",
+     pause: {from: "<HH:MM>", to: "<HH:MM>"}}     # optional; two windows of trading
 ```
 
-A special session on a day replaces the regular hours, even on a holiday or weekend. Sessions
-cannot cross midnight. A day outside `covers` is an error, never a normal day.
+A special session on a day replaces the regular hours, even on a holiday or weekend. There is one
+entry per date, and `kind` is required. A `pause` lies inside `open` and `close`: nothing trades from
+its `from` up to its `to`, and bars align to each window's own open. Normal days are `regular` and
+have no pause. Sessions cannot cross midnight. A day outside `covers` is an error, never a normal day.
 
 ## Expiry rules: one file per underlying
 

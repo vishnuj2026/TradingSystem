@@ -168,7 +168,7 @@ class MarketDataHub(MarketDataView):
         session = None
         if day == self._clock.now().astimezone(EXCHANGE_TZ).date():
             session = self._session_for(instrument, day)
-        if session is None or not session.open <= tick.ts < session.close:
+        if session is None or session.window_at(tick.ts) is None:
             self.out_of_session_ticks += 1
             return
 
@@ -284,8 +284,9 @@ class MarketDataHub(MarketDataView):
 
 
 def _boundary_after(session: TradingSession, ts: datetime) -> datetime:
-    """The first minute boundary of the session after `ts`, or its close."""
-    return min(session.open + ((ts - session.open) // _MINUTE + 1) * _MINUTE, session.close)
+    """The first minute boundary after `ts` in its window of the session, or that window's end."""
+    opens, closes = session.window_at(ts) or (session.open, session.close)
+    return min(opens + ((ts - opens) // _MINUTE + 1) * _MINUTE, closes)
 
 
 def _last(kept: deque[T] | None, n: int) -> Sequence[T]:
