@@ -515,6 +515,7 @@ def build_engine(
     instrument_data: InstrumentSnapshot | None = None,
     first_bar_end: FirstBarEnd | None = None,
     fills_db: Path | None = None,
+    run_id: str | None = None,
 ) -> Engine:
     """Check the profile, then build the engine for it. Raises ProfileError and builds nothing.
 
@@ -530,7 +531,9 @@ def build_engine(
     The strategies are those of `config`, of the types in `strategy_types` (default: the ones in
     trading.strategies). The portfolio is built from the run's fills; `fills_db` is the file in
     the run's storage namespace that keeps them, and without it nothing is kept. A `portfolio`
-    that is passed in replaces it.
+    that is passed in replaces it. A backtest reads back only the fills of its own `run_id`, so
+    it starts empty; passing the `run_id` of an earlier run restarts that run. Paper and live
+    read back every fill of their mode (decision 114).
 
     `option_type_of` says whether an instrument is a CE or a PE, and a run with strategies needs
     it (decision 112): what is passed, or else what `instrument_data` says of each instrument.
@@ -577,7 +580,12 @@ def build_engine(
         registry = FeatureRegistry(needs) if needs else None
     except FeatureError as error:
         raise ProfileError(f"{config.mode} cannot start: {error}") from None
-    run_id = _new_run_id(config.mode)
+    if run_id is None:
+        run_id = _new_run_id(config.mode)
+    fill_store = None
+    if fills_db is not None:
+        per_run = config.mode is Mode.BACKTEST
+        fill_store = SqliteFillStore(fills_db, config.mode, run_id, per_run=per_run)
     return Engine(
         run_id=run_id,
         log_file=log_file_path(config, run_id),
@@ -594,7 +602,7 @@ def build_engine(
         history_dataset=history_dataset,
         strategies=strategies,
         portfolio=portfolio,
-        fill_store=None if fills_db is None else SqliteFillStore(fills_db, config.mode, run_id),
+        fill_store=fill_store,
         # Without strategies nothing asks.
         option_type_of=_no_option_type if option_type_of is None else option_type_of,
         resolver_for=resolver_for,

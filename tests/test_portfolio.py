@@ -66,7 +66,7 @@ class Run:
         self.clock = SimClock(moment(day), lambda *_: None, lambda: False, lambda: None)
         self.market = Market()
         self.left: list[int] = []
-        store = None if path is None else SqliteFillStore(path, Mode.PAPER, run_id)
+        store = None if path is None else SqliteFillStore(path, Mode.PAPER, run_id, per_run=False)
         self.book = Portfolio(self.clock, self.market, store, on_leftover=self.left.append)
         self.book.restore()
         self.fills = 0

@@ -40,7 +40,7 @@ from trading.core.types import (
 )
 
 SCHEMA_VERSION = 2
-FILLS_SCHEMA_VERSION = 101  # apart from the instrument database's, so neither opens the other
+FILLS_SCHEMA_VERSION = 102  # apart from the instrument database's, so neither opens the other
 BUSY_TIMEOUT_S = 10.0  # how long a connection waits for another one's lock
 
 _FILL_SCHEMA = (
@@ -48,6 +48,7 @@ _FILL_SCHEMA = (
         seq INTEGER PRIMARY KEY,
         mode TEXT NOT NULL,
         run_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
         broker TEXT NOT NULL,
         fill_id TEXT NOT NULL,
         ts TEXT NOT NULL,
@@ -59,14 +60,15 @@ _FILL_SCHEMA = (
         quantity INTEGER NOT NULL,
         price TEXT NOT NULL,
         fees TEXT NOT NULL,
-        UNIQUE (mode, broker, fill_id)
+        UNIQUE (mode, scope, broker, fill_id)
     )""",
     """CREATE TABLE mark (
         mode TEXT NOT NULL,
+        scope TEXT NOT NULL,
         day TEXT NOT NULL,
         instrument_id TEXT NOT NULL,
         price TEXT NOT NULL,
-        PRIMARY KEY (mode, day, instrument_id)
+        PRIMARY KEY (mode, scope, day, instrument_id)
     )""",
 )
 
@@ -267,28 +269,32 @@ class SqliteInstrumentStore(_Database, InstrumentStore):
 class SqliteFillStore(_Database):
     """The fills, and each day's first marks, of one namespace (card P5-5).
 
-    Bound to the mode and run that write. What is read back is everything of the mode in the
-    file, whichever run wrote it, since a restart has a new run_id.
+    Bound to the mode and run that write. With `per_run`, only what was written under the same
+    run_id is read back, so a new run starts empty and a restart of it finds its own. Without,
+    everything of the mode is read back, whichever run wrote it, so a position survives into the
+    next run (decision 114). The composition root chooses.
     """
 
     _schema = _FILL_SCHEMA
     _schema_version = FILLS_SCHEMA_VERSION
 
-    def __init__(self, path: Path, mode: Mode, run_id: str) -> None:
+    def __init__(self, path: Path, mode: Mode, run_id: str, *, per_run: bool) -> None:
         super().__init__(path)
         self._mode = mode.value
         self._run_id = run_id
+        self._scope = run_id if per_run else ""  # what is read back, and what is unique
 
     def add_fill(self, fill: FillEvent) -> None:
         """A fill already stored, by broker and fill_id, is left as it is."""
         with self._transaction(write=True) as db:
             db.execute(
-                "INSERT OR IGNORE INTO fill (mode, run_id, broker, fill_id, ts, order_id,"
+                "INSERT OR IGNORE INTO fill (mode, run_id, scope, broker, fill_id, ts, order_id,"
                 " intent_id, strategy_id, instrument_id, side, quantity, price, fees)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     self._mode,
                     self._run_id,
+                    self._scope,
                     fill.broker,
                     fill.fill_id,
                     fill.ts.astimezone(UTC).isoformat(),
@@ -309,7 +315,8 @@ class SqliteFillStore(_Database):
             return ()
         with self._transaction(write=False) as db:
             rows = db.execute(
-                "SELECT * FROM fill WHERE mode = ? ORDER BY seq", (self._mode,)
+                "SELECT * FROM fill WHERE mode = ? AND scope = ? ORDER BY seq",
+                (self._mode, self._scope),
             ).fetchall()
         return tuple(
             FillEvent(
@@ -331,8 +338,8 @@ class SqliteFillStore(_Database):
     def add_mark(self, day: date, instrument_id: InstrumentId, price: Decimal) -> None:
         with self._transaction(write=True) as db:
             db.execute(
-                "INSERT OR IGNORE INTO mark VALUES (?, ?, ?, ?)",
-                (self._mode, day.isoformat(), instrument_id, str(price)),
+                "INSERT OR IGNORE INTO mark VALUES (?, ?, ?, ?, ?)",
+                (self._mode, self._scope, day.isoformat(), instrument_id, str(price)),
             )
 
     def marks(self, day: date) -> Mapping[InstrumentId, Decimal]:
@@ -340,8 +347,8 @@ class SqliteFillStore(_Database):
             return {}
         with self._transaction(write=False) as db:
             rows = db.execute(
-                "SELECT instrument_id, price FROM mark WHERE mode = ? AND day = ?",
-                (self._mode, day.isoformat()),
+                "SELECT instrument_id, price FROM mark WHERE mode = ? AND scope = ? AND day = ?",
+                (self._mode, self._scope, day.isoformat()),
             ).fetchall()
         return {InstrumentId(r["instrument_id"]): Decimal(r["price"]) for r in rows}
 

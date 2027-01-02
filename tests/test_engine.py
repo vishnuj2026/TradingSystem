@@ -825,7 +825,7 @@ def resolving(
 ) -> Engine:
     """An engine with one strategy on made-up ticks of the index."""
     more: dict[str, Any] = {}
-    for name in ("fills_db", "option_type_of"):
+    for name in ("fills_db", "option_type_of", "run_id"):
         if name in changes:
             more[name] = changes.pop(name)
     settings: dict[str, Any] = {
@@ -960,14 +960,30 @@ def test_a_restart_finds_the_position_and_flags_one_left_from_an_earlier_day(
     first = resolving(option_data(), kind="seller", fills_db=path)
     first.bus.publish(bought(DAY))
     first.start()
-    same_day = resolving(option_data(), kind="seller", fills_db=path)
+    run = first.run_id  # a backtest is restarted under its own run_id (decision 114)
+    same_day = resolving(option_data(), kind="seller", fills_db=path, run_id=run)
+    assert same_day.run_id == run
     same_day.start()
     assert seen_by(same_day)[0] == (HELD, OptionType.CE, 1)
     assert not [m for m in warnings(same_day) if "earlier day" in m]
-    next_day = resolving(option_data(), kind="seller", fills_db=path, day=date(2026, 1, 6))
+    next_day = resolving(
+        option_data(), kind="seller", fills_db=path, run_id=run, day=date(2026, 1, 6)
+    )
     next_day.start()
     assert seen_by(next_day)[0] == (HELD, OptionType.CE, 1)
     assert [m for m in warnings(next_day) if "earlier day" in m]
+
+
+def test_two_backtests_on_one_store_do_not_share_positions(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    first = resolving(option_data(), kind="seller", fills_db=path)
+    first.bus.publish(bought(DAY))
+    first.start()
+    assert seen_by(first)[0] == (HELD, OptionType.CE, 1)
+    second = resolving(option_data(), kind="seller", fills_db=path)
+    second.start()
+    assert second.run_id != first.run_id
+    assert second.status is RunStatus.FINISHED and seen_by(second) == []
 
 
 def warnings(engine: Engine) -> list[str]:

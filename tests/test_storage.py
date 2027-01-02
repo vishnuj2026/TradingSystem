@@ -678,13 +678,13 @@ def made_up_fill(fill_id: str, broker: str = "simulated") -> FillEvent:
 
 def test_fills_are_read_back_as_stored_and_in_order(tmp_path: Path) -> None:
     path = tmp_path / "new" / "fills.sqlite"
-    store = storage_module.SqliteFillStore(path, Mode.PAPER, "run-1")
+    store = storage_module.SqliteFillStore(path, Mode.PAPER, "run-1", per_run=False)
     assert store.fills() == ()
     fills = [made_up_fill("2"), made_up_fill("1"), made_up_fill("1", "other")]
     for fill in fills:
         store.add_fill(fill)
     store.add_fill(fills[0])  # the same one again
-    again = storage_module.SqliteFillStore(path, Mode.PAPER, "run-2").fills()
+    again = storage_module.SqliteFillStore(path, Mode.PAPER, "run-2", per_run=False).fills()
     assert list(again) == fills
     assert str(again[0].fees) == "0.10" and again[0].ts.utcoffset() == timedelta(hours=5.5)
     db = sqlite3.connect(path)
@@ -694,12 +694,35 @@ def test_fills_are_read_back_as_stored_and_in_order(tmp_path: Path) -> None:
 
 def test_the_fills_of_one_mode_are_not_those_of_another(tmp_path: Path) -> None:
     path = tmp_path / "fills.sqlite"
-    storage_module.SqliteFillStore(path, Mode.PAPER, "p").add_fill(made_up_fill("1"))
-    assert storage_module.SqliteFillStore(path, Mode.LIVE, "l").fills() == ()
+    storage_module.SqliteFillStore(path, Mode.PAPER, "p", per_run=False).add_fill(made_up_fill("1"))
+    assert storage_module.SqliteFillStore(path, Mode.LIVE, "l", per_run=False).fills() == ()
+
+
+def backtest_store(path: Path, run_id: str) -> storage_module.SqliteFillStore:
+    return storage_module.SqliteFillStore(path, Mode.BACKTEST, run_id, per_run=True)
+
+
+def test_two_runs_scoped_by_run_id_share_no_fills_and_no_marks(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    held, day = InstrumentId("NFO:MADEUP:CE"), date(2026, 1, 6)
+    first = backtest_store(path, "run-1")
+    first.add_fill(made_up_fill("1"))
+    first.add_mark(day, held, Decimal("110"))
+    second = backtest_store(path, "run-2")
+    assert second.fills() == () and second.marks(day) == {}
+    # A replay gives the same fill ids again: they are the second run's own.
+    second.add_fill(made_up_fill("1"))
+    second.add_mark(day, held, Decimal("99"))
+    assert list(second.fills()) == [made_up_fill("1")]
+    assert second.marks(day) == {held: Decimal("99")}
+    again = backtest_store(path, "run-1")
+    assert list(again.fills()) == [made_up_fill("1")]
+    assert again.marks(day) == {held: Decimal("110")}
 
 
 def test_the_first_mark_of_a_day_is_kept(tmp_path: Path) -> None:
-    store = storage_module.SqliteFillStore(tmp_path / "fills.sqlite", Mode.PAPER, "r")
+    path = tmp_path / "fills.sqlite"
+    store = storage_module.SqliteFillStore(path, Mode.PAPER, "r", per_run=False)
     held, day = InstrumentId("NFO:MADEUP:CE"), date(2026, 1, 6)
     store.add_mark(day, held, Decimal("110.50"))
     store.add_mark(day, held, Decimal("99"))
@@ -711,4 +734,5 @@ def test_a_database_of_something_else_is_left_alone(tmp_path: Path) -> None:
     path = tmp_path / "reference.sqlite"
     SqliteInstrumentStore(path).save([option(D1)], morning(D1))
     with pytest.raises(StorageError, match="schema version"):
-        storage_module.SqliteFillStore(path, Mode.PAPER, "r").add_fill(made_up_fill("1"))
+        store = storage_module.SqliteFillStore(path, Mode.PAPER, "r", per_run=False)
+        store.add_fill(made_up_fill("1"))
