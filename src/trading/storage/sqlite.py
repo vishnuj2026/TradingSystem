@@ -745,6 +745,17 @@ class SqliteFillStore(_Database):
             ).fetchall()
         return tuple(_stored_order(row) for row in rows)
 
+    def orders(self) -> Sequence[StoredOrder]:
+        """Every order, oldest first. Empty, and nothing created, if there is no file."""
+        if not self._path.exists():
+            return ()
+        with self._transaction(write=False) as db:
+            rows = db.execute(
+                "SELECT * FROM orders WHERE mode = ? AND scope = ? ORDER BY rowid",
+                (self._mode, self._scope),
+            ).fetchall()
+        return tuple(_stored_order(row) for row in rows)
+
     def kill_clears(self) -> Sequence[KillClear]:
         """Every recorded clearing, oldest first."""
         if not self._path.exists():

@@ -302,6 +302,35 @@ class ParquetMarketDataStore(MarketDataStore):
         return self._root / "ticks" / f"{_DAY_PREFIX}{trade_date.isoformat()}"
 
 
+# --- Tables of a report (card P5-6) ----------------------------------------------------------
+
+_REPORT_TYPES = {
+    "text": pa.string(),
+    "date": pa.date32(),
+    "time": pa.timestamp("us", tz=str(EXCHANGE_TZ)),
+    "decimal": pa.decimal128(38, 10),
+    "count": pa.int64(),
+}
+
+
+def write_table(
+    path: Path, columns: Sequence[tuple[str, str]], rows: Sequence[Mapping[str, object]]
+) -> None:
+    """A table a report makes, each column a name and one of the kinds above. The same rows give
+    the same bytes. A value that does not fit its column is refused, never rounded.
+    """
+    schema = pa.schema([(name, _REPORT_TYPES[kind]) for name, kind in columns])
+    draft = path.with_name(f"{path.name}.tmp")
+    with _storage_errors(path.parent):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            pq.write_table(pa.Table.from_pylist(list(rows), schema=schema), draft)
+            _sync(draft)
+            os.replace(draft, path)
+        finally:
+            draft.unlink(missing_ok=True)
+
+
 # --- Files ----------------------------------------------------------------------------------
 
 
