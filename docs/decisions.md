@@ -538,6 +538,14 @@ Owner and architect. Where one of these changes the specification, the specifica
       the library agree exactly.
     - `tools/check_features.py` compares the two forms over stored 1m history (counts only). It does
       not compare with the reference or the chart.
+94. **P3-3 as built** (2 January 2027). Choices made while building; **the owner has not confirmed
+    these**.
+    - A name has one written form: `supertrend(10,3.0)`, `sma(020)` and names with spaces are
+      refused, so one series cannot be asked for twice under two names.
+    - A period has at most 6 digits; a multiplier at most 6 before and 6 after the point.
+    - A `Need` with no features still appears in the registry's series, so that its bars are
+      registered with the hub.
+    - The registry does not check timeframes; the hub's `register_need` does.
 
 ## Open decisions
 
