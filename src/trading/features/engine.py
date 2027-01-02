@@ -2,8 +2,8 @@
 
 It takes closed bars, updates each needed series once, and publishes one FeatureEvent per bar.
 
-A series is ready when it has taken `warmup_bars` bars, or more if a feature needs more (decision
-86). Nothing reaches a strategy through a `gate` until every series it needs is ready.
+A feature is ready when its series has taken `warmup_bars` bars, or more if the feature needs more
+(decision 86). Nothing reaches a strategy through a `gate` until everything it needs is ready.
 
 A hole is a bar that is missing between two bars of a series: the night, a weekend, a holiday, a
 pause and a Muhurat or drill day are not holes. Values are computed across a hole, and every
@@ -11,6 +11,10 @@ feature of the series gives `bars_since_gap`: 0 on the first bar after a hole (a
 bar of all), counting up (decision 87). What to do about it is the strategy's (card P4-1).
 
 The engine keeps the last values of each series and nothing that grows.
+
+If a feature fails, the engine stops for the rest of the run (card P3-5, decision 89): it publishes
+no more events, nothing is ready, so no gate lets anything through, and it raises one critical
+alert. The hub and the journal are not affected.
 """
 
 from __future__ import annotations
@@ -22,14 +26,22 @@ from datetime import date, datetime, timedelta
 from itertools import pairwise
 
 from trading.core.clock import EXCHANGE_TZ
-from trading.core.events import BarEvent, FeatureEvent, FeatureValue
+from trading.core.events import BarEvent, FeatureEvent, FeatureValue, SystemAlert
 from trading.core.interfaces import EventBus
 from trading.core.models import TradingSession
-from trading.core.types import InstrumentId, Need, SessionKind, Timeframe, feature_key
+from trading.core.types import (
+    InstrumentId,
+    Need,
+    SessionKind,
+    Severity,
+    Timeframe,
+    feature_key,
+)
 from trading.features.base import FeatureBase, FeatureError
 from trading.features.registry import FeatureRegistry
 
 BARS_SINCE_GAP = "bars_since_gap"
+_FAILED = "the feature engine failed; no strategy gets features for the rest of the run"
 _DAY = timedelta(days=1)
 _log = logging.getLogger(__name__)
 
@@ -63,8 +75,13 @@ class FeatureEngine:
         session_for: SessionFor,
         *,
         warmup_bars: int,
+        on_failure: Callable[[str], None],
     ) -> None:
+        """`on_failure` is called once, with a message for the owner, if a feature fails."""
+        self._on_failure = on_failure
+        self.failed = False
         self._bus = bus
+        self._warmup_bars = warmup_bars
         self._session_for = session_for
         self._states: dict[Series, _State] = {}
         for instrument, timeframe in registry.series:
@@ -107,20 +124,40 @@ class FeatureEngine:
 
     def on_bar(self, bar: BarEvent) -> None:
         state = self._states.get((bar.instrument_id, bar.timeframe))
-        if state is None:
+        if state is None or self.failed:
             return
         self._started = True
-        self._bus.publish(self._take(state, bar)[0])
+        try:
+            event = self._take(state, bar)[0]
+        except Exception:
+            self._fail(bar)
+            return
+        self._bus.publish(event)
+
+    def _fail(self, bar: BarEvent) -> None:
+        self.failed = True
+        _log.exception(_FAILED)
+        self._bus.publish(
+            SystemAlert(ts=bar.end_ts, severity=Severity.CRITICAL, message=_FAILED, module=__name__)
+        )
+        self._on_failure(_FAILED)
 
     # --- Readiness ------------------------------------------------------------------------------
 
     def is_ready(self, needs: Iterable[Need]) -> bool:
-        """Whether every series and feature in `needs` is warm."""
+        """Whether every feature in `needs` has warmed up: its own warm-up and `warmup_bars`.
+        What else is computed on the same series does not delay it.
+        """
+        if self.failed:
+            return False
         for need in needs:
             state = self._states.get((need.instrument, need.timeframe))
-            if state is None or state.held or state.taken < state.target:
+            if state is None or state.held:
                 return False
             if any(label not in state.keys for label in need.features):
+                return False
+            wanted = [state.needed[state.keys[label]] for label in need.features]
+            if state.taken < max(wanted, default=self._warmup_bars):
                 return False
         return True
 

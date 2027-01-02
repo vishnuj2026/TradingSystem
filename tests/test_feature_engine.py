@@ -11,11 +11,18 @@ import pytest
 
 from trading.core.bus import InProcessEventBus
 from trading.core.clock import EXCHANGE_TZ
-from trading.core.events import BarEvent, FeatureEvent, FeatureValue
+from trading.core.events import BarEvent, FeatureEvent, FeatureValue, SystemAlert
 from trading.core.models import TradingSession
-from trading.core.types import InstrumentId, Need, SessionKind, Timeframe, feature_key
+from trading.core.types import (
+    InstrumentId,
+    Need,
+    SessionKind,
+    Severity,
+    Timeframe,
+    feature_key,
+)
 from trading.features.engine import FeatureEngine
-from trading.features.library.sma import sma_series
+from trading.features.library.sma import Sma, sma_series
 from trading.features.registry import FeatureRegistry
 
 A = InstrumentId("NSE:AAA")
@@ -57,11 +64,13 @@ def run(day: date, first: datetime | None = None, count: int = 75) -> list[BarEv
 class Rig:
     def __init__(self, *needs: Need, warmup_bars: int = 5) -> None:
         self.bus = InProcessEventBus(lambda fault: None)
+        self.failures: list[str] = []
         self.engine = FeatureEngine(
             FeatureRegistry(needs or (Need(A, M5, ("sma(3)",)),)),
             self.bus,
             session_for,
             warmup_bars=warmup_bars,
+            on_failure=self.failures.append,
         )
         self.events: list[FeatureEvent] = []
         self.bus.subscribe(FeatureEvent, self.events.append)
@@ -268,3 +277,39 @@ def test_ready_is_false_for_what_was_never_registered() -> None:
     assert rig.engine.is_ready([Need(A, M5, ("sma(3)",))])
     assert not rig.engine.is_ready([Need(A, M5, ("sma(4)",))])
     assert not rig.engine.is_ready([Need(A, M1)])
+
+
+# --- A failing feature (card P3-5) -----------------------------------------------------------
+
+
+def test_a_failing_feature_closes_the_gate_and_raises_one_alert(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    need = Need(A, M5, ("sma(3)",))
+    rig = Rig(need, warmup_bars=1)
+    alerts: list[SystemAlert] = []
+    rig.bus.subscribe(SystemAlert, alerts.append)
+    seen: list[FeatureEvent] = []
+    rig.bus.subscribe(FeatureEvent, rig.engine.gate([need], lambda event, _: seen.append(event)))
+    bars = run(MON, count=6)
+    rig.feed(*bars[:4])
+    assert len(seen) == 2 and rig.engine.is_ready([need]) and not rig.engine.failed
+
+    def broken(*_: object) -> None:
+        raise ZeroDivisionError("made up")
+
+    monkeypatch.setattr(Sma, "_step", broken)
+    assert rig.feed(bars[4]) == []
+    monkeypatch.undo()
+    assert rig.feed(bars[5]) == []  # it stays failed for the rest of the run
+    assert len(seen) == 2 and rig.engine.failed and not rig.engine.is_ready([need])
+    [alert] = alerts
+    assert (alert.severity, alert.ts) == (Severity.CRITICAL, bars[4].end_ts)
+    assert rig.failures == [alert.message]
+
+
+def test_another_feature_on_the_series_does_not_delay_what_is_ready() -> None:
+    rig = Rig(Need(A, M5, ("sma(3)", "sma(8)")), warmup_bars=1)
+    rig.feed(*run(MON, count=3))
+    assert rig.engine.is_ready([Need(A, M5, ("sma(3)",))])
+    assert not rig.engine.is_ready([Need(A, M5, ("sma(8)",))])

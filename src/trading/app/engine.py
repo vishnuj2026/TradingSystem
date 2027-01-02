@@ -10,7 +10,9 @@ warms up from the hub's closed bars; only then does the feed start. So no strate
 before that is done.
 
 A critical fault, or the kill switch, stops the run and tells the owner. Nothing calls
-reset_fault() here: a backtest with a fault ends FAILED (decision 21).
+reset_fault() here: a backtest with a fault ends FAILED (decision 21). A failing feature is not a
+fault of the bus: the run goes on, so that ticks are still journaled, the owner is told at once,
+and a backtest ends FAILED.
 """
 
 from __future__ import annotations
@@ -146,7 +148,11 @@ class Engine:
                     raise ProfileError(f"a strategy needs bars the hub cannot build: {error}") \
                         from None
             self.features = FeatureEngine(
-                registry, self.bus, session_for, warmup_bars=warmup_bars
+                registry,
+                self.bus,
+                session_for,
+                warmup_bars=warmup_bars,
+                on_failure=self._on_features_failed,
             )
             for (_, timeframe), bars in self.features.targets.items():
                 if bars > hub_settings.closed_bars:
@@ -194,6 +200,9 @@ class Engine:
         if self._running():
             self.status = RunStatus.FINISHED
         self._mark_clean_stop()
+        # Only after the journal is marked: it heard the whole day.
+        if self.features is not None and self.features.failed:
+            self.status = RunStatus.FAILED
 
     def stop(self) -> None:
         """Accept no more events. Does nothing if the run has already ended."""
@@ -324,6 +333,9 @@ class Engine:
             SystemAlert(ts=now, severity=Severity.INFO, message="heartbeat", module=__name__)
         )
         self.clock.call_at(now + _HEARTBEAT, self._heartbeat)
+
+    def _on_features_failed(self, message: str) -> None:
+        self._notify_once(self.features, message)
 
     def _on_kill_switch(self, event: KillSwitchTriggered) -> None:
         self.kill(f"{event.triggered_by}: {event.reason}")

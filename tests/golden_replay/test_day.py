@@ -7,18 +7,23 @@ the bars of a known day: do not regenerate the expected file without saying why.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
-from tests.golden_replay.day import generate, reference
+from tests.golden_replay.day import features, generate, reference
 
 from trading.app.engine import Engine, RunStatus, build_engine
+from trading.app.fakes import FakeNotifier
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.config import RunConfig
-from trading.core.events import BarEvent, TickEvent
-from trading.core.types import Timeframe
+from trading.core.events import BarEvent, FeatureEvent, FeatureValue, SystemAlert, TickEvent
+from trading.core.types import Need, Severity, Timeframe, feature_key
+from trading.features.library.sma import Sma
+from trading.hub.journal import FileJournal
 
 FOLDER = Path(generate.__file__).parent
 TIMEFRAMES = ("1m", "5m", "15m", "1h")
@@ -62,7 +67,7 @@ def replay(
 
 
 def test_the_fixture_says_it_is_made_up() -> None:
-    for name in ("ticks.csv", "expected_bars.csv"):
+    for name in ("ticks.csv", "expected_bars.csv", "expected_features.csv"):
         first = (FOLDER / name).read_bytes().split(b"\n", 1)[0]
         assert first.startswith(b"# MADE-UP DATA")
     assert "made up" in (FOLDER / "README.md").read_text(encoding="utf-8")
@@ -142,3 +147,95 @@ def test_a_restart_in_the_middle_gives_the_same_bars_outside_the_outage(
     assert {b.instrument_id for b in lost} == set(generate.INSTRUMENTS)
     if cut == at(11, 0, 45):  # no minute bar exists there, so every 1m bar is kept
         assert {b.timeframe for b in lost} == {"5m", "15m", "1h"}
+
+
+# --- Features (card P3-5) ----------------------------------------------------------------------
+
+NEEDS = tuple(
+    Need(instrument, Timeframe(timeframe), (features.SMA, features.EMA, features.TREND))
+    for instrument in generate.INSTRUMENTS
+    for timeframe in TIMEFRAMES
+)
+
+
+def with_features(ticks: list[TickEvent], **more: Any) -> tuple[Engine, list[FeatureEvent]]:
+    config = RunConfig.model_validate(
+        {
+            "mode": "backtest",
+            "feed": {"name": "replay"},
+            "broker": {"name": "simulated"},
+            "features": {"warmup_bars": 1},  # each feature's own warm-up decides
+        }
+    )
+    built = build_engine(config, ticks=ticks, needs=NEEDS, **more)
+    events: list[FeatureEvent] = []
+    built.bus.subscribe(FeatureEvent, events.append, critical=True)
+    return built, events
+
+
+def test_the_expected_features_are_the_independent_calculation() -> None:
+    assert features.expected_csv(FOLDER) == (FOLDER / "expected_features.csv").read_bytes()
+
+
+def test_two_replays_give_the_committed_feature_events(ticks: list[TickEvent]) -> None:
+    runs = []
+    for _ in range(2):
+        built, events = with_features(ticks)
+        built.start()
+        assert built.status is RunStatus.FINISHED
+        runs.append(events)
+    assert runs[0] == runs[1]
+    assert features.features_csv(map(features.row, runs[0])) == (
+        FOLDER / "expected_features.csv"
+    ).read_bytes()
+    assert all(e.ts == e.bar.end_ts for e in runs[0])
+
+
+def test_a_slower_value_is_that_of_the_last_closed_bar(ticks: list[TickEvent]) -> None:
+    built, events = with_features(ticks)
+    one, five = (feature_key(SPOT, Timeframe(t), features.SMA) for t in ("1m", "5m"))
+    seen: list[tuple[BarEvent, FeatureValue]] = []
+
+    def handler(event: FeatureEvent, values: Mapping[str, Mapping[str, FeatureValue]]) -> None:
+        if event.bar.timeframe == "1m":
+            seen.append((event.bar, values[five]["value"]))
+
+    needs = [
+        Need(SPOT, Timeframe("1m"), (features.SMA,)),
+        Need(SPOT, Timeframe("5m"), (features.SMA,)),
+    ]
+    assert built.features is not None
+    built.bus.subscribe(FeatureEvent, built.features.gate(needs, handler), critical=False)
+    built.start()
+    fives = [e for e in events if e.bar.instrument_id == SPOT and e.bar.timeframe == "5m"]
+    # Ready once the third 5m bar has closed, whatever else is computed on the series: from the
+    # 09:31 bar to the 15:30 one, less the quiet minute.
+    assert (seen[0][0].end_ts, len(seen)) == (at(9, 31), 359) and one != five
+    for bar, value in seen:
+        # At a boundary the 1m bar comes first, so it still sees the 5m bar before (decision 89).
+        closed = [e for e in fives if e.bar.end_ts < bar.end_ts]
+        assert value == closed[-1].values[five]["value"]
+
+
+def test_a_failing_feature_engine_fails_the_run_but_not_the_hub_or_the_journal(
+    tmp_path: Path, ticks: list[TickEvent], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise ZeroDivisionError("made up")
+
+    _, whole = replay(ticks)
+    monkeypatch.setattr(Sma, "_step", broken)
+    notifier = FakeNotifier()
+    built, events = with_features(ticks, journal_dir=tmp_path, notifier=notifier)
+    bars: list[BarEvent] = []
+    alerts: list[SystemAlert] = []
+    built.bus.subscribe(BarEvent, bars.append, critical=True)
+    built.bus.subscribe(SystemAlert, alerts.append, critical=True)
+    built.start()
+    assert built.status is RunStatus.FAILED
+    assert events == [] and built.features is not None and not built.features.is_ready(NEEDS)
+    assert bars == whole
+    journaled = FileJournal(tmp_path, built.clock).replay(ticks[0].ts.date())
+    assert sum(isinstance(e, TickEvent) for e in journaled) == len(ticks)
+    [alert] = [a for a in alerts if a.severity is Severity.CRITICAL]
+    assert list(notifier.messages) == [alert.message]
