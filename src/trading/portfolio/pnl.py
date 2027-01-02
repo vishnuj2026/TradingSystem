@@ -70,6 +70,9 @@ class Portfolio(PortfolioView):
         self._book = Book()
         self._day: date | None = None
         self._marks: dict[InstrumentId, Decimal] = {}  # the first price of self._day
+        # Contracts carried into self._day that still wait for its first price, so that a price
+        # costs no walk of the holdings. Only a new day adds to what was carried.
+        self._waiting: set[InstrumentId] = set()
 
     def restore(self) -> None:
         """Rebuild from the stored fills and settlements, in time order. Nothing is published."""
@@ -243,12 +246,11 @@ class Portfolio(PortfolioView):
 
     def _unmarked(self, instrument_id: InstrumentId) -> bool:
         """Whether a carried position of it still waits for the day's first mark."""
-        return instrument_id not in self._marks and any(
-            h.open_quantity and h.instrument_id == instrument_id for h in self._book.holdings()
-        )
+        return instrument_id in self._waiting
 
     def _mark(self, instrument_id: InstrumentId, price: Decimal) -> None:
         self._marks[instrument_id] = price
+        self._waiting.discard(instrument_id)
         if self._store is not None:
             assert self._day is not None
             self._store.add_mark(self._day, instrument_id, price)
@@ -260,7 +262,9 @@ class Portfolio(PortfolioView):
         self._day = today
         self._book.roll_to(today)
         self._marks = {} if self._store is None else dict(self._store.marks(today))
-        left = sum(1 for h in self._book.holdings() if h.open_quantity)
+        carried = [h for h in self._book.holdings() if h.open_quantity]
+        self._waiting = {h.instrument_id for h in carried} - self._marks.keys()
+        left = len(carried)
         if left:
             _log.warning("%d position(s) left from an earlier day", left)
             if self._on_leftover is not None:

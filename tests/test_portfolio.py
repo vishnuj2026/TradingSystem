@@ -5,9 +5,11 @@ the expected values are worked by hand.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 
@@ -23,7 +25,7 @@ from trading.core.types import (
     Timeframe,
 )
 from trading.portfolio.pnl import Portfolio
-from trading.portfolio.positions import PortfolioError
+from trading.portfolio.positions import Holding, PortfolioError
 from trading.storage.sqlite import SqliteFillStore
 
 CE = InstrumentId("NFO:MADEUP:CE")
@@ -319,3 +321,46 @@ def test_a_carried_holding_settled_today_counts_only_todays_change() -> None:
     run.book.settle(CE, D("130"), run.clock.now(), flat_fee)
 
     assert run.book.day_pnl() == D(97)  # (130 - 120) x 10 - 3
+
+
+def test_a_bar_of_an_unmarked_contract_does_not_scan_the_holdings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """1,000 holdings, 900 of them closed and 100 carried over, and 1,000,000 bar events."""
+    run = Run()
+    held = [InstrumentId(f"NFO:MADEUP:H{n}") for n in range(1000)]
+    for number, instrument in enumerate(held):
+        run.fill(Side.BUY, 10, "100", instrument_id=instrument)
+        if number >= 100:
+            run.fill(Side.SELL, 10, "100", instrument_id=instrument)
+    run.to(TUE)
+    now = run.clock.now()
+    others = [InstrumentId(f"NFO:MADEUP:O{n}") for n in range(900)]
+    events = [
+        BarEvent(
+            ts=now, instrument_id=instrument, timeframe=Timeframe("1m"), open=D(110), high=D(110),
+            low=D(110), close=D(110), volume=0, start_ts=now, end_ts=now,
+        )
+        for instrument in held + others  # the carried ones first, then closed and never held
+    ]
+    book = run.book._book
+    scans: list[int] = []
+    holdings = book.holdings
+
+    def counted() -> Sequence[Holding]:
+        scans.append(1)
+        assert len(scans) <= 2, "the holdings were scanned for a bar"
+        return holdings()
+
+    monkeypatch.setattr(book, "holdings", counted)
+
+    started = perf_counter()
+    for number in range(1_000_000):
+        run.book.on_bar(events[number % len(events)])
+    spent = perf_counter() - started
+
+    print(f"1,000,000 bar events, 1,000 holdings: {spent:.2f} s in the portfolio")
+    monkeypatch.undo()
+    for instrument in held[:100]:
+        run.market.closed[instrument] = replace(events[0], instrument_id=instrument, close=D(113))
+    assert run.book.day_pnl() == D(3000)  # (113 - 110, the first mark) x 10 x 100
