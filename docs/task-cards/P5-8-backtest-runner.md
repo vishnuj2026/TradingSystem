@@ -13,14 +13,17 @@ stored bars cannot work without it.
 **A replay of stored bars gives no latest price or mid** (decision 80): the hub's `latest` and
 `mid` are empty, and there are no ticks. So fills must come from bar prices.
 
-Proposed, **not approved** (human review: it decides what every backtest result means):
+Approved (decision 88); **human review** when built, since it decides what every backtest result
+means:
 
 | Order | Fills on | Price |
 |---|---|---|
 | MARKET | the first 1m bar of the instrument that starts at or after the end of the signal bar | its open, moved against the order by the slippage, then rounded to the tick against the order |
 | LIMIT | the first such bar that trades through the limit (buy: low below it; sell: high above it) | the limit, or the open if that is better; no slippage |
-| STOP | the first such bar that reaches the stop (buy: high; sell: low) | the stop, or the open if that is worse, then slippage |
+| STOP | not in v1: waits for a trigger price on `OrderIntent` | (proposed then: the first bar that reaches the stop, at the stop or the open if worse, then slippage) |
 
+- `fill_delay_bars` (config, default 0) moves the first bar that may fill that many 1m bars
+  later. Every strategy evaluation also runs at delay 1.
 - Never on the signal bar. A 1m bar is published after it ends, so the fill is reported then, at
   that bar's open price.
 - A minute with no bar: the order waits for the next one. An order not filled when the session
@@ -45,6 +48,6 @@ Each needs the last closed 1m bar in place of `latest`, decided in its own card:
   option cannot be filled until P5-7 (and A-1, D-1) gives option bars or modelled prices, which are
   labelled approximate.
 - `OrderIntent` has `limit_price` but no trigger price, so a STOP order cannot be expressed. Adding
-  one is a contract change.
+  one is a contract change, not in v1.
 - A config field that names the days and the dataset of a run (decision 80).
 - The switch for Muhurat and drill days (decision 74).

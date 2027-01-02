@@ -507,6 +507,12 @@ Owner and architect. Where one of these changes the specification, the specifica
       timeframe. To revisit in paper trading.
     - "No entry while `bars_since_gap` < N": with N = 2, the first bar that may enter is the third
       after the hole (`bars_since_gap` 0 and 1 wait).
+88. **Fills on stored bars** (owner, 2 January 2027). **Human review** when built (cards P5-4 and
+    P5-8).
+    - MARKET fills at the open of the first 1m bar at or after the signal bar's end, with
+      slippage. LIMIT as the P5-8 card proposes.
+    - STOP waits for a trigger price on `OrderIntent`, which v1 does not have.
+    - A config value `fill_delay_bars`, default 0. Every strategy evaluation also runs at delay 1.
 
 ## Open decisions
 
