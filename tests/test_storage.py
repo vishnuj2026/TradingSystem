@@ -18,12 +18,16 @@ import pytest
 
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.errors import SafeMessageError
+from trading.core.events import FillEvent
 from trading.core.models import BrokerInstrument, InstrumentRecord, InstrumentSnapshot
 from trading.core.types import (
     BrokerName,
     InstrumentId,
     InstrumentKind,
+    Mode,
     OptionType,
+    Side,
+    StrategyId,
     cash_id,
     option_id,
 )
@@ -658,3 +662,53 @@ def test_the_latest_of_a_file_that_is_not_a_database_is_an_error(tmp_path: Path)
     path.write_bytes(b"not a database " * 100)
     with pytest.raises(StorageError):
         SqliteInstrumentStore(path, read_only=True).latest_taken_at()
+
+
+# --- Fills (card P5-5) ------------------------------------------------------------------
+
+
+def made_up_fill(fill_id: str, broker: str = "simulated") -> FillEvent:
+    return FillEvent(
+        ts=datetime(2026, 1, 5, 10, 0, tzinfo=EXCHANGE_TZ), fill_id=fill_id, order_id="o",
+        intent_id="i", strategy_id=StrategyId("st"), broker=BrokerName(broker),
+        instrument_id=InstrumentId("NFO:MADEUP:CE"), side=Side.SELL, quantity=65,
+        price=Decimal("101.05"), fees=Decimal("0.10"),
+    )
+
+
+def test_fills_are_read_back_as_stored_and_in_order(tmp_path: Path) -> None:
+    path = tmp_path / "new" / "fills.sqlite"
+    store = storage_module.SqliteFillStore(path, Mode.PAPER, "run-1")
+    assert store.fills() == ()
+    fills = [made_up_fill("2"), made_up_fill("1"), made_up_fill("1", "other")]
+    for fill in fills:
+        store.add_fill(fill)
+    store.add_fill(fills[0])  # the same one again
+    again = storage_module.SqliteFillStore(path, Mode.PAPER, "run-2").fills()
+    assert list(again) == fills
+    assert str(again[0].fees) == "0.10" and again[0].ts.utcoffset() == timedelta(hours=5.5)
+    db = sqlite3.connect(path)
+    assert {tuple(r) for r in db.execute("SELECT mode, run_id FROM fill")} == {("paper", "run-1")}
+    db.close()
+
+
+def test_the_fills_of_one_mode_are_not_those_of_another(tmp_path: Path) -> None:
+    path = tmp_path / "fills.sqlite"
+    storage_module.SqliteFillStore(path, Mode.PAPER, "p").add_fill(made_up_fill("1"))
+    assert storage_module.SqliteFillStore(path, Mode.LIVE, "l").fills() == ()
+
+
+def test_the_first_mark_of_a_day_is_kept(tmp_path: Path) -> None:
+    store = storage_module.SqliteFillStore(tmp_path / "fills.sqlite", Mode.PAPER, "r")
+    held, day = InstrumentId("NFO:MADEUP:CE"), date(2026, 1, 6)
+    store.add_mark(day, held, Decimal("110.50"))
+    store.add_mark(day, held, Decimal("99"))
+    assert store.marks(day) == {held: Decimal("110.50")}
+    assert store.marks(date(2026, 1, 7)) == {}
+
+
+def test_a_database_of_something_else_is_left_alone(tmp_path: Path) -> None:
+    path = tmp_path / "reference.sqlite"
+    SqliteInstrumentStore(path).save([option(D1)], morning(D1))
+    with pytest.raises(StorageError, match="schema version"):
+        storage_module.SqliteFillStore(path, Mode.PAPER, "r").add_fill(made_up_fill("1"))

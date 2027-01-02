@@ -165,6 +165,7 @@ def run_of(
     )
     if history:
         more["history"] = history_store(tmp_path)
+    more.setdefault("option_type_of", lambda _: None)  # a run with strategies needs a lookup
     return build_engine(
         settings,
         ticks=minute_ticks(moment(MON, 9, 15), 16) if ticks is None else ticks,
@@ -272,7 +273,10 @@ def test_the_context_gives_what_a_strategy_may_read_and_no_more(tmp_path: Path) 
 
 
 def test_an_unknown_instrument_has_no_option_type_and_disables_the_asker(tmp_path: Path) -> None:
-    engine = run_of(tmp_path)  # no instrument data in this run
+    def unknown(instrument_id: InstrumentId) -> OptionType | None:
+        raise InstrumentError("the instrument is not in the run's data")
+
+    engine = run_of(tmp_path, option_type_of=unknown)
     failures: list[type[Exception]] = []
 
     def look(ctx: Context) -> None:

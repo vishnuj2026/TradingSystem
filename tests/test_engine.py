@@ -30,6 +30,7 @@ from trading.core.events import (
     Event,
     FeatureEvent,
     FeatureValue,
+    FillEvent,
     KillSwitchTriggered,
     OrderIntent,
     ResolutionReject,
@@ -52,6 +53,7 @@ from trading.core.types import (
     OptionType,
     Severity,
     Side,
+    StrategyId,
     Timeframe,
     cash_id,
     feature_key,
@@ -160,6 +162,9 @@ def test_every_subscription_of_the_composition_root_states_its_critical_value(
         ("KillSwitchTriggered", "Engine._on_kill_switch", True),
         ("Event", "FakeJournal.record", True),
         ("TickEvent", "MarketDataHub.on_tick", True),
+        ("FillEvent", "Portfolio.on_fill", True),
+        ("TickEvent", "Portfolio.on_tick", True),
+        ("BarEvent", "Portfolio.on_bar", True),
         ("TickEvent", "ToyStrategy.on_tick", False),
     ]
 
@@ -765,7 +770,6 @@ def test_a_restart_mid_day_marks_the_first_bar_after_the_hole(tmp_path: Path) ->
         assert len(since) >= 2 and since == list(range(len(since)))
 
 
-
 # --- the resolver in the engine (card P5-1) ---
 
 NIFTY = cash_id("NSE", "NIFTY50")
@@ -816,22 +820,29 @@ def option_data() -> InstrumentSnapshot:
     return InstrumentSnapshot("made-up", moment(DAY, 8, 0), known)
 
 
-def resolving(data: InstrumentSnapshot | None, **changes: Any) -> Engine:
-    """An engine with one Buyer on made-up ticks of the index."""
+def resolving(
+    data: InstrumentSnapshot | None, *, day: date = DAY, kind: str = "buyer", **changes: Any
+) -> Engine:
+    """An engine with one strategy on made-up ticks of the index."""
+    more: dict[str, Any] = {}
+    for name in ("fills_db", "option_type_of"):
+        if name in changes:
+            more[name] = changes.pop(name)
     settings: dict[str, Any] = {
         "calendar_dir": CALENDARS,
-        "strategies": [{"id": "b1", "type": "buyer"}],
+        "strategies": [{"id": "b1", "type": kind}],
         "resolver": RESOLVER,
         "features": {"warmup_bars": 2},  # no stored history here
         **changes,
     }
-    ticks = [replace(t, instrument_id=NIFTY) for t in minute_ticks(moment(DAY, 10, 0), 6)]
+    ticks = [replace(t, instrument_id=NIFTY) for t in minute_ticks(moment(day, 10, 0), 6)]
     return build_engine(
         config(**settings),
         ticks=ticks,
-        strategy_types={"buyer": Buyer},
+        strategy_types={"buyer": Buyer, "seller": Seller},
         instrument_data=data,
-        first_bar_end=lambda _instrument, day: moment(day, 9, 16),
+        first_bar_end=lambda _instrument, on: moment(on, 9, 16),
+        **more,
     )
 
 
@@ -855,7 +866,7 @@ def test_the_run_can_state_the_lot_size() -> None:
 
 
 def test_without_instrument_data_nothing_is_resolved() -> None:
-    engine = resolving(None, resolver=None)
+    engine = resolving(None, resolver=None, option_type_of=lambda _: None)
     engine.start()
     assert recorded(engine, OrderIntent) != []
     assert recorded(engine, ResolvedOrder) == recorded(engine, ResolutionReject) == []
@@ -884,3 +895,96 @@ def test_instrument_data_needs_the_first_bar_ends() -> None:
     with pytest.raises(ProfileError, match="first_bar_end"):
         build_engine(config(calendar_dir=CALENDARS, resolver=RESOLVER),
                      instrument_data=option_data())
+
+
+# --- the portfolio in the engine (card P5-5) ---
+
+HELD = InstrumentId("NFO:NIFTY:20500CE")
+
+
+class Seller(PluginStrategy[StrategyParams]):
+    """Sells whatever it holds, and remembers what it was told the holding is."""
+
+    type_name = "seller"
+    params_model = StrategyParams
+    seen: list[tuple[InstrumentId, OptionType | None, int]]
+
+    def build_needs(self, params: StrategyParams) -> Sequence[Need]:
+        self.seen = []
+        return (Need(NIFTY, Timeframe("1m"), ("sma(2)",)),)
+
+    def underlyings(self) -> Sequence[str]:
+        return ("NIFTY",)
+
+    def on_bar(
+        self, bar: BarEvent, features: Mapping[str, Mapping[str, FeatureValue]], ctx: Context
+    ) -> Sequence[OrderIntent]:
+        out = []
+        for held in ctx.portfolio.positions(self.id):
+            self.seen.append(
+                (held.instrument_id, ctx.option_type(held.instrument_id), held.quantity)
+            )
+            out.append(self.exit(bar, held.instrument_id, Side.SELL, held.quantity))
+        return out
+
+
+def bought(day: date) -> FillEvent:
+    return FillEvent(
+        ts=moment(day, 10, 0), fill_id="made-up-1", order_id="o", intent_id="i",
+        strategy_id=StrategyId("b1"), broker=BrokerName("simulated"), instrument_id=HELD,
+        side=Side.BUY, quantity=1, price=Decimal(100),
+    )
+
+
+def seen_by(engine: Engine) -> list[tuple[InstrumentId, OptionType | None, int]]:
+    strategy = engine.runners[0].strategy
+    assert isinstance(strategy, Seller)
+    return strategy.seen
+
+
+def test_after_a_fill_the_strategy_sees_the_position_and_can_exit_it() -> None:
+    engine = resolving(option_data(), kind="seller")
+    engine.bus.publish(bought(DAY))
+    engine.start()
+    assert engine.status is RunStatus.FINISHED
+    assert seen_by(engine)[0] == (HELD, OptionType.CE, 1)
+    orders = [e for e in recorded(engine, ResolvedOrder) if isinstance(e, ResolvedOrder)]
+    assert (orders[0].instrument_id, orders[0].quantity) == (HELD, 1)
+    assert orders[0].intent.side is Side.SELL
+
+
+def test_a_restart_finds_the_position_and_flags_one_left_from_an_earlier_day(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "fills.sqlite"
+    first = resolving(option_data(), kind="seller", fills_db=path)
+    first.bus.publish(bought(DAY))
+    first.start()
+    same_day = resolving(option_data(), kind="seller", fills_db=path)
+    same_day.start()
+    assert seen_by(same_day)[0] == (HELD, OptionType.CE, 1)
+    assert not [m for m in warnings(same_day) if "earlier day" in m]
+    next_day = resolving(option_data(), kind="seller", fills_db=path, day=date(2026, 1, 6))
+    next_day.start()
+    assert seen_by(next_day)[0] == (HELD, OptionType.CE, 1)
+    assert [m for m in warnings(next_day) if "earlier day" in m]
+
+
+def warnings(engine: Engine) -> list[str]:
+    return [
+        e.message
+        for e in recorded(engine, SystemAlert)
+        if isinstance(e, SystemAlert) and e.severity is Severity.WARNING
+    ]
+
+
+def test_the_lookup_of_the_run_is_used_when_it_gives_one() -> None:
+    engine = resolving(option_data(), kind="seller", option_type_of=lambda _: OptionType.PE)
+    engine.bus.publish(bought(DAY))
+    engine.start()
+    assert seen_by(engine)[0] == (HELD, OptionType.PE, 1)
+
+
+def test_a_run_with_strategies_and_no_lookup_is_refused() -> None:
+    with pytest.raises(ProfileError, match="option_type"):
+        resolving(None, resolver=None)

@@ -19,6 +19,9 @@ With instrument data, each OrderIntent goes to the contract resolver (card P5-1)
 on the bus as a ResolvedOrder or a ResolutionReject. Nothing acts on either yet. A run with no
 instrument data resolves nothing.
 
+The portfolio (card P5-5) is built from FillEvents and hears them before the strategies do. With a
+database of fills it is rebuilt at start(), before any strategy runs.
+
 Strategies are built and checked before anything runs (card P4-1). One that fails is disabled;
 the run goes on to the end and is marked FAILED.
 """
@@ -39,7 +42,6 @@ from trading.app.fakes import (
     FAKE_START,
     REPLAY_EXCHANGE,
     REPLAY_FEED,
-    EmptyPortfolio,
     FakeJournal,
     FakeNotifier,
     ToyStrategy,
@@ -96,7 +98,8 @@ from trading.hub.bar_builder import MINUTE_BARS, BarBuilder, bar_end
 from trading.hub.hub import MarketDataHub
 from trading.hub.journal import FileJournal, JournalError
 from trading.instruments.master import SnapshotInstrumentMaster
-from trading.storage.sqlite import SqliteInstrumentStore, StorageError
+from trading.portfolio.pnl import Portfolio
+from trading.storage.sqlite import SqliteFillStore, SqliteInstrumentStore, StorageError
 from trading.strategies.base import PluginStrategy, StrategyError
 from trading.strategies.loader import StrategyTypes, discover, load
 from trading.strategies.runner import OptionTypeOf, StrategyRunner
@@ -143,7 +146,8 @@ class Engine:
         history: MarketDataStore | None,
         history_dataset: BarDataset,
         strategies: Sequence[PluginStrategy[Any]],
-        portfolio: PortfolioView,
+        portfolio: PortfolioView | None,
+        fill_store: SqliteFillStore | None,
         option_type_of: OptionTypeOf,
         resolver_for: Callable[[MarketDataView], ContractResolver] | None,
     ) -> None:
@@ -197,6 +201,10 @@ class Engine:
                         f"warm-up of a {timeframe} series needs {bars} bars, and the hub keeps "
                         f"{hub_settings.closed_bars} (hub.closed_bars)"
                     )
+        self.portfolio: Portfolio | None = None
+        if portfolio is None:
+            self.portfolio = Portfolio(self.clock, self.hub, fill_store, self._on_leftover)
+            portfolio = self.portfolio
         self.runners: tuple[StrategyRunner, ...] = ()
         if self.features is not None:  # a strategy always has needs, so it has features
             self.runners = tuple(
@@ -230,6 +238,11 @@ class Engine:
             self.bus.subscribe(TickEvent, self.tick_journal.append, critical=True)
         # Before the strategies, so that they see the tick's data in the hub.
         self.bus.subscribe(TickEvent, self.hub.on_tick, critical=True)
+        # Before the strategies too: one that asks after a fill sees the new position.
+        if self.portfolio is not None:
+            self.bus.subscribe(FillEvent, self.portfolio.on_fill, critical=True)
+            self.bus.subscribe(TickEvent, self.portfolio.on_tick, critical=True)
+            self.bus.subscribe(BarEvent, self.portfolio.on_bar, critical=True)
         if self.features is not None:
             self.bus.subscribe(BarEvent, self.features.on_bar, critical=False)
         self.bus.subscribe(TickEvent, self.strategy.on_tick, critical=False)
@@ -249,6 +262,8 @@ class Engine:
         try:
             self._load_history()
             self._restore()
+            if self.portfolio is not None:
+                self.portfolio.restore()
             self._warm_up()
             for runner in self.runners:
                 runner.start()
@@ -422,6 +437,16 @@ class Engine:
         assert self.resolver is not None
         self.bus.publish(self.resolver.resolve(intent, self.clock.now()))
 
+    def _on_leftover(self, count: int) -> None:
+        self.bus.publish(
+            SystemAlert(
+                ts=self.clock.now(),
+                severity=Severity.WARNING,
+                message=f"{count} position(s) left from an earlier day",
+                module=__name__,
+            )
+        )
+
     def _on_features_failed(self, message: str) -> None:
         self._notify_once(self.features, message)
 
@@ -489,6 +514,7 @@ def build_engine(
     option_type_of: OptionTypeOf | None = None,
     instrument_data: InstrumentSnapshot | None = None,
     first_bar_end: FirstBarEnd | None = None,
+    fills_db: Path | None = None,
 ) -> Engine:
     """Check the profile, then build the engine for it. Raises ProfileError and builds nothing.
 
@@ -502,8 +528,12 @@ def build_engine(
     engine. `history` holds the stored 1m bars of earlier days that warm it up.
 
     The strategies are those of `config`, of the types in `strategy_types` (default: the ones in
-    trading.strategies). `portfolio` defaults to an empty one, and `option_type_of`, which says
-    whether an instrument is a CE or a PE, to one that knows no instrument.
+    trading.strategies). The portfolio is built from the run's fills; `fills_db` is the file in
+    the run's storage namespace that keeps them, and without it nothing is kept. A `portfolio`
+    that is passed in replaces it.
+
+    `option_type_of` says whether an instrument is a CE or a PE, and a run with strategies needs
+    it (decision 112): what is passed, or else what `instrument_data` says of each instrument.
 
     `instrument_data` is what intents are resolved against; without it none is. A backtest
     replays bars, so it also takes `first_bar_end`, the end of a contract's first 1m bar of a
@@ -526,6 +556,15 @@ def build_engine(
     elif ticks is not None or not instruments:
         raise ProfileError("a replay source takes the instruments to subscribe, and no ticks")
     strategies = _load_strategies(config, strategy_types, frozenset(instruments))
+    if option_type_of is None and instrument_data is not None:
+        option_type_of = _option_types(instrument_data)
+    if strategies and option_type_of is None:
+        raise ProfileError(
+            f"{config.mode} cannot start: a run with strategies needs option_type_of, or "
+            "instrument data"
+        )
+    if fills_db is not None and portfolio is not None:
+        raise ProfileError("a portfolio that is passed in takes no fills_db")
     resolver_for = None
     if instrument_data is not None:
         if first_bar_end is None:
@@ -554,7 +593,9 @@ def build_engine(
         history=history,
         history_dataset=history_dataset,
         strategies=strategies,
-        portfolio=EmptyPortfolio() if portfolio is None else portfolio,
+        portfolio=portfolio,
+        fill_store=None if fills_db is None else SqliteFillStore(fills_db, config.mode, run_id),
+        # Without strategies nothing asks.
         option_type_of=_no_option_type if option_type_of is None else option_type_of,
         resolver_for=resolver_for,
     )
@@ -616,6 +657,18 @@ def _load_strategies(
                 "is not among the instruments of this run"
             )
     return strategies
+
+
+def _option_types(data: InstrumentSnapshot) -> OptionTypeOf:
+    """From the run's instrument data, so it still answers for a contract that has expired."""
+    known = {record.instrument_id: record.opt_type for record in data.records}
+
+    def option_type_of(instrument_id: InstrumentId) -> OptionType | None:
+        if instrument_id not in known:
+            raise InstrumentError("the instrument is not in this run's instrument data")
+        return known[instrument_id]
+
+    return option_type_of
 
 
 def _no_option_type(_instrument: InstrumentId) -> OptionType | None:

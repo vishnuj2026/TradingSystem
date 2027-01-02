@@ -1,4 +1,7 @@
-"""The shared reference database: instruments and their broker mappings (spec 5.3 and 5.14).
+"""The SQLite databases: the shared instrument reference (spec 5.3 and 5.14), and the fills of one
+storage namespace (card P5-5).
+
+Instruments
 
 Each version of an instrument is stored once and never edited. A save that changes an instrument,
 also only its valid_to, adds a new version and marks the old one as replaced from that snapshot on.
@@ -14,7 +17,7 @@ last committed snapshot. The file has to be on a local disk.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -23,12 +26,49 @@ from pathlib import Path
 
 from trading.core.clock import EXCHANGE_TZ
 from trading.core.errors import SafeMessageError
+from trading.core.events import FillEvent
 from trading.core.interfaces import InstrumentStore
 from trading.core.models import BrokerInstrument, InstrumentRecord, InstrumentSnapshot
-from trading.core.types import BrokerName, InstrumentId, InstrumentKind, OptionType
+from trading.core.types import (
+    BrokerName,
+    InstrumentId,
+    InstrumentKind,
+    Mode,
+    OptionType,
+    Side,
+    StrategyId,
+)
 
 SCHEMA_VERSION = 2
+FILLS_SCHEMA_VERSION = 101  # apart from the instrument database's, so neither opens the other
 BUSY_TIMEOUT_S = 10.0  # how long a connection waits for another one's lock
+
+_FILL_SCHEMA = (
+    """CREATE TABLE fill (
+        seq INTEGER PRIMARY KEY,
+        mode TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        broker TEXT NOT NULL,
+        fill_id TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        order_id TEXT NOT NULL,
+        intent_id TEXT NOT NULL,
+        strategy_id TEXT NOT NULL,
+        instrument_id TEXT NOT NULL,
+        side TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        price TEXT NOT NULL,
+        fees TEXT NOT NULL,
+        UNIQUE (mode, broker, fill_id)
+    )""",
+    """CREATE TABLE mark (
+        mode TEXT NOT NULL,
+        day TEXT NOT NULL,
+        instrument_id TEXT NOT NULL,
+        price TEXT NOT NULL,
+        PRIMARY KEY (mode, day, instrument_id)
+    )""",
+)
 
 _SCHEMA = (
     """CREATE TABLE snapshot (
@@ -75,8 +115,11 @@ class StorageError(SafeMessageError):
     """The database cannot be read or written. The message carries no data."""
 
 
-class SqliteInstrumentStore(InstrumentStore):
-    """One connection per call. read_only is for runs; only the daily refresh writes."""
+class _Database:
+    """One file with one schema, and one connection per call."""
+
+    _schema: tuple[str, ...]
+    _schema_version: int
 
     def __init__(
         self, path: Path, *, read_only: bool = False, busy_timeout: float = BUSY_TIMEOUT_S
@@ -84,6 +127,56 @@ class SqliteInstrumentStore(InstrumentStore):
         self._path = path
         self._read_only = read_only
         self._busy_timeout = busy_timeout
+
+    @contextmanager
+    def _transaction(self, *, write: bool) -> Iterator[sqlite3.Connection]:
+        """One transaction on a checked schema. Anything that fails is rolled back."""
+        try:
+            if self._read_only:
+                uri = f"{self._path.resolve().as_uri()}?mode=ro"
+                db = sqlite3.connect(
+                    uri, uri=True, isolation_level=None, timeout=self._busy_timeout
+                )
+            else:
+                if write:
+                    self._path.parent.mkdir(parents=True, exist_ok=True)
+                db = sqlite3.connect(
+                    self._path, isolation_level=None, timeout=self._busy_timeout
+                )
+            try:
+                db.row_factory = sqlite3.Row
+                # Not possible inside a transaction. A file that is not ours is left alone.
+                if write and not self._read_only and _is_ours_or_empty(db, self._schema_version):
+                    db.execute("PRAGMA journal_mode = WAL")
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                self._check_schema(db, create=write)
+                yield db
+                db.execute("COMMIT")
+            finally:
+                db.close()  # closing rolls back an open transaction
+        except (sqlite3.Error, OSError) as error:
+            action = "write" if write else "read"
+            # SQLite's error name, such as SQLITE_BUSY, is a fixed word and carries no data.
+            reason = getattr(error, "sqlite_errorname", None) or type(error).__name__
+            raise StorageError(f"cannot {action} {self._path.name}: {reason}") from None
+
+    def _check_schema(self, db: sqlite3.Connection, *, create: bool) -> None:
+        version = _version(db)
+        if version == self._schema_version:
+            return
+        if version == 0 and _is_empty(db) and create and not self._read_only:
+            for statement in self._schema:
+                db.execute(statement)
+            db.execute(f"PRAGMA user_version = {self._schema_version}")
+            return
+        raise StorageError(f"{self._path.name}: unknown schema version {version}")
+
+
+class SqliteInstrumentStore(_Database, InstrumentStore):
+    """read_only is for runs; only the daily refresh writes."""
+
+    _schema = _SCHEMA
+    _schema_version = SCHEMA_VERSION
 
     def load(self, snapshot_id: str | None, underlyings: Collection[str]) -> InstrumentSnapshot:
         if isinstance(underlyings, str):
@@ -170,48 +263,87 @@ class SqliteInstrumentStore(InstrumentStore):
             _apply(db, records, day, previous_day, seq)
         return snapshot_id
 
-    @contextmanager
-    def _transaction(self, *, write: bool) -> Iterator[sqlite3.Connection]:
-        """One transaction on a checked schema. Anything that fails is rolled back."""
-        try:
-            if self._read_only:
-                uri = f"{self._path.resolve().as_uri()}?mode=ro"
-                db = sqlite3.connect(
-                    uri, uri=True, isolation_level=None, timeout=self._busy_timeout
-                )
-            else:
-                if write:
-                    self._path.parent.mkdir(parents=True, exist_ok=True)
-                db = sqlite3.connect(
-                    self._path, isolation_level=None, timeout=self._busy_timeout
-                )
-            try:
-                db.row_factory = sqlite3.Row
-                # Not possible inside a transaction. A file that is not ours is left alone.
-                if write and not self._read_only and _is_ours_or_empty(db):
-                    db.execute("PRAGMA journal_mode = WAL")
-                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-                self._check_schema(db, create=write)
-                yield db
-                db.execute("COMMIT")
-            finally:
-                db.close()  # closing rolls back an open transaction
-        except (sqlite3.Error, OSError) as error:
-            action = "write" if write else "read"
-            # SQLite's error name, such as SQLITE_BUSY, is a fixed word and carries no data.
-            reason = getattr(error, "sqlite_errorname", None) or type(error).__name__
-            raise StorageError(f"cannot {action} {self._path.name}: {reason}") from None
 
-    def _check_schema(self, db: sqlite3.Connection, *, create: bool) -> None:
-        version = _version(db)
-        if version == SCHEMA_VERSION:
-            return
-        if version == 0 and _is_empty(db) and create and not self._read_only:
-            for statement in _SCHEMA:
-                db.execute(statement)
-            db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            return
-        raise StorageError(f"{self._path.name}: unknown schema version {version}")
+class SqliteFillStore(_Database):
+    """The fills, and each day's first marks, of one namespace (card P5-5).
+
+    Bound to the mode and run that write. What is read back is everything of the mode in the
+    file, whichever run wrote it, since a restart has a new run_id.
+    """
+
+    _schema = _FILL_SCHEMA
+    _schema_version = FILLS_SCHEMA_VERSION
+
+    def __init__(self, path: Path, mode: Mode, run_id: str) -> None:
+        super().__init__(path)
+        self._mode = mode.value
+        self._run_id = run_id
+
+    def add_fill(self, fill: FillEvent) -> None:
+        """A fill already stored, by broker and fill_id, is left as it is."""
+        with self._transaction(write=True) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO fill (mode, run_id, broker, fill_id, ts, order_id,"
+                " intent_id, strategy_id, instrument_id, side, quantity, price, fees)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    self._mode,
+                    self._run_id,
+                    fill.broker,
+                    fill.fill_id,
+                    fill.ts.astimezone(UTC).isoformat(),
+                    fill.order_id,
+                    fill.intent_id,
+                    fill.strategy_id,
+                    fill.instrument_id,
+                    fill.side.value,
+                    fill.quantity,
+                    str(fill.price),
+                    str(fill.fees),
+                ),
+            )
+
+    def fills(self) -> Sequence[FillEvent]:
+        """In the order they were added. Empty, and nothing created, if there is no file."""
+        if not self._path.exists():
+            return ()
+        with self._transaction(write=False) as db:
+            rows = db.execute(
+                "SELECT * FROM fill WHERE mode = ? ORDER BY seq", (self._mode,)
+            ).fetchall()
+        return tuple(
+            FillEvent(
+                ts=datetime.fromisoformat(r["ts"]).astimezone(EXCHANGE_TZ),
+                fill_id=r["fill_id"],
+                order_id=r["order_id"],
+                intent_id=r["intent_id"],
+                strategy_id=StrategyId(r["strategy_id"]),
+                broker=BrokerName(r["broker"]),
+                instrument_id=InstrumentId(r["instrument_id"]),
+                side=Side(r["side"]),
+                quantity=r["quantity"],
+                price=Decimal(r["price"]),
+                fees=Decimal(r["fees"]),
+            )
+            for r in rows
+        )
+
+    def add_mark(self, day: date, instrument_id: InstrumentId, price: Decimal) -> None:
+        with self._transaction(write=True) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO mark VALUES (?, ?, ?, ?)",
+                (self._mode, day.isoformat(), instrument_id, str(price)),
+            )
+
+    def marks(self, day: date) -> Mapping[InstrumentId, Decimal]:
+        if not self._path.exists():
+            return {}
+        with self._transaction(write=False) as db:
+            rows = db.execute(
+                "SELECT instrument_id, price FROM mark WHERE mode = ? AND day = ?",
+                (self._mode, day.isoformat()),
+            ).fetchall()
+        return {InstrumentId(r["instrument_id"]): Decimal(r["price"]) for r in rows}
 
 
 def _version(db: sqlite3.Connection) -> int:
@@ -222,9 +354,9 @@ def _is_empty(db: sqlite3.Connection) -> bool:
     return bool(db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0)
 
 
-def _is_ours_or_empty(db: sqlite3.Connection) -> bool:
+def _is_ours_or_empty(db: sqlite3.Connection, ours: int) -> bool:
     version = _version(db)
-    return version == SCHEMA_VERSION or (version == 0 and _is_empty(db))
+    return version == ours or (version == 0 and _is_empty(db))
 
 
 def _check(records: Sequence[InstrumentRecord], day: date) -> None:

@@ -270,7 +270,7 @@ def with_strategy(ticks: list[TickEvent]) -> list[reference.Row]:
             "strategies": [{"id": "trend", "type": "supertrend", "params": params}],
         }
     )
-    built = build_engine(config, ticks=ticks)
+    built = build_engine(config, ticks=ticks, option_type_of=lambda _: None)  # no options here
     asked: list[OrderIntent] = []
     built.bus.subscribe(OrderIntent, asked.append, critical=True)
     built.start()
