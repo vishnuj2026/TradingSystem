@@ -693,6 +693,9 @@ Owner and architect. Where one of these changes the specification, the specifica
        equal run says nothing about those (P5).
      - The printed flip times are the separate calculation's. Flips are not themselves compared: the
        exit code rests on the two signal lists.
+     - The order of the signals of one time is compared too: an exit comes before the entry of the
+       same bar, in both lists and in the written file. The same signals in another order are a
+       difference (owner's review, 2 January 2027).
      - The signals are written to `data/signals/signals.csv`, replacing the last run's.
 111. **Supertrend checked against the owner's chart** (owner, 2 January 2027; the owner's message
      numbers it 109, which was already taken).

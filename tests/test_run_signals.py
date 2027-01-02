@@ -222,6 +222,47 @@ def test_a_wrong_strategy_is_reported_with_the_time(
     ) in printed
 
 
+def same_time(signals: Sequence[run_signals.Signal]) -> list[list[tuple[str, str]]]:
+    """The (action, option type) of each time that has more than one signal, in list order."""
+    at: dict[datetime, list[tuple[str, str]]] = {}
+    for each in signals:
+        at.setdefault(each.ts, []).append((each.action, each.option_type))
+    return [found for found in at.values() if len(found) > 1]
+
+
+def test_a_flip_exits_before_it_enters_on_both_lists(root: Path) -> None:
+    found = run(root, start=TUE)
+    for signals in (found.ran, found.expected):
+        flips = same_time(signals)
+        assert flips
+        for (first, held), (second, wanted) in flips:
+            assert (first, second) == ("exit", "entry") and held != wanted
+
+
+def test_signals_of_one_time_in_the_wrong_order_are_reported(
+    root: Path, capsys: pytest.CaptureFixture[str], clean_logging: None  # noqa: F811
+) -> None:
+    class Backwards(SupertrendLong):
+        def on_bar(
+            self,
+            bar: BarEvent,
+            features: Mapping[str, Mapping[str, FeatureValue]],
+            ctx: Context,
+        ) -> Sequence[OrderIntent]:
+            return tuple(reversed(super().on_bar(bar, features, ctx)))
+
+    right = run(root, start=TUE)
+    assert main(root, "--from", TUE.isoformat(), types={"supertrend": Backwards}) == 1
+    printed = capsys.readouterr().out
+    flips = [
+        ts for ts in sorted({s.ts for s in right.ran})
+        if sum(s.ts == ts for s in right.ran) > 1
+    ]
+    assert f"differences: {len(flips)}" in printed
+    assert f"order differs at {flips[0]:%Y-%m-%d %H:%M}: run entry BUY " in printed
+    assert "only in" not in printed
+
+
 def test_a_disabled_strategy_fails_the_run(
     root: Path, capsys: pytest.CaptureFixture[str], clean_logging: None  # noqa: F811
 ) -> None:

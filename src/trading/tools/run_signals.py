@@ -7,7 +7,8 @@ calendar, hub and feature settings are used: the run is always a backtest on the
 with no credentials. The stored 1m bars of the
 regular sessions are replayed through the engine, with the days before as warm-up; Muhurat and
 drill days are left out (decision 74). A stand-in book fills every intent at once, and what it was
-asked for is compared with a separate calculation.
+asked for is compared with a separate calculation, the order of the signals of one time included:
+an exit comes before the entry of the same bar.
 
 That calculation is the plain code below. It imports nothing from `features` or `strategies`: its
 own 5m bars, Supertrend and rules (spec 5.8, card P4-2). It starts on the same bars as the engine's
@@ -72,7 +73,7 @@ class RunError(Exception):
     """The run cannot be made. The message holds no price."""
 
 
-@dataclass(frozen=True, slots=True, order=True)
+@dataclass(frozen=True, slots=True)
 class Signal:
     ts: datetime  # the end of the signal bar
     action: str  # entry or exit
@@ -86,7 +87,7 @@ class Report:
     left_out: int  # stored days in the range with no regular session
     bars: int  # 5m, or whatever the timeframe, of the replayed days
     warm_bars: int  # of the days before
-    ran: tuple[Signal, ...]  # what the engine's strategy asked for
+    ran: tuple[Signal, ...]  # what the engine's strategy asked for, in the order asked
     expected: tuple[Signal, ...]  # the separate calculation
     flips: tuple[tuple[datetime, int], ...]  # the separate calculation's: time, new trend
     failed: bool  # the engine did not finish
@@ -442,8 +443,8 @@ def run(
         left_out=left_out,
         bars=len(bars),
         warm_bars=len(warm),
-        ran=tuple(sorted(book.signals)),
-        expected=tuple(sorted(expected)),
+        ran=tuple(book.signals),
+        expected=expected,
         flips=flips,
         failed=engine.status is not RunStatus.FINISHED,
     )
@@ -458,14 +459,37 @@ def _counted(signals: Sequence[Signal]) -> str:
     return f"{entries} entries, {len(signals) - entries} exits"
 
 
+def _by_time(signals: Sequence[Signal]) -> dict[datetime, list[Signal]]:
+    out: dict[datetime, list[Signal]] = {}
+    for each in signals:
+        out.setdefault(each.ts, []).append(each)
+    return out
+
+
+def _named(signals: Sequence[Signal]) -> str:
+    return ", ".join(f"{s.action} {s.side} {s.option_type}" for s in signals)
+
+
 def _differences(report: Report) -> list[str]:
-    ran, expected = Counter(report.ran), Counter(report.expected)
-    only = [(s, "in the run") for s in (ran - expected).elements()]
-    only += [(s, "in the separate calculation") for s in (expected - ran).elements()]
-    return [
-        f"  only {where}: {_when(s.ts)} {s.action} {s.side} {s.option_type}"
-        for s, where in sorted(only)
-    ]
+    """One line per signal that is in one list only, and one per time with the same signals in
+    another order, oldest first.
+    """
+    ran, expected = _by_time(report.ran), _by_time(report.expected)
+    out: list[str] = []
+    for ts in sorted(ran.keys() | expected.keys()):
+        here, there = ran.get(ts, []), expected.get(ts, [])
+        extra, missing = Counter(here) - Counter(there), Counter(there) - Counter(here)
+        out += [f"  only in the run: {_when(ts)} {_named([s])}" for s in extra.elements()]
+        out += [
+            f"  only in the separate calculation: {_when(ts)} {_named([s])}"
+            for s in missing.elements()
+        ]
+        if not extra and not missing and here != there:
+            out.append(
+                f"  order differs at {_when(ts)}: run {_named(here)}; "
+                f"separate calculation {_named(there)}"
+            )
+    return out
 
 
 def _flip_lines(report: Report, days: Iterable[date]) -> list[str]:
