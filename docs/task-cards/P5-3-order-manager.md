@@ -43,6 +43,9 @@ Requirements:
 - A clipped exit that is not a whole number of lots sends the units held (decision 113;
   **unverified** that the broker accepts it). The safety net alerts on a reject.
 - Held quantity is that of the strategy, instrument and broker, from the portfolio.
+- **The clip happens before the risk check** (owner, 2 January 2027): the risk engine is given the
+  clipped order. It refuses an exit larger than what can be reduced, so it must never see the
+  unclipped one.
 
 ## An exit that does not resolve (decision 114)
 

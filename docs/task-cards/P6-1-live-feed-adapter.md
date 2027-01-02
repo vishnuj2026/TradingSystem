@@ -13,6 +13,17 @@ design spec 5.4.
 After recorded days exist, compare the 1m bars built from live ticks with Zerodha's 1m history for
 the same day. Report counts of differences; commit no prices.
 
+## A missing fills database is refused (owner, 2 January 2027)
+
+A paper or live run whose fills database is not there is refused at startup, unless the owner says
+it is a first run. An empty database made in its place would forget the positions, the kill switch,
+the day's lockouts and the approved intents.
+
+## A feed fault blocks entries (decision 116)
+
+A fault of the feed calls the risk engine's `connection_fault`: no more entries, one critical
+alert, no flatten.
+
 ## A silent feed is a gap (owner, 2 January 2027)
 
 A run that stops cleanly writes `_stop.jsonl`, and compaction then counts the day as heard until
