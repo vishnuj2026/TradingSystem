@@ -796,3 +796,19 @@ def test_an_intent_is_added_once(tmp_path: Path) -> None:
     other = storage_module.SqliteFillStore(path, Mode.BACKTEST, "two", per_run=True)
     assert not other.has_intent("i")
     assert other.add_intent("i", ts)
+
+
+def test_a_lockout_is_read_back_for_its_day_only(tmp_path: Path) -> None:
+    path, day = tmp_path / "fills.sqlite", date(2026, 1, 6)
+    ts = datetime(2026, 1, 6, 10, tzinfo=EXCHANGE_TZ)
+    store = storage_module.SqliteFillStore(path, Mode.PAPER, "r", per_run=False)
+    assert store.lockouts(day) == frozenset()
+    assert not path.exists()
+    store.add_lockout(day, "", ts)
+    store.add_lockout(day, "one", ts)
+    store.add_lockout(day, "one", ts)  # kept once
+    again = storage_module.SqliteFillStore(path, Mode.PAPER, "s", per_run=False)
+    assert again.lockouts(day) == {"", "one"}
+    assert again.lockouts(date(2026, 1, 7)) == frozenset()
+    live = storage_module.SqliteFillStore(path, Mode.LIVE, "r", per_run=False)
+    assert live.lockouts(day) == frozenset()

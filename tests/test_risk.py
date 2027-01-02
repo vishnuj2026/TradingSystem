@@ -25,6 +25,7 @@ from trading.core.events import (
     OrderIntent,
     ResolvedOrder,
     RiskReject,
+    SystemAlert,
     TickEvent,
 )
 from trading.core.models import (
@@ -45,6 +46,7 @@ from trading.core.types import (
     InstrumentSpec,
     OptionType,
     OrderType,
+    Severity,
     Side,
     StrategyId,
     Timeframe,
@@ -54,6 +56,7 @@ from trading.execution.risk import RiskEngine, WorkingOrder
 from trading.execution.tags import order_tag
 from trading.instruments.master import SnapshotInstrumentMaster
 from trading.portfolio.pnl import Portfolio
+from trading.storage.sqlite import StorageError
 
 D = Decimal
 ROOT = Path(__file__).parents[1]
@@ -153,7 +156,9 @@ class Rig:
             session_for=lambda _instrument, day: TradingSession(
                 "NSE", day, at(9, 15), at(15, 30)
             ),
-            settings=RiskConfig.model_validate(limits),
+            settings=RiskConfig.model_validate(
+                {"daily_loss_action": "kill_switch", **limits}
+            ),
             state=self.state,
             emit=self.events.append,
             margin=None if margin is None else self._margin,
@@ -355,7 +360,7 @@ def test_the_loss_watch_costs_little_over_a_million_bars() -> None:
         clock=clock, market=Prices(), portfolio=portfolio,  # type: ignore[arg-type]
         master=SnapshotInstrumentMaster(SNAPSHOT), underlying_of=lambda _i: "NIFTY",
         session_for=lambda _i, _d: None, settings=RiskConfig.model_validate(
-            {"max_daily_loss": "1000"}
+            {"max_daily_loss": "1000", "daily_loss_action": "kill_switch"}
         ),
         state=MemoryRiskState(), emit=lambda _event: None,
     )
@@ -607,13 +612,95 @@ def test_a_blocked_strategy_can_only_reduce() -> None:
     passed(rig.risk.check(rig.order(strategy=TWO)))
 
 
+# --- lockout_day ----------------------------------------------------------------------------
+
+
+def alerts(events: Sequence[Event]) -> list[SystemAlert]:
+    return [e for e in events if isinstance(e, SystemAlert)]
+
+
+def locking(**limits: Any) -> Rig:
+    limits.setdefault("max_daily_loss", "1000")
+    return Rig(daily_loss_action="lockout_day", **limits)
+
+
+def test_a_lockout_blocks_entries_for_the_day_and_passes_exits() -> None:
+    rig = locking()
+    rig.hold(1)
+    [queued] = passed(rig.risk.check(rig.order()))
+    rig.portfolio.pnl[ONE] = D(-1000)
+    rig.risk.on_fill(bought("100"))
+    rig.portfolio.pnl[ONE] = D(0)  # a loss that recovers does not reopen the day
+    rig.risk.on_fill(bought("100"))
+    assert refused(rig.risk.check(rig.order())) == "daily_loss"
+    assert refused(rig.risk.check(rig.order(strategy=TWO))) == "daily_loss"
+    assert refused(rig.risk.check_send(queued)) == "daily_loss"
+    passed(rig.risk.check(rig.exit()))
+    assert not rig.risk.killed and not triggers(rig.events)
+    [alert] = alerts(rig.events)
+    assert alert.severity is Severity.CRITICAL
+
+
+def test_a_lockout_clears_at_the_next_session() -> None:
+    rig = locking()
+    rig.portfolio.pnl[ONE] = D(-1000)
+    assert refused(rig.risk.check(rig.order())) == "daily_loss"
+    rig.portfolio.pnl[ONE] = D(0)
+    rig.clock.advance_to(at(10) + timedelta(days=1))
+    passed(rig.risk.check(rig.order()))
+
+
+def test_a_lockout_is_still_there_after_a_restart() -> None:
+    first = locking()
+    first.portfolio.pnl[ONE] = D(-1000)
+    first.risk.on_fill(bought("100"))
+    again = locking(state=first.state)
+    assert refused(again.risk.check(again.order())) == "daily_loss"
+    assert not alerts(again.events)
+
+
+def test_a_strategy_limit_locks_out_that_strategy_only() -> None:
+    rig = locking(max_daily_loss=None, max_daily_loss_per_strategy="1000")
+    rig.portfolio.pnl[ONE] = D(-1000)
+    rig.risk.on_fill(bought("100"))  # strategy one's fill
+    rig.portfolio.pnl[ONE] = D(0)
+    assert refused(rig.risk.check(rig.order())) == "daily_loss_strategy"
+    passed(rig.risk.check(rig.order(strategy=TWO)))
+    assert len(alerts(rig.events)) == 1
+
+
+def test_a_lockout_that_cannot_be_saved_still_holds() -> None:
+    class Unsaved(MemoryRiskState):
+        def add_lockout(self, day: date, strategy_id: str, ts: datetime) -> None:
+            raise StorageError("made up")
+
+    rig = locking(state=Unsaved())
+    rig.portfolio.pnl[ONE] = D(-1000)
+    rig.risk.on_fill(bought("100"))
+    rig.portfolio.pnl[ONE] = D(0)
+    assert refused(rig.risk.check(rig.order())) == "daily_loss"
+    assert len(alerts(rig.events)) == 2  # the lockout, and that it is not saved
+
+
+@pytest.mark.parametrize("limit", ["max_daily_loss", "max_daily_loss_per_strategy"])
+def test_a_daily_loss_limit_needs_an_action(limit: str) -> None:
+    text = f'mode: backtest\nfeed: {{name: replay}}\nrisk:\n  {limit}: "1000"\n'
+    with pytest.raises(ConfigError, match="daily_loss_action"):
+        parse_config(text)
+    parse_config(text + "  daily_loss_action: lockout_day\n")
+    parse_config(text + "  daily_loss_action: kill_switch\n")
+    with pytest.raises(ConfigError, match="daily_loss_action"):
+        parse_config(text + "  daily_loss_action: flatten\n")
+
+
 # --- the configuration ----------------------------------------------------------------------
 
 
 def test_the_missing_limits_are_named() -> None:
     assert RiskConfig(max_order_lots=1).missing_limits() == [
         "max_position_lots_per_strategy", "max_position_lots", "max_daily_loss_per_strategy",
-        "max_daily_loss", "max_quote_age_seconds", "max_orders_per_minute", "trading_window",
+        "max_daily_loss", "daily_loss_action", "max_quote_age_seconds", "max_orders_per_minute",
+        "trading_window",
         "freeze_quantity",
     ]
 
@@ -671,7 +758,7 @@ def engine(**changes: Any) -> Engine:
                 "next_expiry_below_days": 0,
                 "spot_max_age_seconds": 120,
             },
-            "risk": {"max_daily_loss": "1000"},
+            "risk": {"max_daily_loss": "1000", "daily_loss_action": "kill_switch"},
             **changes,
         }
     )

@@ -40,7 +40,7 @@ from trading.core.types import (
 )
 
 SCHEMA_VERSION = 2
-FILLS_SCHEMA_VERSION = 104  # apart from the instrument database's, so neither opens the other
+FILLS_SCHEMA_VERSION = 105  # apart from the instrument database's, so neither opens the other
 BUSY_TIMEOUT_S = 10.0  # how long a connection waits for another one's lock
 
 _FILL_SCHEMA = (
@@ -90,6 +90,14 @@ _FILL_SCHEMA = (
         reason TEXT NOT NULL,
         triggered_by TEXT NOT NULL,
         PRIMARY KEY (mode, scope)
+    )""",
+    """CREATE TABLE lockout (
+        mode TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        day TEXT NOT NULL,
+        strategy_id TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        PRIMARY KEY (mode, scope, day, strategy_id)
     )""",
     """CREATE TABLE intent (
         mode TEXT NOT NULL,
@@ -319,7 +327,7 @@ class KillRecord:
 
 class SqliteFillStore(_Database):
     """The fills, each day's first marks (card P5-5), and the risk engine's state: the kill
-    switch and the intents it has approved (card P5-2), of one namespace.
+    switch, the day's lockouts and the intents it has approved (card P5-2), of one namespace.
 
     Bound to the mode and run that write. With `per_run`, only what was written under the same
     run_id is read back, so a new run starts empty and a restart of it finds its own. Without,
@@ -459,6 +467,30 @@ class SqliteFillStore(_Database):
             db.execute(
                 "DELETE FROM kill_switch WHERE mode = ? AND scope = ?", (self._mode, self._scope)
             )
+
+    def add_lockout(self, day: date, strategy_id: str, ts: datetime) -> None:
+        """An empty strategy_id is the whole account."""
+        with self._transaction(write=True) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO lockout VALUES (?, ?, ?, ?, ?)",
+                (
+                    self._mode,
+                    self._scope,
+                    day.isoformat(),
+                    strategy_id,
+                    ts.astimezone(UTC).isoformat(),
+                ),
+            )
+
+    def lockouts(self, day: date) -> frozenset[str]:
+        if not self._path.exists():
+            return frozenset()
+        with self._transaction(write=False) as db:
+            rows = db.execute(
+                "SELECT strategy_id FROM lockout WHERE mode = ? AND scope = ? AND day = ?",
+                (self._mode, self._scope, day.isoformat()),
+            ).fetchall()
+        return frozenset(r["strategy_id"] for r in rows)
 
     def add_intent(self, intent_id: str, ts: datetime) -> bool:
         """False, and nothing changed, if it is already there."""

@@ -171,15 +171,25 @@ class RiskConfig(_Model):
     max_order_lots: Count | None = None
     max_position_lots_per_strategy: Count | None = None
     max_position_lots: Count | None = None  # of the whole account
-    # Money lost today; reaching it is enough. Per strategy it blocks that strategy's entries,
-    # for the account it triggers the kill switch.
+    # Money lost today; reaching it is enough.
     max_daily_loss_per_strategy: Loss | None = None
     max_daily_loss: Loss | None = None
+    # What reaching a daily loss limit does (owner, 2 January 2027). lockout_day: no more entries
+    # that day (the strategy's, or for the account everyone's), exits allowed. kill_switch: the
+    # account's limit triggers the kill switch, and a strategy's blocks its entries while over it.
+    daily_loss_action: Literal["lockout_day", "kill_switch"] | None = None
     max_quote_age_seconds: Count | None = None  # since the close of the last 1m bar
     max_orders_per_minute: Count | None = None
     trading_window: TradingWindow | None = None
     # Underlying name to the most units one order may have; a larger one is sliced.
     freeze_quantity: dict[Name, Count] | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _a_loss_limit_has_an_action(self) -> Self:
+        limits = (self.max_daily_loss, self.max_daily_loss_per_strategy)
+        if self.daily_loss_action is None and any(limit is not None for limit in limits):
+            raise ValueError("daily_loss_action is required with a daily loss limit")
+        return self
 
     def missing_limits(self) -> list[str]:
         return [name for name in type(self).model_fields if getattr(self, name) is None]

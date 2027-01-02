@@ -96,6 +96,15 @@ about a minute late; each check of an entry looks at the loss again. A synthetic
 holdings, 1,000,000 bar events) asks the portfolio 1,000 times and took 3.2 s on the development
 machine.
 
+**`daily_loss_action`** (owner, 2 January 2027) is required whenever a daily loss limit is set:
+- `lockout_day`: no more entries for the rest of the day, exits allowed, one critical alert, cleared
+  at the next session. The account's limit blocks every strategy, a strategy's limit that strategy.
+  It is kept across a restart (table `lockout`; schema 105, so a database of 104 is refused).
+- `kill_switch`: as built. The account's limit triggers the kill switch; a strategy's limit blocks
+  its entries while the loss is over it.
+
+The backtest config uses `lockout_day`.
+
 Left for P5-3: squareoff.py and its tests, calling `check` and `check_send`, cancelling and
 flattening on a kill, keeping the run going after a kill. No operator command to clear the switch
 (open question 4): only `clear_kill_switch` in code.

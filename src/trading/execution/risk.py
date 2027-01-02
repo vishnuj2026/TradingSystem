@@ -9,6 +9,9 @@ The day's loss is watched on each fill, and on a bar of a held contract at most 
 event time, so a loss can be seen up to about a minute after it happens. Every check of an entry
 looks at it again.
 
+What a reached daily loss limit does is `daily_loss_action`: kill_switch, or lockout_day, which
+blocks entries until the next day and is kept across a restart.
+
 check() decides an order once and records its intent; check_send() is asked again just before
 each order is sent, so that one queued before a fault does not leave.
 
@@ -32,19 +35,29 @@ from trading.core.events import (
     FillEvent,
     ResolvedOrder,
     RiskReject,
+    SystemAlert,
 )
 from trading.core.interfaces import Clock, InstrumentMaster, MarketDataView, PortfolioView
 from trading.core.interfaces import RiskEngine as RiskEngineBase
 from trading.core.models import Approved, Margin, Rejected, RiskDecision, TradingSession
-from trading.core.types import InstrumentId, OrderType, Side, StrategyId, Timeframe
+from trading.core.types import (
+    InstrumentId,
+    OrderType,
+    Severity,
+    Side,
+    StrategyId,
+    Timeframe,
+)
 from trading.execution.killswitch import KillSwitch, RiskState
 from trading.execution.tags import order_tag
+from trading.storage.sqlite import StorageError
 
 _log = logging.getLogger(__name__)
 
 _MINUTE_BARS = Timeframe("1m")
 _RATE_WINDOW = timedelta(minutes=1)
 _ZERO = Decimal(0)
+_ACCOUNT = ""  # the lockout of the whole account
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +120,9 @@ class RiskEngine(RiskEngineBase):
         self._sent: deque[datetime] = deque(maxlen=rate)
         self._held: frozenset[InstrumentId] = frozenset()  # refreshed on each fill
         self._watched: datetime | None = None  # the minute of event time last watched on a bar
+        self._traded: set[StrategyId] = set()  # strategies whose own limit is watched
+        self._locked_day: date | None = None
+        self._locked: set[str] = set()  # of self._locked_day
 
     def restore(self) -> None:
         """Read the kill switch. Nothing passes before this."""
@@ -139,8 +155,9 @@ class RiskEngine(RiskEngineBase):
 
     # --- the daily loss watch ---------------------------------------------------------------
 
-    def on_fill(self, _fill: FillEvent) -> None:
+    def on_fill(self, fill: FillEvent) -> None:
         """Must hear it after the portfolio has."""
+        self._traded.add(fill.strategy_id)
         self._read_held()
         self._watch_loss()
 
@@ -154,14 +171,58 @@ class RiskEngine(RiskEngineBase):
         self._watch_loss()
 
     def _read_held(self) -> None:
-        self._held = frozenset(p.instrument_id for p in self._portfolio.positions())
+        positions = self._portfolio.positions()
+        self._held = frozenset(p.instrument_id for p in positions)
+        self._traded.update(p.strategy_id for p in positions if p.strategy_id is not None)
 
     def _watch_loss(self) -> None:
         limit = self._settings.max_daily_loss
-        if limit is None or self._kill.on:
-            return
-        if -self._portfolio.day_pnl() >= limit:
+        if self._settings.daily_loss_action == "lockout_day":
+            self._watch_lockouts()
+        elif limit is not None and not self._kill.on and -self._portfolio.day_pnl() >= limit:
             self._kill.trigger("the daily loss limit was reached", "max_loss")
+
+    def _watch_lockouts(self) -> None:
+        locked = self._lockouts()
+        if _ACCOUNT in locked:
+            return
+        limit = self._settings.max_daily_loss
+        if limit is not None and -self._portfolio.day_pnl() >= limit:
+            self._lock_out(_ACCOUNT)
+        limit = self._settings.max_daily_loss_per_strategy
+        if limit is not None:
+            for strategy in sorted(self._traded - locked):
+                if -self._portfolio.day_pnl(StrategyId(strategy)) >= limit:
+                    self._lock_out(strategy)
+
+    def _lockouts(self) -> set[str]:
+        """Today's, read from the state once a day. A state that cannot be read raises."""
+        today = self._clock.now().astimezone(EXCHANGE_TZ).date()
+        if today != self._locked_day:
+            self._locked = set(self._state.lockouts(today))
+            self._locked_day = today
+        return self._locked
+
+    def _lock_out(self, who: str) -> None:
+        """It holds even if it cannot be saved."""
+        if who in self._lockouts():
+            return
+        self._locked.add(who)
+        now = self._clock.now()
+        whose = "the account" if who == _ACCOUNT else f"strategy {who}"
+        message = f"daily loss limit of {whose} reached: no more of its entries today"
+        _log.critical(message)
+        self._alert(now, message)
+        try:
+            self._state.add_lockout(now.astimezone(EXCHANGE_TZ).date(), who, now)
+        except StorageError:
+            _log.exception("a lockout is on but not saved")
+            self._alert(now, "a lockout is on but not saved: a restart would not have it")
+
+    def _alert(self, now: datetime, message: str) -> None:
+        self._emit(
+            SystemAlert(ts=now, severity=Severity.CRITICAL, message=message, module=__name__)
+        )
 
     # --- the decisions ----------------------------------------------------------------------
 
@@ -182,6 +243,7 @@ class RiskEngine(RiskEngineBase):
             if not self._reduces(order):
                 self._require_may_open(order)
                 self._require_window(order)
+                self._require_loss(order)
         except _Refusal as refusal:
             return self._reject(order, refusal.check, refusal.reason)
         except Exception as error:
@@ -250,6 +312,11 @@ class RiskEngine(RiskEngineBase):
     def _require_may_open(self, order: ResolvedOrder) -> None:
         if self._kill.on:
             raise _Refusal("kill_switch", "the kill switch is on")
+        locked = self._lockouts()
+        if _ACCOUNT in locked:
+            raise _Refusal("daily_loss", "the daily loss limit was reached today")
+        if order.intent.strategy_id in locked:
+            raise _Refusal("daily_loss_strategy", "the strategy's daily loss limit was reached")
         if self._fault:
             raise _Refusal("reduce_only", self._fault)
         if order.intent.strategy_id in self._blocked:
@@ -304,7 +371,10 @@ class RiskEngine(RiskEngineBase):
 
     def _require_loss(self, order: ResolvedOrder) -> None:
         most = self._settings.max_daily_loss_per_strategy
-        if most is not None and -self._portfolio.day_pnl(order.intent.strategy_id) >= most:
+        strategy = order.intent.strategy_id
+        if most is not None and -self._portfolio.day_pnl(strategy) >= most:
+            if self._settings.daily_loss_action == "lockout_day":
+                self._lock_out(strategy)
             raise _Refusal("daily_loss_strategy", "the strategy's daily loss limit is reached")
         most = self._settings.max_daily_loss
         if most is not None and -self._portfolio.day_pnl() >= most:

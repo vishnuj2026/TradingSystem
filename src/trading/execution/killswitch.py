@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from collections import deque
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 from trading.core.events import Event, KillSwitchTriggered, SystemAlert
@@ -34,6 +34,10 @@ class RiskState(Protocol):
 
     def has_intent(self, intent_id: str) -> bool: ...
 
+    def lockouts(self, day: date) -> frozenset[str]: ...
+
+    def add_lockout(self, day: date, strategy_id: str, ts: datetime) -> None: ...
+
     def add_intent(self, intent_id: str, ts: datetime) -> bool: ...
 
 
@@ -45,6 +49,8 @@ class MemoryRiskState:
         self._intents: set[str] = set()
         self._oldest: deque[str] = deque()
         self._limit = intents
+        self._day: date | None = None
+        self._locked: frozenset[str] = frozenset()  # of self._day only
 
     def kill_record(self) -> KillRecord | None:
         return self._record
@@ -57,6 +63,13 @@ class MemoryRiskState:
 
     def has_intent(self, intent_id: str) -> bool:
         return intent_id in self._intents
+
+    def lockouts(self, day: date) -> frozenset[str]:
+        return self._locked if day == self._day else frozenset()
+
+    def add_lockout(self, day: date, strategy_id: str, ts: datetime) -> None:
+        self._locked = self.lockouts(day) | {strategy_id}
+        self._day = day
 
     def add_intent(self, intent_id: str, ts: datetime) -> bool:
         if intent_id in self._intents:
