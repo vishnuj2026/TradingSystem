@@ -18,7 +18,20 @@ sees a missing bar, and must decide what to do about it.**
 - "Stay flat" means no new entries. What happens to a position already held is not decided, and
   affects order handling: **human review**.
 
+## How a strategy sees it (proposed, card P3-4; **not approved**)
+
+- A strategy is not sent anything for a missing bar, and `Context` has no calendar to find the hole
+  with. The feature engine finds it and gives every feature output `bars_since_gap` (an int, 0 on
+  the first bar after a hole). No contract change.
+- `on_bar`: no entry while `bars_since_gap` < N on any series the strategy reads.
+- A flip inside the hole shows, if at all, on the first bar after it. A strategy holding a position
+  must compare `trend` with what it holds, not wait for `flipped`.
+- A strategy that reads no feature gets no such flag. None is planned.
+
 ## Open
 
-- How a strategy learns that a bar is missing: nothing in the contracts says so today. It may need
-  a contract change.
+- What happens to a held position after a hole. Proposed: exits stay allowed, since they reduce
+  exposure; entries wait. **Human review.**
+- The value of N.
+- Whether the `bars_since_gap` output is enough, or `FeatureEvent` and `on_bar` should carry it
+  (a contract change).

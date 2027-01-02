@@ -46,6 +46,22 @@ too, holding the rule that a silent live feed is a gap in the journal (decision 
 Decision 32 (c) is not needed by any Phase 2 card. It is due before P6-1 wires a live feed, which
 the plan pulls forward to follow Phase 2.
 
+## Phase 3 blockers
+
+As of 2 January 2027. All five cards are **drafts: none is approved and nothing is built.** M2 is
+not yet declared met.
+
+| Order | Card | Needs first | Open or unverified, blocks it | Waits on the owner |
+|---|---|---|---|---|
+| 1 | P3-1 feature base | M2 | none | `requires` with parameters (**contract change**) |
+| 2 | P3-2 SMA, EMA, ATR, Supertrend | P3-1 | **unverified:** how the owner's chart seeds ATR and starts its trend; volume of live index ticks | the reference for M3; the trend before the first flip |
+| 3 | P3-3 registry | P3-1, P3-2 | none | none beyond P3-1 |
+| 4 | P3-4 warm-up, readiness, missing bars | P3-1 to P3-3, P2-5 | new hub method needed for stored history; **not measured:** how many warm-up bars are enough | warm-up length; special sessions in warm-up; the missing-bar design (human review) |
+| 5 | P3-5 FeatureEvent and slower timeframes | P3-3, P3-4 | 1m is published before 5m at one boundary | accept that, or wait for the whole boundary |
+| later | P4-1 missing bar (strategy side) | P3-4 | none | N; held positions after a hole (human review) |
+
+P5-8 has an early DRAFT card, holding only the rule for fills on stored bars.
+
 ## Card template
 
 ```
